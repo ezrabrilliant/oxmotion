@@ -12,6 +12,7 @@ import {
   type Source,
 } from "./element.ts";
 import { Composition, getComposition, type Registered } from "./registry.ts";
+import { installRandom } from "./random.ts";
 
 type Location = { file: string; line: number; column: number };
 type Node = {
@@ -68,6 +69,11 @@ export function renderFrame(compositionIndex: number, frame: number): string {
   const composition = getComposition(compositionIndex);
   const s: FrameState = { frames: [frame], composition, nodes: [], warnings: [], path: [] };
   current = s;
+  installRandom(frame, () =>
+    s.warnings.push({
+      message: "Math.random() is seeded from the frame number, so it returns the same values for the same frame on every render",
+    }),
+  );
   try {
     expand(createElement(composition.component, composition.props, null, null), null, "root", null);
     return JSON.stringify({ nodes: s.nodes, warnings: s.warnings });
