@@ -37,7 +37,16 @@ pub struct LoadOptions {
     pub time_budget: Duration,
     /// The most memory one engine's JS heap may use.
     pub memory_limit_bytes: usize,
+    /// The most native stack the engine's JS may use, counted from where Rust calls
+    /// into JS. Deeper recursion fails with a `RangeError` instead of overflowing the
+    /// thread's stack, so the thread needs more stack than this (see `QuickJsEngine`).
+    /// Capped at 16 MiB, the most QuickJS can check; 0 turns the check off.
+    pub max_stack_bytes: usize,
 }
+
+/// The most `LoadOptions::max_stack_bytes` can be: rquickjs turns larger values into
+/// "no limit".
+const MAX_STACK_LIMIT: usize = 16 << 20;
 
 impl Default for LoadOptions {
     fn default() -> Self {
@@ -45,12 +54,26 @@ impl Default for LoadOptions {
             input_props: None,
             time_budget: Duration::from_secs(10),
             memory_limit_bytes: 512 * 1024 * 1024,
+            // About 800 nested components, and 8 MiB to spare on a 16 MiB thread.
+            max_stack_bytes: 8 << 20,
         }
     }
 }
 
 /// A QuickJS runtime with a loaded project. It is not `Send`: create one inside
 /// each thread that renders frames.
+///
+/// QuickJS stops deep recursion with a `RangeError` once the JS has used
+/// `LoadOptions::max_stack_bytes` of native stack (8 MiB by default). The thread must
+/// have more stack than that, or the process aborts with a stack overflow first: give
+/// it at least `max_stack_bytes` plus 1 MiB, e.g.
+/// `std::thread::Builder::new().stack_size(16 << 20)`. A main thread (1 MiB on
+/// Windows) or a default spawned thread (2 MiB) is too small for the default limit.
+///
+/// Each nested component costs about 10 KiB of that stack, and plain JS recursion
+/// about 5 KiB per call, when QuickJS is compiled with optimisations (release builds,
+/// and debug builds of this workspace, which optimise `rquickjs-sys`); an
+/// unoptimised QuickJS needs about three times as much.
 pub struct QuickJsEngine {
     context: Context,
     registry: SharedRegistry,
@@ -133,6 +156,7 @@ impl QuickJsEngine {
         }
         let runtime = Runtime::new()?;
         runtime.set_memory_limit(options.memory_limit_bytes);
+        runtime.set_max_stack_size(options.max_stack_bytes.min(MAX_STACK_LIMIT));
         let registry = ModuleRegistry::new(root.to_path_buf());
         runtime.set_loader(OxResolver(registry.clone()), OxLoader(registry.clone()));
         let budget = Budget::default();

@@ -21,6 +21,12 @@ thiserror = "2"
 insta = "1.49"
 tempfile = "3"
 
+# QuickJS's C code compiled without optimisation uses about three times as much stack
+# per JS call, so debug builds could nest only a third as many components before the
+# stack limit. Optimising just this crate keeps debug builds close to release.
+[profile.dev.package.rquickjs-sys]
+opt-level = 3
+
 [workspace.lints.rust]
 unsafe_code = "forbid"
 

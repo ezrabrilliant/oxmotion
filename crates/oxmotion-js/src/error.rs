@@ -84,15 +84,16 @@ fn format_runtime(
     stack: &[StackFrame],
 ) -> String {
     let mut out = String::new();
+    let path = collapse_path(component_path);
     match (frame, component_path.is_empty()) {
         (Some(frame), false) => {
-            let _ = writeln!(out, "frame {frame} · {}", component_path.join(" › "));
+            let _ = writeln!(out, "frame {frame} · {path}");
         }
         (Some(frame), true) => {
             let _ = writeln!(out, "frame {frame}");
         }
         (None, false) => {
-            let _ = writeln!(out, "while loading · {}", component_path.join(" › "));
+            let _ = writeln!(out, "while loading · {path}");
         }
         (None, true) => {}
     }
@@ -103,8 +104,40 @@ fn format_runtime(
     out
 }
 
+/// `<Main> › <R> ×412`: runs of the same component, as deep recursion makes, print once.
+fn collapse_path(component_path: &[String]) -> String {
+    component_path
+        .chunk_by(|a, b| a == b)
+        .map(|run| match run.len() {
+            1 => run[0].clone(),
+            n => format!("{} ×{n}", run[0]),
+        })
+        .collect::<Vec<_>>()
+        .join(" › ")
+}
+
 impl From<rquickjs::Error> for JsError {
     fn from(error: rquickjs::Error) -> Self {
         JsError::Internal(error.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn repeated_component_path_segments_collapse() {
+        let path = ["<Main>", "<R>", "<R>", "<R>", "<Box>", "<R>"].map(String::from);
+        let error = JsError::Runtime {
+            message: "RangeError: Maximum call stack size exceeded".into(),
+            frame: Some(0),
+            component_path: path.to_vec(),
+            stack: Vec::new(),
+        };
+        assert_eq!(
+            error.to_string(),
+            "frame 0 · <Main> › <R> ×3 › <Box> › <R>\nRangeError: Maximum call stack size exceeded"
+        );
     }
 }

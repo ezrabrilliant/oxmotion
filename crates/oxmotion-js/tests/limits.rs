@@ -27,6 +27,53 @@ fn long_running_js_hits_the_time_budget() {
     assert_eq!(error.to_string(), "frame 3: JS ran longer than 200 ms");
 }
 
+/// The stack oxmotion gives each engine thread (see `QuickJsEngine`).
+const ENGINE_STACK: usize = 16 << 20;
+
+/// Loads the project in `dir` on a thread with the engine's stack and renders frame 0.
+fn render_on_engine_thread(main: &'static str) -> Result<oxmotion_core::FrameOutput, JsError> {
+    let dir = project(&[("src/index.tsx", ENTRY), ("src/Main.tsx", main)]);
+    let root = dir.path().to_path_buf();
+    std::thread::Builder::new()
+        .stack_size(ENGINE_STACK)
+        .spawn(move || {
+            QuickJsEngine::load(&root, "src/index.tsx", LoadOptions::default())?
+                .render_frame("Main", 0)
+        })
+        .unwrap()
+        .join()
+        .unwrap()
+}
+
+#[test]
+fn infinite_recursion_hits_the_stack_limit() {
+    let error = render_on_engine_thread(
+        "import { Box } from \"oxmotion\";\nconst R = (): any => <Box><R /></Box>;\nexport const Main = () => <R />;\n",
+    )
+    .unwrap_err();
+    let JsError::Runtime { message, .. } = &error else {
+        panic!("expected a runtime error, got {error:?}");
+    };
+    assert_eq!(message, "RangeError: Maximum call stack size exceeded");
+    // Hundreds of <R> levels print as one segment.
+    let first_line = error.to_string().lines().next().unwrap().to_string();
+    assert!(
+        first_line.starts_with("frame 0 · <Main> › <R> ×"),
+        "{first_line}"
+    );
+    assert!(!first_line.contains("<R> › <R>"), "{first_line}");
+}
+
+#[test]
+fn deep_component_trees_render() {
+    // 200 nested components, each in its own <Box>: about 400 levels of JS calls.
+    let output = render_on_engine_thread(
+        "import { Box } from \"oxmotion\";\nconst R = ({ n }: { n: number }): any => (n > 0 ? <Box><R n={n - 1} /></Box> : null);\nexport const Main = () => <R n={200} />;\n",
+    )
+    .unwrap();
+    assert_eq!(output.tree.nodes.len(), 200);
+}
+
 #[test]
 fn large_allocations_hit_the_memory_limit() {
     // About 100 MB of arrays, far past the 32 MB limit.
