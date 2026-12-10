@@ -43,12 +43,16 @@ pub(crate) fn resolve(root: &Path, importer: &str, specifier: &str) -> Result<St
         return Ok(specifier.to_string());
     }
     if builtins::is_builtin(importer) {
-        return match specifier.strip_prefix("./") {
-            Some(file) => Ok(format!("oxmotion/internal/{file}")),
-            None if PUBLIC_BUILTINS.contains(&specifier) => Ok(specifier.to_string()),
-            None => Err(JsError::Internal(format!(
+        let target = match specifier.strip_prefix("./") {
+            Some(file) => format!("oxmotion/internal/{file}"),
+            None => specifier.to_string(),
+        };
+        return if builtins::is_builtin(&target) {
+            Ok(target)
+        } else {
+            Err(JsError::Internal(format!(
                 "built-in module {importer} imports unknown module {specifier}"
-            ))),
+            )))
         };
     }
     let fail = |reason: String| JsError::Import {
@@ -99,6 +103,12 @@ fn check_segment(segment: &str) -> Result<(), String> {
     } else {
         Ok(())
     }
+}
+
+/// Module ids name project files and built-in modules alike, so a project file can't
+/// use the id of a built-in one.
+fn reserved(module_id: &str) -> String {
+    format!("{module_id} has the name of a built-in oxmotion module; rename its folder")
 }
 
 /// The on-disk path of a project file. `module_id` must be a project-relative path of
@@ -155,7 +165,11 @@ fn resolve_relative(root: &Path, importer: &str, specifier: &str) -> Result<Stri
     };
     for candidate in &candidates {
         if project_path(root, candidate)?.is_file() {
-            return Ok(candidate.clone());
+            return if builtins::is_builtin(candidate) {
+                Err(reserved(candidate))
+            } else {
+                Ok(candidate.clone())
+            };
         }
     }
     Err(format!("file not found (tried {})", candidates.join(", ")))
@@ -326,6 +340,28 @@ mod tests {
             reason(resolve(root, "src/a.tsx", "C:/x.ts").unwrap_err()),
             "absolute paths aren't supported; use a relative import"
         );
+    }
+
+    #[test]
+    fn a_project_folder_named_oxmotion_is_not_built_in() {
+        let dir = project(&["oxmotion/util.ts", "oxmotion/internal/registry.ts"]);
+        let root = dir.path();
+        assert_eq!(
+            resolve(root, "oxmotion/helper.ts", "./util").unwrap(),
+            "oxmotion/util.ts"
+        );
+        // A project file can't take a built-in module's id.
+        assert_eq!(
+            reason(resolve(root, "src/a.tsx", "../oxmotion/internal/registry.ts").unwrap_err()),
+            "oxmotion/internal/registry.ts has the name of a built-in oxmotion module; rename its folder"
+        );
+    }
+
+    #[test]
+    fn built_in_modules_import_only_built_in_modules() {
+        let dir = project(&[]);
+        let error = resolve(dir.path(), "oxmotion/internal/expand.ts", "./nope.ts").unwrap_err();
+        assert!(matches!(error, JsError::Internal(_)), "{error:?}");
     }
 
     #[test]

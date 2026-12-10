@@ -398,6 +398,40 @@ export function Badge() {
 }
 
 #[test]
+fn a_project_folder_named_oxmotion_holds_project_files() {
+    let dir = project(&[
+        ("src/index.tsx", ENTRY),
+        (
+            "src/Main.tsx",
+            "import { helper } from \"../oxmotion/helper\";\nexport const Main = () => helper();\n",
+        ),
+        (
+            "oxmotion/helper.ts",
+            r#"import { message } from "./registry.ts";
+export function helper(): null {
+  throw new Error(message);
+}
+"#,
+        ),
+        (
+            "oxmotion/registry.ts",
+            "export const message = \"from the project's registry.ts\";\n",
+        ),
+    ]);
+    let error = load(dir.path())
+        .unwrap()
+        .render_frame("Main", 0)
+        .unwrap_err();
+    // helper's frame is a project frame, so it isn't hidden like oxmotion's own frames.
+    insta::assert_snapshot!(error.to_string(), @r"
+    frame 0 · <Main>
+    Error: from the project's registry.ts
+        at helper (oxmotion/helper.ts:3:19)
+        at Main (src/Main.tsx:2:27)
+    ");
+}
+
+#[test]
 fn thrown_strings_keep_their_text_component_path_and_location() {
     let error = render_main(
         r#"import { Box } from "oxmotion";

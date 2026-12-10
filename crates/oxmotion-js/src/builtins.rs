@@ -38,9 +38,10 @@ const BUILTINS: &[(&str, &str)] = &[
     ),
 ];
 
-/// Whether `module_id` names a built-in module.
+/// Whether `module_id` names a built-in module. Only ids in the table count, so a
+/// project folder named `oxmotion/` still holds project files.
 pub(crate) fn is_builtin(module_id: &str) -> bool {
-    module_id == "oxmotion" || module_id.starts_with("oxmotion/")
+    source(module_id).is_some()
 }
 
 /// The TypeScript source of a built-in module.
@@ -80,5 +81,8 @@ mod tests {
         assert!(source("oxmotion/internal/nope.ts").is_none());
         assert!(is_builtin("oxmotion/internal/expand.ts"));
         assert!(!is_builtin("src/oxmotion.ts"));
+        // A project folder named oxmotion/ holds project files, not built-ins.
+        assert!(!is_builtin("oxmotion/helper.ts"));
+        assert!(!is_builtin("oxmotion/internal/nope.ts"));
     }
 }
