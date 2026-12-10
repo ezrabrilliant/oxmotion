@@ -15,6 +15,8 @@ oxmotion-core = { path = "crates/oxmotion-core" }
 oxc = { version = "=0.162.0", features = ["transformer", "semantic", "codegen"] }
 oxc_sourcemap = "11"
 rquickjs = { version = "=0.15.0", default-features = false, features = ["std", "loader"] }
+# Measures the thread's remaining stack; its unsafe code stays in the dependency.
+stacker = "=0.1.25"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"

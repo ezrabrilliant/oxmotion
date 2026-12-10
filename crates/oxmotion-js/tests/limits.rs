@@ -47,10 +47,7 @@ fn render_on_engine_thread(main: &'static str) -> Result<oxmotion_core::FrameOut
 
 #[test]
 fn infinite_recursion_hits_the_stack_limit() {
-    let error = render_on_engine_thread(
-        "import { Box } from \"oxmotion\";\nconst R = (): any => <Box><R /></Box>;\nexport const Main = () => <R />;\n",
-    )
-    .unwrap_err();
+    let error = render_on_engine_thread(RECURSIVE_MAIN).unwrap_err();
     let JsError::Runtime { message, .. } = &error else {
         panic!("expected a runtime error, got {error:?}");
     };
@@ -62,6 +59,38 @@ fn infinite_recursion_hits_the_stack_limit() {
         "{first_line}"
     );
     assert!(!first_line.contains("<R> › <R>"), "{first_line}");
+}
+
+/// Runaway component recursion, and runaway JS recursion while the project loads.
+const RECURSIVE_MAIN: &str = "import { Box } from \"oxmotion\";\nconst R = (): any => <Box><R /></Box>;\nexport const Main = () => <R />;\n";
+const RECURSIVE_LOAD: &str =
+    "const f = (n: number): number => f(n + 1) + 1;\nf(0);\nexport const Main = () => null;\n";
+
+#[test]
+fn recursion_on_a_default_size_thread_is_a_range_error() {
+    // std::thread::spawn gives 2 MiB, less than the default max_stack_bytes: the limit
+    // must shrink to fit the thread instead of letting the process overflow its stack.
+    let main = project(&[("src/index.tsx", ENTRY), ("src/Main.tsx", RECURSIVE_MAIN)]);
+    let load = project(&[("src/index.tsx", ENTRY), ("src/Main.tsx", RECURSIVE_LOAD)]);
+    let (main_root, load_root) = (main.path().to_path_buf(), load.path().to_path_buf());
+    let (render_error, load_error) = std::thread::spawn(move || {
+        let render = QuickJsEngine::load(&main_root, "src/index.tsx", LoadOptions::default())
+            .unwrap()
+            .render_frame("Main", 0)
+            .unwrap_err();
+        let load = QuickJsEngine::load(&load_root, "src/index.tsx", LoadOptions::default())
+            .err()
+            .unwrap();
+        (render, load)
+    })
+    .join()
+    .unwrap();
+    for error in [render_error, load_error] {
+        let JsError::Runtime { message, .. } = &error else {
+            panic!("expected a runtime error, got {error:?}");
+        };
+        assert_eq!(message, "RangeError: Maximum call stack size exceeded");
+    }
 }
 
 #[test]

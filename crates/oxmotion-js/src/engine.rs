@@ -38,16 +38,42 @@ pub struct LoadOptions {
     pub time_budget: Duration,
     /// The most memory one engine's JS heap may use.
     pub memory_limit_bytes: usize,
-    /// The most native stack the engine's JS may use, counted from where Rust calls
-    /// into JS. Deeper recursion fails with a `RangeError` instead of overflowing the
-    /// thread's stack, so the thread needs more stack than this (see `QuickJsEngine`).
-    /// Capped at 16 MiB, the most QuickJS can check; 0 turns the check off.
+    /// The most native stack the engine's JS may use. Deeper recursion fails with a
+    /// `RangeError`. The engine uses less when its thread has less stack to spare (see
+    /// `QuickJsEngine`), and never more than 16 MiB, the most QuickJS can check; 0
+    /// means as much as the thread allows.
     pub max_stack_bytes: usize,
 }
 
 /// The most `LoadOptions::max_stack_bytes` can be: rquickjs turns larger values into
 /// "no limit".
 const MAX_STACK_LIMIT: usize = 16 << 20;
+
+/// Stack left free below QuickJS's limit, for the C and Rust frames that run between
+/// QuickJS's stack checks (it checks on each JS call, not on every C frame).
+const STACK_MARGIN: usize = 256 << 10;
+
+/// The limit to use when the thread's stack can't be measured.
+const UNMEASURED_STACK_LIMIT: usize = 1 << 20;
+
+/// The QuickJS stack limit for a runtime created at this point of this thread.
+///
+/// QuickJS counts its limit down from where the runtime is created: rquickjs moves that
+/// point to each call into JS only with its `parallel` feature, which oxmotion leaves
+/// off. An engine never leaves its thread, so a limit that fits in the stack left here
+/// keeps every later call into JS inside the thread's stack too.
+fn stack_limit(max_stack_bytes: usize) -> usize {
+    let fits = match stacker::remaining_stack() {
+        Some(remaining) => remaining.saturating_sub(STACK_MARGIN),
+        None => UNMEASURED_STACK_LIMIT,
+    };
+    let wanted = match max_stack_bytes {
+        0 => MAX_STACK_LIMIT,
+        bytes => bytes.min(MAX_STACK_LIMIT),
+    };
+    // QuickJS reads 0 as "no limit"; 1 byte instead makes every JS call fail cleanly.
+    wanted.min(fits).max(1)
+}
 
 impl Default for LoadOptions {
     fn default() -> Self {
@@ -64,12 +90,12 @@ impl Default for LoadOptions {
 /// A QuickJS runtime with a loaded project. It is not `Send`: create one inside
 /// each thread that renders frames.
 ///
-/// QuickJS stops deep recursion with a `RangeError` once the JS has used
-/// `LoadOptions::max_stack_bytes` of native stack (8 MiB by default). The thread must
-/// have more stack than that, or the process aborts with a stack overflow first: give
-/// it at least `max_stack_bytes` plus 1 MiB, e.g.
-/// `std::thread::Builder::new().stack_size(16 << 20)`. A main thread (1 MiB on
-/// Windows) or a default spawned thread (2 MiB) is too small for the default limit.
+/// QuickJS stops deep recursion with a `RangeError` instead of overflowing the thread's
+/// stack. Its limit is `LoadOptions::max_stack_bytes` (8 MiB by default), shrunk when
+/// `load` runs on a thread with less stack to spare, so any thread size is safe; a
+/// bigger thread just allows deeper trees. A thread of `max_stack_bytes` plus 1 MiB,
+/// e.g. `std::thread::Builder::new().stack_size(16 << 20)`, gets the full limit; a
+/// default spawned thread (2 MiB) gets about 1.5 MiB.
 ///
 /// Each nested component costs about 10 KiB of that stack, and plain JS recursion
 /// about 5 KiB per call, when QuickJS is compiled with optimisations (release builds,
@@ -157,9 +183,11 @@ impl QuickJsEngine {
         }
         let entry_id = project_module_id(root, entry)?;
         let entry = entry_id.as_str();
+        // Measured right before the runtime exists: QuickJS's limit counts from here.
+        let max_stack = stack_limit(options.max_stack_bytes);
         let runtime = Runtime::new()?;
         runtime.set_memory_limit(options.memory_limit_bytes);
-        runtime.set_max_stack_size(options.max_stack_bytes.min(MAX_STACK_LIMIT));
+        runtime.set_max_stack_size(max_stack);
         let registry = ModuleRegistry::new(root.to_path_buf());
         runtime.set_loader(OxResolver(registry.clone()), OxLoader(registry.clone()));
         let budget = Budget::default();
