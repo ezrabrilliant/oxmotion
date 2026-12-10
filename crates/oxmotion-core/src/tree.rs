@@ -1,0 +1,287 @@
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+
+use serde::{Deserialize, Serialize};
+
+use crate::SourceLocation;
+
+/// The native elements a frame is made of. `Run` is a piece of text inside a
+/// `Text` or `Span`; users never write it, the JSX runtime creates it from strings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ElementKind {
+    Fill,
+    Box,
+    Text,
+    Span,
+    Run,
+}
+
+/// A raw style value exactly as JS produced it. CSS strings are parsed later, in
+/// `oxmotion-scene`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum StyleValue {
+    Number(f64),
+    Text(String),
+}
+
+/// One element of a frame. Nodes are stored in pre-order: a parent always comes
+/// before its children, and siblings keep their JSX order (later siblings paint on top).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Node {
+    pub kind: ElementKind,
+    /// Index of the parent node; `None` for top-level nodes.
+    pub parent: Option<u32>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub style: BTreeMap<String, StyleValue>,
+    /// The text of a `Run`; `None` for every other kind.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    /// Where the element was written, when the JSX runtime knows it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<SourceLocation>,
+}
+
+/// All elements of one frame, as a flat pre-order list.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ElementTree {
+    pub nodes: Vec<Node>,
+}
+
+/// Something worth telling the user that doesn't stop the render.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Warning {
+    pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<SourceLocation>,
+}
+
+/// What running the JS for one frame produces.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct FrameOutput {
+    #[serde(flatten)]
+    pub tree: ElementTree,
+    #[serde(default)]
+    pub warnings: Vec<Warning>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum TreeError {
+    #[error("node {index}: parent {parent} must come before the node")]
+    ParentAfterChild { index: usize, parent: u32 },
+    #[error("node {index}: a {child:?} can't be inside a {parent:?}")]
+    InvalidNesting {
+        index: usize,
+        parent: ElementKind,
+        child: ElementKind,
+    },
+    #[error("node {index}: a {kind:?} must be inside a Text or Span")]
+    MissingTextParent { index: usize, kind: ElementKind },
+    #[error("node {index}: only Run nodes carry text, and every Run needs text")]
+    TextMismatch { index: usize },
+}
+
+impl ElementTree {
+    /// Checks the structural rules the renderer relies on.
+    pub fn validate(&self) -> Result<(), TreeError> {
+        for (index, node) in self.nodes.iter().enumerate() {
+            if (node.kind == ElementKind::Run) != node.text.is_some() {
+                return Err(TreeError::TextMismatch { index });
+            }
+            let parent_kind = match node.parent {
+                None => None,
+                Some(parent) if parent as usize >= index => {
+                    return Err(TreeError::ParentAfterChild { index, parent });
+                }
+                Some(parent) => Some(self.nodes[parent as usize].kind),
+            };
+            let in_text = matches!(parent_kind, Some(ElementKind::Text | ElementKind::Span));
+            match node.kind {
+                ElementKind::Span | ElementKind::Run if !in_text => {
+                    return Err(TreeError::MissingTextParent {
+                        index,
+                        kind: node.kind,
+                    });
+                }
+                ElementKind::Fill | ElementKind::Box | ElementKind::Text if in_text => {
+                    return Err(TreeError::InvalidNesting {
+                        index,
+                        parent: parent_kind.unwrap_or(ElementKind::Text),
+                        child: node.kind,
+                    });
+                }
+                _ => {}
+            }
+            if parent_kind == Some(ElementKind::Run) {
+                return Err(TreeError::InvalidNesting {
+                    index,
+                    parent: ElementKind::Run,
+                    child: node.kind,
+                });
+            }
+        }
+        Ok(())
+    }
+
+    /// A readable, stable text form used by snapshot tests and debugging:
+    ///
+    /// ```text
+    /// Fill {background: "#000"}  @src/Intro.tsx:9:5
+    ///   Text {fontSize: 96}  @src/Intro.tsx:10:7
+    ///     "Hello"
+    /// ```
+    pub fn to_text(&self) -> String {
+        let mut children: Vec<Vec<usize>> = vec![Vec::new(); self.nodes.len()];
+        let mut roots = Vec::new();
+        for (index, node) in self.nodes.iter().enumerate() {
+            match node.parent {
+                Some(parent) => children[parent as usize].push(index),
+                None => roots.push(index),
+            }
+        }
+        let mut out = String::new();
+        let mut stack: Vec<(usize, usize)> = roots.into_iter().rev().map(|i| (i, 0)).collect();
+        while let Some((index, depth)) = stack.pop() {
+            let node = &self.nodes[index];
+            let indent = "  ".repeat(depth);
+            if let Some(text) = &node.text {
+                let _ = writeln!(out, "{indent}{text:?}");
+            } else {
+                let _ = write!(out, "{indent}{:?}", node.kind);
+                if !node.style.is_empty() {
+                    let props: Vec<String> = node
+                        .style
+                        .iter()
+                        .map(|(key, value)| match value {
+                            StyleValue::Number(n) => format!("{key}: {n}"),
+                            StyleValue::Text(s) => format!("{key}: {s:?}"),
+                        })
+                        .collect();
+                    let _ = write!(out, " {{{}}}", props.join(", "));
+                }
+                if let Some(source) = &node.source {
+                    let _ = write!(out, "  @{source}");
+                }
+                out.push('\n');
+            }
+            for &child in children[index].iter().rev() {
+                stack.push((child, depth + 1));
+            }
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn node(kind: ElementKind, parent: Option<u32>) -> Node {
+        Node {
+            kind,
+            parent,
+            style: BTreeMap::new(),
+            text: None,
+            source: None,
+        }
+    }
+
+    fn run(parent: u32, text: &str) -> Node {
+        Node {
+            text: Some(text.into()),
+            ..node(ElementKind::Run, Some(parent))
+        }
+    }
+
+    #[test]
+    fn deserializes_the_js_handoff_format() {
+        let json = r##"{
+            "nodes": [
+                {"kind": "Fill", "parent": null, "style": {"background": "#000", "gap": 32}},
+                {"kind": "Text", "parent": 0, "source": {"file": "src/A.tsx", "line": 3, "column": 7}},
+                {"kind": "Run", "parent": 1, "text": "Hi"}
+            ],
+            "warnings": [{"message": "careful"}]
+        }"##;
+        let output: FrameOutput = serde_json::from_str(json).unwrap();
+        assert_eq!(output.tree.nodes.len(), 3);
+        assert_eq!(output.tree.nodes[0].style["gap"], StyleValue::Number(32.0));
+        assert_eq!(output.tree.nodes[2].text.as_deref(), Some("Hi"));
+        assert_eq!(output.warnings[0].message, "careful");
+        output.tree.validate().unwrap();
+    }
+
+    #[test]
+    fn validate_rejects_a_parent_after_its_child() {
+        let tree = ElementTree {
+            nodes: vec![
+                node(ElementKind::Box, Some(1)),
+                node(ElementKind::Box, None),
+            ],
+        };
+        assert_eq!(
+            tree.validate(),
+            Err(TreeError::ParentAfterChild {
+                index: 0,
+                parent: 1
+            })
+        );
+    }
+
+    #[test]
+    fn validate_rejects_text_outside_text() {
+        let tree = ElementTree {
+            nodes: vec![node(ElementKind::Box, None), run(0, "loose")],
+        };
+        assert_eq!(
+            tree.validate(),
+            Err(TreeError::MissingTextParent {
+                index: 1,
+                kind: ElementKind::Run
+            })
+        );
+    }
+
+    #[test]
+    fn validate_rejects_a_box_inside_text() {
+        let tree = ElementTree {
+            nodes: vec![
+                node(ElementKind::Text, None),
+                node(ElementKind::Box, Some(0)),
+            ],
+        };
+        assert!(matches!(
+            tree.validate(),
+            Err(TreeError::InvalidNesting { index: 1, .. })
+        ));
+    }
+
+    #[test]
+    fn to_text_prints_an_indented_tree() {
+        let mut fill = node(ElementKind::Fill, None);
+        fill.style
+            .insert("background".into(), StyleValue::Text("#000".into()));
+        let mut text = node(ElementKind::Text, Some(0));
+        text.style
+            .insert("fontSize".into(), StyleValue::Number(96.0));
+        text.source = Some(SourceLocation {
+            file: "src/A.tsx".into(),
+            line: 3,
+            column: 7,
+        });
+        let tree = ElementTree {
+            nodes: vec![
+                fill,
+                text,
+                run(1, "Hello "),
+                node(ElementKind::Span, Some(1)),
+                run(3, "world"),
+                node(ElementKind::Box, None),
+            ],
+        };
+        assert_eq!(
+            tree.to_text(),
+            "Fill {background: \"#000\"}\n  Text {fontSize: 96}  @src/A.tsx:3:7\n    \"Hello \"\n    Span\n      \"world\"\nBox\n"
+        );
+    }
+}
