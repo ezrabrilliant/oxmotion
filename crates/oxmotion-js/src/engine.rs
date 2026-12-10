@@ -97,6 +97,11 @@ impl Default for LoadOptions {
 /// e.g. `std::thread::Builder::new().stack_size(16 << 20)`, gets the full limit; a
 /// default spawned thread (2 MiB) gets about 1.7 MiB.
 ///
+/// The limit is fixed in `load` and assumes every later call runs on that thread's own
+/// stack, so calls from a stackful coroutine, a fiber or a `stacker::grow` segment
+/// aren't covered. Where the stack can't be measured (stacker supports Windows, Linux,
+/// macOS and the BSDs), the limit falls back to 1 MiB.
+///
 /// Each nested component costs about 10 KiB of that stack, and plain JS recursion
 /// about 5 KiB per call, when QuickJS is compiled with optimisations (release builds,
 /// and debug builds of this workspace, which optimise `rquickjs-sys`); an
