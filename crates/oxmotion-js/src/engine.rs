@@ -360,20 +360,39 @@ fn failure_site<'js>(
     serde_json::from_str(&json).ok()
 }
 
+/// The most characters of a thrown value that an error message shows.
+const MAX_THROWN_TEXT: usize = 200;
+
 /// What JS prints for a thrown value that isn't an Error: `String(value)`, or the JSON
-/// of a plain object.
+/// of a plain object, cut to `MAX_THROWN_TEXT` characters.
 fn thrown_text(value: &Value<'_>) -> String {
     let ctx = value.ctx();
-    if value.is_object()
-        && let Ok(Some(json)) = ctx.json_stringify(value.clone())
-        && let Ok(json) = json.to_string()
-    {
-        return json;
+    let json = || {
+        let json = ctx.json_stringify(value.clone()).ok()??;
+        json.to_string().ok()
+    };
+    let string = || {
+        let string: Function = ctx.globals().get("String").ok()?;
+        string.call::<_, String>((value.clone(),)).ok()
+    };
+    let text = value
+        .is_object()
+        .then(json)
+        .flatten()
+        .or_else(string)
+        .unwrap_or_else(|| {
+            let name = value.type_name();
+            let article = if name.starts_with(['a', 'e', 'i', 'o', 'u']) {
+                "an"
+            } else {
+                "a"
+            };
+            format!("{article} {name}")
+        });
+    match text.char_indices().nth(MAX_THROWN_TEXT) {
+        Some((end, _)) => format!("{}…", &text[..end]),
+        None => text,
     }
-    ctx.globals()
-        .get::<_, Function>("String")
-        .and_then(|string| string.call::<_, String>((value.clone(),)))
-        .unwrap_or_else(|_| format!("a {}", value.type_name()))
 }
 
 /// Turns whatever QuickJS threw into the most specific `JsError`. `site` says where a

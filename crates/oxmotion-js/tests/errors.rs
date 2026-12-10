@@ -483,6 +483,34 @@ export const Main = () => <Box><Inner /></Box>;
 }
 
 #[test]
+fn thrown_values_are_shortened_and_described() {
+    let message = |thrown: &str| {
+        let main =
+            format!("const Inner = () => {{ {thrown} }};\nexport const Main = () => <Inner />;\n");
+        match render_main(&main, 0).unwrap_err() {
+            JsError::Runtime { message, .. } => message,
+            other => panic!("expected a runtime error, got {other:?}"),
+        }
+    };
+    // Neither JSON.stringify (a cycle) nor String() (no prototype) can print this one.
+    assert_eq!(
+        message("const o = Object.create(null); o.self = o; throw o;"),
+        "a non-Error value was thrown: an object"
+    );
+    assert_eq!(
+        message("throw \"x\".repeat(1000);"),
+        format!("a non-Error value was thrown: {}…", "x".repeat(200))
+    );
+    assert_eq!(
+        message("throw { list: \"y\".repeat(1000) };"),
+        format!(
+            "a non-Error value was thrown: {{\"list\":\"{}…",
+            "y".repeat(191)
+        )
+    );
+}
+
+#[test]
 fn frozen_errors_keep_their_message_and_component_path() {
     let error = render_main(
         r#"import { Box } from "oxmotion";
