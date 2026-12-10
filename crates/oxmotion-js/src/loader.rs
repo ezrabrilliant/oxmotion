@@ -15,7 +15,7 @@ use crate::{JsError, builtins};
 
 /// State shared by the QuickJS resolver and loader of one engine.
 pub(crate) struct ModuleRegistry {
-    root: PathBuf,
+    pub(crate) root: PathBuf,
     /// Source maps of every compiled module, by module id, for mapping stack traces.
     pub(crate) maps: HashMap<String, SourceMap<'static>>,
     /// A failed import throws a JS `Error`; the detailed `JsError` (with file, line and

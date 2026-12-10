@@ -108,6 +108,7 @@ fn module_ids_from_rust_cannot_leave_the_project() {
         panic!("expected an I/O error, got {error:?}");
     };
     assert_eq!(message, "the file is outside the project folder");
+    // Paths from Rust may use either separator, so this is `src/../../outside.tsx`.
     let mut engine = load(&root).unwrap();
     let error = engine
         .evaluate_module("src/..\\..\\outside.tsx")
@@ -115,7 +116,39 @@ fn module_ids_from_rust_cannot_leave_the_project() {
     let JsError::Io { message, .. } = &error else {
         panic!("expected an I/O error, got {error:?}");
     };
-    assert_eq!(message, "import paths must use `/` separators");
+    assert_eq!(message, "the file is outside the project folder");
+    for path in ["/src/index.tsx", "\\src\\index.tsx", "C:\\src\\index.tsx"] {
+        let error = engine.evaluate_module(path).unwrap_err();
+        let JsError::Io { message, .. } = &error else {
+            panic!("expected an I/O error, got {error:?}");
+        };
+        assert_eq!(
+            message, "use a path relative to the project folder",
+            "{path}"
+        );
+    }
+}
+
+#[test]
+fn module_ids_from_rust_cannot_name_built_in_modules() {
+    let dir = project(&[
+        ("src/index.tsx", ENTRY),
+        ("src/Main.tsx", "export const Main = () => null;\n"),
+    ]);
+    let error = QuickJsEngine::load(
+        dir.path(),
+        "oxmotion/internal/expand.ts",
+        LoadOptions::default(),
+    )
+    .err()
+    .unwrap();
+    let JsError::Io { message, .. } = &error else {
+        panic!("expected an I/O error, got {error:?}");
+    };
+    assert_eq!(
+        message,
+        "oxmotion/internal/expand.ts has the name of a built-in oxmotion module; rename its folder"
+    );
 }
 
 #[test]

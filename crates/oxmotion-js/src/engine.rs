@@ -10,6 +10,7 @@ use rquickjs::{
 use serde::Deserialize;
 
 use crate::loader::{IMPORT_ERROR_KEY, ModuleRegistry, OxLoader, OxResolver, SharedRegistry};
+use crate::resolve::project_module_id;
 use crate::stack::map_stack;
 use crate::{JsError, StackFrame};
 
@@ -145,7 +146,7 @@ impl Budget {
 
 impl QuickJsEngine {
     /// Loads the project at `root`, starting from `entry` (a project-relative path such
-    /// as `src/index.tsx`), and reads its compositions.
+    /// as `src/index.tsx`; `/` and `\` both work), and reads its compositions.
     pub fn load(root: &Path, entry: &str, options: LoadOptions) -> Result<Self, JsError> {
         if let Some(props) = &options.input_props
             && !props.is_object()
@@ -154,6 +155,8 @@ impl QuickJsEngine {
                 found: describe_json(props),
             });
         }
+        let entry_id = project_module_id(root, entry)?;
+        let entry = entry_id.as_str();
         let runtime = Runtime::new()?;
         runtime.set_memory_limit(options.memory_limit_bytes);
         runtime.set_max_stack_size(options.max_stack_bytes.min(MAX_STACK_LIMIT));
@@ -214,7 +217,9 @@ impl QuickJsEngine {
 
     /// Imports a project module and returns its default export as JSON. Used by tools
     /// and tests to evaluate helpers inside the engine.
-    pub fn evaluate_module(&mut self, module_id: &str) -> Result<serde_json::Value, JsError> {
+    pub fn evaluate_module(&mut self, path: &str) -> Result<serde_json::Value, JsError> {
+        let module_id = project_module_id(&self.registry.borrow().root, path)?;
+        let module_id = module_id.as_str();
         self.registry.borrow_mut().clear_pending_errors();
         self.budget.arm(self.options.time_budget);
         let result = self.context.with(|ctx| -> Result<String, JsError> {

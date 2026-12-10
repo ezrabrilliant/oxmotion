@@ -111,6 +111,33 @@ fn reserved(module_id: &str) -> String {
     format!("{module_id} has the name of a built-in oxmotion module; rename its folder")
 }
 
+/// Turns a project-relative path given from Rust (the entry file, `evaluate_module`)
+/// into a module id. Either separator works and `.` segments are dropped, so
+/// `src\index.tsx` and `./src/index.tsx` both become `src/index.tsx`: relative imports
+/// resolve against the importer's id, so every spelling must give the same one.
+pub(crate) fn project_module_id(root: &Path, path: &str) -> Result<String, JsError> {
+    let fail = |message: String| JsError::Io {
+        path: root.join(path),
+        message,
+    };
+    // `C:` and `\\server` count too, whatever the OS.
+    if path.starts_with(['/', '\\']) || path.get(1..2) == Some(":") {
+        return Err(fail(
+            "use a path relative to the project folder".to_string(),
+        ));
+    }
+    let id = path
+        .split(['/', '\\'])
+        .filter(|segment| !matches!(*segment, "" | "."))
+        .collect::<Vec<_>>()
+        .join("/");
+    project_path(root, &id).map_err(fail)?;
+    if builtins::is_builtin(&id) {
+        return Err(fail(reserved(&id)));
+    }
+    Ok(id)
+}
+
 /// The on-disk path of a project file. `module_id` must be a project-relative path of
 /// plain names joined by `/`, so the result can't point outside `root` on any OS.
 pub(crate) fn project_path(root: &Path, module_id: &str) -> Result<PathBuf, String> {

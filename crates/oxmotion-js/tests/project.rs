@@ -150,6 +150,34 @@ export const Main = () => <Text>{shout(data.word)}</Text>;
 }
 
 #[test]
+fn entry_paths_may_use_backslashes_and_dot_segments() {
+    let dir = project(&[
+        ("src/index.tsx", ENTRY),
+        (
+            "src/Main.tsx",
+            r#"import { Text } from "oxmotion";
+import { word } from "./parts/word";
+export const Main = () => <Text>{word}</Text>;
+"#,
+        ),
+        ("src/parts/word.ts", "export const word = \"hi\";\n"),
+        ("src/check.ts", "export default 42;\n"),
+    ]);
+    // Relative imports resolve against the entry's id, so every spelling must give
+    // the same id.
+    for entry in ["src\\index.tsx", "./src/index.tsx", ".\\src\\.\\index.tsx"] {
+        let mut engine = QuickJsEngine::load(dir.path(), entry, LoadOptions::default())
+            .unwrap_or_else(|e| panic!("{entry}: {e}"));
+        let output = engine.render_frame("Main", 0).unwrap();
+        assert_eq!(output.tree.nodes[1].text.as_deref(), Some("hi"), "{entry}");
+        assert_eq!(
+            engine.evaluate_module(".\\src\\check.ts").unwrap(),
+            json!(42)
+        );
+    }
+}
+
+#[test]
 fn evaluate_module_returns_the_default_export_as_json() {
     let dir = project(&[
         ("src/index.tsx", ENTRY),
