@@ -81,6 +81,70 @@ export default measureSpring({ fps: 30, config: { damping: 200 } });
     assert_eq!(evaluate(source), json!(23));
 }
 
+/// Thresholds of 0 or less can't go in helpers.json: Remotion returns Infinity (JSON
+/// has no Infinity) or throws. These are its outputs, recorded with a Node script;
+/// where Remotion never returns (it hangs), oxmotion throws instead.
+#[test]
+fn spring_thresholds_of_zero_or_less_match_remotion() {
+    let source = r#"import { measureSpring, spring } from "oxmotion";
+const run = (f: () => number): number | string => {
+  try {
+    const value = f();
+    return value === Infinity ? "Infinity" : value;
+  } catch (error) {
+    return `throws: ${(error as Error).message}`;
+  }
+};
+const rest0 = (args: object) => run(() => spring({ fps: 30, durationRestThreshold: 0, ...args } as any));
+export default {
+  zero: run(() => measureSpring({ fps: 30, threshold: 0 })),
+  minusZero: run(() => measureSpring({ fps: 30, config: { damping: 200 }, threshold: -0 })),
+  negative: run(() => measureSpring({ fps: 30, threshold: -1 })),
+  tiny: run(() => measureSpring({ fps: 30, threshold: 1e-12 })),
+  tinyDamped: run(() => measureSpring({ fps: 30, config: { damping: 200 }, threshold: 1e-12 })),
+  negativeReverse: run(() => spring({ frame: 5, fps: 30, reverse: true, durationRestThreshold: -1 })),
+  negativeDuration: run(() => spring({ frame: 5, fps: 30, durationInFrames: 30, durationRestThreshold: -1 })),
+  negativeUnused: run(() => spring({ frame: 5, fps: 30, durationRestThreshold: -1 })),
+  zeroAtStart: rest0({ frame: 0, durationInFrames: 30 }),
+  zeroPastDuration: rest0({ frame: 31, durationInFrames: 30 }),
+  zeroReversedEnd: rest0({ frame: 30, reverse: true, durationInFrames: 30 }),
+  zeroReversedPastEnd: rest0({ frame: 31, reverse: true, durationInFrames: 30 }),
+  zeroReversedBeforeDelay: rest0({ frame: 0, reverse: true, durationInFrames: 30, delay: 5 }),
+  zeroStretched: rest0({ frame: 5, durationInFrames: 30 }),
+  zeroReversed: rest0({ frame: 0, reverse: true }),
+};
+"#;
+    let mut actual = evaluate(source);
+    let unused = actual
+        .as_object_mut()
+        .unwrap()
+        .remove("negativeUnused")
+        .unwrap();
+    // Remotion: a threshold that measureSpring never sees doesn't matter.
+    assert!((unused.as_f64().unwrap() - 0.6958917272121958).abs() <= 1e-6);
+    let never = "throws: spring: a durationRestThreshold of 0 never lets the spring settle, so it can't be used with durationInFrames or reverse";
+    assert_eq!(
+        actual,
+        json!({
+            "zero": "Infinity",
+            "minusZero": "Infinity",
+            "negative": "throws: measureSpring: threshold must be 0 or more, got -1",
+            "tiny": 167,
+            "tinyDamped": 94,
+            "negativeReverse": "throws: spring: durationRestThreshold must be 0 or more, got -1",
+            "negativeDuration": "throws: spring: durationRestThreshold must be 0 or more, got -1",
+            "zeroAtStart": 0,
+            "zeroPastDuration": 1,
+            "zeroReversedEnd": 0,
+            "zeroReversedPastEnd": 0,
+            "zeroReversedBeforeDelay": 1,
+            // Remotion never returns for these two.
+            "zeroStretched": never,
+            "zeroReversed": never,
+        })
+    );
+}
+
 #[test]
 fn spring_matches_remotion() {
     assert_matches_remotion("spring");

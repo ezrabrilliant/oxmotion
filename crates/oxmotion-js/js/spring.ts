@@ -55,7 +55,17 @@ const MAX_FRAMES = 100_000;
  */
 export function measureSpring({ fps, config, threshold = 0.005 }: MeasureSpringOptions): number {
   if (!(fps > 0)) throw new Error(`measureSpring: fps must be a positive number, got ${fps}`);
-  const c = { ...DEFAULT_CONFIG, ...config };
+  return settleFrames(fps, { ...DEFAULT_CONFIG, ...config }, threshold, "measureSpring: threshold");
+}
+
+/**
+ * measureSpring's frame count. A threshold below 0 is an error (`option` names it), and
+ * one of 0 gives Infinity, as a spring never reaches its target exactly; Remotion's
+ * outputs do the same.
+ */
+function settleFrames(fps: number, c: SpringConfig, threshold: number, option: string): number {
+  if (threshold < 0) throw new Error(`${option} must be 0 or more, got ${threshold}`);
+  if (threshold === 0) return Infinity;
   const inside = (frame: number) => Math.abs(progress(seconds(frame, fps), c) - 1) < threshold;
   let frame = 0;
   while (!inside(frame) && frame < MAX_FRAMES) frame++;
@@ -104,12 +114,19 @@ export function spring({
   let f = frame - delay;
   const natural =
     durationInFrames !== undefined || reverse
-      ? measureSpring({ fps, config: c, threshold: durationRestThreshold })
+      ? settleFrames(fps, c, durationRestThreshold ?? 0.005, "spring: durationRestThreshold")
       : 0;
   if (reverse) f = (durationInFrames ?? natural) - f;
-  // A stretched spring that is past its duration rests exactly on `to`.
+  // A stretched spring that is past its duration rests exactly on `to`, and one at or
+  // before its start rests on `from`, even when it never settles (natural = Infinity).
   if (durationInFrames !== undefined && f > durationInFrames) return to;
-  if (durationInFrames !== undefined) f = (f * natural) / durationInFrames;
+  if (durationInFrames !== undefined && f > 0) f = (f * natural) / durationInFrames;
+  if (f === Infinity) {
+    // Remotion never returns here.
+    throw new Error(
+      "spring: a durationRestThreshold of 0 never lets the spring settle, so it can't be used with durationInFrames or reverse",
+    );
+  }
   const value = from + (to - from) * progress(seconds(f, fps), c);
   if (!c.overshootClamping) return value;
   return to >= from ? Math.min(value, to) : Math.max(value, to);
