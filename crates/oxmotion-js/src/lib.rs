@@ -6,6 +6,7 @@ mod engine;
 mod error;
 mod loader;
 mod resolve;
+mod stack;
 mod transform;
 
 pub use engine::{JsEngine, LoadOptions, QuickJsEngine};

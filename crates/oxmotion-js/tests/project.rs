@@ -65,6 +65,7 @@ fn use_video_config_returns_the_composition_settings() {
 fn input_props_override_default_props() {
     let options = LoadOptions {
         input_props: Some(json!({ "title": "Overridden" })),
+        ..LoadOptions::default()
     };
     let mut engine = QuickJsEngine::load(&fixture("basic"), "src/index.tsx", options).unwrap();
     let output = engine.render_frame("Intro", 0).unwrap();

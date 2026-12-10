@@ -149,3 +149,60 @@ fn hooks_outside_a_frame_fail_clearly() {
         "{error}"
     );
 }
+
+#[test]
+fn runtime_errors_show_frame_component_path_and_tsx_stack() {
+    let dir = project(&[
+        ("src/index.tsx", ENTRY),
+        (
+            "src/Main.tsx",
+            r#"import { Fill, Sequence } from "oxmotion";
+import { Badge } from "./Badge";
+export const Main = () => (
+  <Fill>
+    <Sequence from={10}>
+      <Badge />
+    </Sequence>
+  </Fill>
+);
+"#,
+        ),
+        (
+            "src/Badge.tsx",
+            r#"type Theme = { color: string };
+const theme: Theme | undefined = undefined;
+export function Badge() {
+  return theme!.color;
+}
+"#,
+        ),
+    ]);
+    let mut engine = load(dir.path()).unwrap();
+    assert!(
+        engine.render_frame("Main", 9).is_ok(),
+        "the sequence hasn't started at frame 9"
+    );
+    let error = engine.render_frame("Main", 12).unwrap_err();
+    let JsError::Runtime {
+        frame,
+        component_path,
+        stack,
+        ..
+    } = &error
+    else {
+        panic!("expected a runtime error, got {error:?}");
+    };
+    assert_eq!(*frame, Some(12));
+    assert_eq!(
+        component_path,
+        &["<Main>", "<Sequence from={10}>", "<Badge>"]
+    );
+    assert_eq!(stack[0].function, "Badge");
+    assert_eq!(stack[0].location.file, "src/Badge.tsx");
+    assert_eq!(stack[0].location.line, 4);
+    insta::assert_snapshot!(error.to_string(), @r"
+    frame 12 · <Main> › <Sequence from={10}> › <Badge>
+    TypeError: cannot read property 'color' of undefined
+        at Badge (src/Badge.tsx:4:10)
+    ");
+}
