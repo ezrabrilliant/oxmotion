@@ -7,7 +7,7 @@ use oxc_sourcemap::SourceMap;
 use oxmotion_core::SourceLocation;
 use rquickjs::loader::{ImportAttributes, Loader, Resolver};
 use rquickjs::module::Declared;
-use rquickjs::{Ctx, Module};
+use rquickjs::{Ctx, Exception, Module};
 
 use crate::resolve::{project_path, resolve};
 use crate::transform::{code_frame, transform};
@@ -18,10 +18,17 @@ pub(crate) struct ModuleRegistry {
     root: PathBuf,
     /// Source maps of every compiled module, by module id, for mapping stack traces.
     pub(crate) maps: HashMap<String, SourceMap<'static>>,
-    /// QuickJS only lets a loader return a generic error, so the detailed error
-    /// (with file, line and reason) waits here for the engine to pick it up.
-    pub(crate) pending_error: Option<JsError>,
+    /// A failed import throws a JS `Error`; the detailed `JsError` (with file, line and
+    /// reason) waits here for the engine, under the id stored in the thrown error's
+    /// `IMPORT_ERROR_KEY` property. JS code may catch that error
+    /// (`try { await import(...) } catch {}`), so the engine uses an entry only when
+    /// the exception it sees is that very error.
+    pending_errors: HashMap<u32, JsError>,
+    next_error_id: u32,
 }
+
+/// The property that ties a thrown import error to its entry in `pending_errors`.
+pub(crate) const IMPORT_ERROR_KEY: &str = "__oxmotionImportError";
 
 pub(crate) type SharedRegistry = Rc<RefCell<ModuleRegistry>>;
 
@@ -30,14 +37,26 @@ impl ModuleRegistry {
         Rc::new(RefCell::new(ModuleRegistry {
             root,
             maps: HashMap::new(),
-            pending_error: None,
+            pending_errors: HashMap::new(),
+            next_error_id: 0,
         }))
     }
 
-    fn fail(&mut self, error: JsError) {
-        if self.pending_error.is_none() {
-            self.pending_error = Some(error);
-        }
+    fn keep(&mut self, error: JsError) -> u32 {
+        let id = self.next_error_id;
+        self.next_error_id = id.wrapping_add(1);
+        self.pending_errors.insert(id, error);
+        id
+    }
+
+    /// Forgets the errors of earlier imports. Called whenever the engine starts running JS.
+    pub(crate) fn clear_pending_errors(&mut self) {
+        self.pending_errors.clear();
+    }
+
+    /// The detailed error behind a JS error that a failed import threw.
+    pub(crate) fn take_pending_error(&mut self, id: u32) -> Option<JsError> {
+        self.pending_errors.remove(&id)
     }
 
     /// Reads and compiles a module to plain JS.
@@ -83,19 +102,31 @@ pub(crate) struct OxResolver(pub(crate) SharedRegistry);
 impl Resolver for OxResolver {
     fn resolve<'js>(
         &mut self,
-        _ctx: &Ctx<'js>,
+        ctx: &Ctx<'js>,
         base: &str,
         name: &str,
         _attributes: Option<ImportAttributes<'js>>,
     ) -> rquickjs::Result<String> {
-        let mut registry = self.0.borrow_mut();
-        match resolve(&registry.root, base, name) {
-            Ok(id) => Ok(id),
-            Err(error) => {
-                registry.fail(error);
-                Err(rquickjs::Error::new_resolving(base, name))
-            }
-        }
+        let resolved = resolve(&self.0.borrow().root, base, name);
+        resolved.map_err(|error| throw(ctx, &self.0, error))
+    }
+}
+
+/// Throws `error` into JS as an `Error` with the full message, tagged so the engine
+/// can find the `JsError` again if the exception reaches it.
+///
+/// rquickjs's own `Error::new_resolving_message` / `new_loading_message` aren't used:
+/// QuickJS cuts the messages they throw at 255 bytes, and the module name in such a
+/// message can't tell two failures of the same import apart.
+fn throw(ctx: &Ctx<'_>, registry: &SharedRegistry, error: JsError) -> rquickjs::Error {
+    let exception = match Exception::from_message(ctx.clone(), &error.to_string()) {
+        Ok(exception) => exception,
+        Err(e) => return e,
+    };
+    let id = registry.borrow_mut().keep(error);
+    match exception.set(IMPORT_ERROR_KEY, id) {
+        Ok(()) => exception.throw(),
+        Err(e) => e,
     }
 }
 
@@ -111,10 +142,7 @@ impl Loader for OxLoader {
         let compiled = self.0.borrow_mut().compile(name);
         match compiled {
             Ok(code) => Module::declare(ctx.clone(), name, code),
-            Err(error) => {
-                self.0.borrow_mut().fail(error);
-                Err(rquickjs::Error::new_loading(name))
-            }
+            Err(error) => Err(throw(ctx, &self.0, error)),
         }
     }
 }

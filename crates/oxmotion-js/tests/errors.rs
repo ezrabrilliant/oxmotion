@@ -56,6 +56,23 @@ fn unsupported_imports_explain_why() {
 }
 
 #[test]
+fn long_import_errors_keep_their_details() {
+    // QuickJS cuts its own error messages at 255 bytes; the details must survive that.
+    let name = "a".repeat(120);
+    let main =
+        format!("import {{ x }} from \"./{name}\";\nvoid x;\nexport const Main = () => null;\n");
+    let dir = project(&[("src/index.tsx", ENTRY), ("src/Main.tsx", &main)]);
+    let error = load(dir.path()).err().unwrap();
+    let JsError::Import { reason, .. } = &error else {
+        panic!("expected an import error, got {error:?}");
+    };
+    assert!(
+        reason.ends_with(&format!("src/{name}/index.js)")),
+        "{reason}"
+    );
+}
+
+#[test]
 fn backslash_imports_cannot_leave_the_project() {
     // On Windows `\` is a path separator, so this would read the file above the project.
     // Every OS must give the same error.
@@ -99,6 +116,52 @@ fn module_ids_from_rust_cannot_leave_the_project() {
         panic!("expected an I/O error, got {error:?}");
     };
     assert_eq!(message, "import paths must use `/` separators");
+}
+
+#[test]
+fn a_caught_import_failure_does_not_replace_later_errors() {
+    let main = r#"import { Text, useCurrentFrame } from "oxmotion";
+try { await import("./optional"); } catch {}
+export const Main = () => {
+  const o: any = undefined;
+  return <Text>{useCurrentFrame() === 3 ? o.x : "ok"}</Text>;
+};
+"#;
+    let dir = project(&[("src/index.tsx", ENTRY), ("src/Main.tsx", main)]);
+    let mut engine = load(dir.path()).unwrap();
+    let error = engine.render_frame("Main", 3).unwrap_err();
+    let JsError::Runtime { message, .. } = &error else {
+        panic!("expected a runtime error, got {error:?}");
+    };
+    assert_eq!(message, "TypeError: cannot read property 'x' of undefined");
+
+    // The same while loading: the later throw is the error, not the caught import.
+    let main = "try { await import(\"./optional\"); } catch {}\nthrow new Error(\"later\");\nexport const Main = () => null;\n";
+    let dir = project(&[("src/index.tsx", ENTRY), ("src/Main.tsx", main)]);
+    let error = load(dir.path()).err().unwrap();
+    let JsError::Runtime { message, .. } = &error else {
+        panic!("expected a runtime error, got {error:?}");
+    };
+    assert_eq!(message, "Error: later");
+
+    // Code that catches the failure sees the full reason.
+    let check = "let message = \"\";\ntry { await import(\"./optional\"); } catch (e) { message = (e as Error).message; }\nexport default message;\n";
+    let dir = project(&[
+        ("src/index.tsx", ENTRY),
+        ("src/Main.tsx", "export const Main = () => null;\n"),
+        ("src/check.ts", check),
+    ]);
+    let message = load(dir.path())
+        .unwrap()
+        .evaluate_module("src/check.ts")
+        .unwrap();
+    assert!(
+        message
+            .as_str()
+            .unwrap()
+            .starts_with("can't import \"./optional\" from src/check.ts: file not found (tried"),
+        "{message}"
+    );
 }
 
 #[test]

@@ -9,7 +9,7 @@ use rquickjs::{
 };
 
 use crate::JsError;
-use crate::loader::{ModuleRegistry, OxLoader, OxResolver, SharedRegistry};
+use crate::loader::{IMPORT_ERROR_KEY, ModuleRegistry, OxLoader, OxResolver, SharedRegistry};
 use crate::stack::map_stack;
 
 /// Runs a project's JS and returns one element tree per frame.
@@ -142,6 +142,7 @@ impl QuickJsEngine {
     /// Imports a project module and returns its default export as JSON. Used by tools
     /// and tests to evaluate helpers inside the engine.
     pub fn evaluate_module(&mut self, module_id: &str) -> Result<serde_json::Value, JsError> {
+        self.registry.borrow_mut().clear_pending_errors();
         self.budget.arm(self.options.time_budget);
         let result = self.context.with(|ctx| -> Result<String, JsError> {
             let fail = |caught| convert(&self.registry, &self.budget, &self.options, caught, None);
@@ -179,6 +180,7 @@ impl JsEngine for QuickJsEngine {
                 duration: composition.duration_in_frames,
             });
         }
+        self.registry.borrow_mut().clear_pending_errors();
         self.budget.arm(self.options.time_budget);
         let result = self.context.with(|ctx| -> Result<String, JsError> {
             let render = self.render.clone().restore(&ctx)?;
@@ -217,8 +219,11 @@ fn convert(
     caught: CaughtError<'_>,
     frame: Option<u32>,
 ) -> JsError {
-    if let Some(error) = registry.borrow_mut().pending_error.take() {
-        return error;
+    if let CaughtError::Exception(exception) = &caught {
+        let id: Option<u32> = exception.get(IMPORT_ERROR_KEY).ok().flatten();
+        if let Some(error) = id.and_then(|id| registry.borrow_mut().take_pending_error(id)) {
+            return error;
+        }
     }
     if budget.expired.get() {
         return JsError::Timeout {
