@@ -7,14 +7,18 @@ import {
   describe,
   Fragment,
   isElement,
+  location,
   NATIVE_ELEMENTS,
+  unknownProps,
+  warning,
+  type Location,
   type OxElement,
   type Source,
+  type Warning,
 } from "./element.ts";
 import { Composition, getComposition, type Registered } from "./registry.ts";
 import { installRandom } from "./random.ts";
 
-type Location = { file: string; line: number; column: number };
 type Node = {
   kind: string;
   parent: number | null;
@@ -22,7 +26,6 @@ type Node = {
   text?: string;
   source?: Location;
 };
-type Warning = { message: string; source?: Location };
 type ParentKind = "root" | "Fill" | "Box" | "Text" | "Span";
 
 type FrameState = {
@@ -62,7 +65,15 @@ export function useVideoConfig() {
   return { id, width, height, fps, durationInFrames };
 }
 
-export type SequenceProps = { from?: number; durationInFrames?: number; children?: unknown };
+export type SequenceProps = {
+  from?: number;
+  durationInFrames?: number;
+  /** A label for the sequence. oxmotion accepts it and doesn't use it yet. */
+  name?: string;
+  children?: unknown;
+};
+const SEQUENCE_PROPS = ["from", "durationInFrames", "name", "children"];
+const NATIVE_PROPS = ["style", "children"];
 
 /**
  * Shows its children from frame `from` for `durationInFrames` frames, and shifts their
@@ -162,6 +173,8 @@ function expandComponent(element: OxElement, parent: number | null, parentKind: 
 function expandSequence(element: OxElement, parent: number | null, parentKind: ParentKind): void {
   const s = current as FrameState;
   const props = element.props as SequenceProps;
+  // Before the visibility check, so a typo is reported on every frame.
+  s.warnings.push(...unknownProps("<Sequence>", props, SEQUENCE_PROPS, element.source));
   const from = props.from ?? 0;
   const duration = props.durationInFrames ?? Infinity;
   if (typeof from !== "number" || !Number.isFinite(from)) {
@@ -185,13 +198,8 @@ function expandSequence(element: OxElement, parent: number | null, parentKind: P
   }
 }
 
-function location(source: Source): Location {
-  return { file: source.fileName, line: source.lineNumber, column: source.columnNumber };
-}
-
 function warn(message: string, source: Source | null): void {
-  const s = current as FrameState;
-  s.warnings.push(source ? { message, source: location(source) } : { message });
+  (current as FrameState).warnings.push(warning(message, source));
 }
 
 function emitNative(element: OxElement, parent: number | null, parentKind: ParentKind): void {
@@ -211,11 +219,7 @@ function emitNative(element: OxElement, parent: number | null, parentKind: Paren
   if (Object.keys(style).length > 0) node.style = style;
   if (source) node.source = location(source);
   s.nodes.push(node);
-  for (const key of Object.keys(props)) {
-    if (key !== "style" && key !== "children") {
-      warn(`<${kind}> doesn't support the prop "${key}", so it has no effect`, source);
-    }
-  }
+  s.warnings.push(...unknownProps(`<${kind}>`, props, NATIVE_PROPS, source));
   expand(props.children, index, kind, source);
 }
 

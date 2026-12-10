@@ -38,6 +38,31 @@ export function isElement(value: unknown): value is OxElement {
   return typeof value === "object" && value !== null && (value as OxElement).$$typeof === ELEMENT;
 }
 
+/** A position as Rust's SourceLocation reads it. */
+export type Location = { file: string; line: number; column: number };
+/** Something worth telling the user that doesn't stop the render, as Rust's Warning reads it. */
+export type Warning = { message: string; source?: Location };
+
+export function location(source: Source): Location {
+  return { file: source.fileName, line: source.lineNumber, column: source.columnNumber };
+}
+
+export function warning(message: string, source: Source | null): Warning {
+  return source ? { message, source: location(source) } : { message };
+}
+
+/** A warning for each prop of `props` that `element` (e.g. "<Box>") doesn't support. */
+export function unknownProps(
+  element: string,
+  props: Record<string, unknown>,
+  supported: readonly string[],
+  source: Source | null,
+): Warning[] {
+  return Object.keys(props)
+    .filter((key) => !supported.includes(key))
+    .map((key) => warning(`${element} doesn't support the prop "${key}", so it has no effect`, source));
+}
+
 /** " (src/Intro.tsx:12:7)" for messages, or "" when the location is unknown. */
 export function at(source: Source | null | undefined): string {
   return source ? ` (${source.fileName}:${source.lineNumber}:${source.columnNumber})` : "";

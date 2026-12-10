@@ -1,5 +1,15 @@
 // Reads the <Composition> elements from the entry file's default export.
-import { at, describe, Fragment, isElement, type Component, type OxElement, type Source } from "./element.ts";
+import {
+  at,
+  describe,
+  Fragment,
+  isElement,
+  unknownProps,
+  type Component,
+  type OxElement,
+  type Source,
+  type Warning,
+} from "./element.ts";
 
 export type CompositionProps = {
   id: string;
@@ -34,10 +44,13 @@ export function Composition(_props: CompositionProps): null {
 
 const registered: Registered[] = [];
 const ID = /^[A-Za-z0-9_-]+$/;
+const COMPOSITION_PROPS = ["id", "component", "width", "height", "fps", "durationInFrames", "defaultProps"];
 /** Sizes and frame counts are u32 in Rust. */
 const MAX_U32 = 4294967295;
 /** The entry file's module id, for messages. */
 let entryFile = "the entry file";
+/** Problems found while registering that don't stop the load. */
+let warnings: Warning[] = [];
 
 export function getComposition(index: number): Registered {
   const composition = registered[index];
@@ -46,11 +59,12 @@ export function getComposition(index: number): Registered {
 }
 
 /**
- * Called by Rust once per load. Returns the compositions as JSON.
+ * Called by Rust once per load. Returns `{ compositions, warnings }` as JSON.
  * `inputPropsJson` arrives as `undefined` when Rust passes `None`.
  */
 export function registerCompositions(root: unknown, inputPropsJson: string | undefined, entry: string): string {
   registered.length = 0;
+  warnings = [];
   entryFile = entry;
   const inputProps =
     typeof inputPropsJson === "string" ? (JSON.parse(inputPropsJson) as Record<string, unknown>) : {};
@@ -58,7 +72,8 @@ export function registerCompositions(root: unknown, inputPropsJson: string | und
   if (registered.length === 0) {
     throw new Error(`The default export of ${entryFile} contains no <Composition>`);
   }
-  return `[${registered.map((c) => c.json).join(",")}]`;
+  const compositions = registered.map((c) => c.json).join(",");
+  return `{"compositions":[${compositions}],"warnings":${JSON.stringify(warnings)}}`;
 }
 
 function walk(node: unknown, inputProps: Record<string, unknown>): void {
@@ -117,6 +132,7 @@ function add(element: OxElement, inputProps: Record<string, unknown>): void {
   } catch (error) {
     throw fail(`defaultProps can't be stored as JSON: ${error instanceof Error ? error.message : String(error)}`);
   }
+  warnings.push(...unknownProps(`<Composition id="${p.id}">`, element.props, COMPOSITION_PROPS, element.source));
   registered.push({
     ...info,
     component: p.component,

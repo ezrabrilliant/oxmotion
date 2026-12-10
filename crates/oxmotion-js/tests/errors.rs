@@ -242,6 +242,87 @@ fn bad_style_values_and_unknown_props_become_warnings() {
 }
 
 #[test]
+fn unknown_sequence_props_become_warnings() {
+    let main = r#"import { Text, Sequence } from "oxmotion";
+export const Main = () => <Sequence from={5} durationInFrame={2} name="intro"><Text>hi</Text></Sequence>;
+"#;
+    let dir = project(&[("src/index.tsx", ENTRY), ("src/Main.tsx", main)]);
+    let mut engine = load(dir.path()).unwrap();
+    // Before the sequence starts and after: the typo is reported on every frame.
+    for frame in [0, 20] {
+        let output = engine.render_frame("Main", frame).unwrap();
+        let messages: Vec<String> = output
+            .warnings
+            .iter()
+            .map(|w| format!("{} @{}", w.message, w.source.as_ref().unwrap()))
+            .collect();
+        assert_eq!(
+            messages,
+            [
+                "<Sequence> doesn't support the prop \"durationInFrame\", so it has no effect @src/Main.tsx:2:27"
+            ],
+            "frame {frame}"
+        );
+    }
+}
+
+#[test]
+fn unknown_composition_props_become_load_warnings() {
+    let entry = r#"import { Composition } from "oxmotion";
+import { Main } from "./Main";
+export default <Composition id="Main" component={Main} width={100} height={100} fps={30} durationInFrames={30} durationInSeconds={1} />;
+"#;
+    let dir = project(&[
+        ("src/index.tsx", entry),
+        ("src/Main.tsx", "export const Main = () => null;\n"),
+    ]);
+    let engine = load(dir.path()).unwrap();
+    let messages: Vec<String> = engine
+        .load_warnings()
+        .iter()
+        .map(|w| format!("{} @{}", w.message, w.source.as_ref().unwrap()))
+        .collect();
+    assert_eq!(
+        messages,
+        [
+            "<Composition id=\"Main\"> doesn't support the prop \"durationInSeconds\", so it has no effect @src/index.tsx:3:16"
+        ]
+    );
+    let clean = project(&[
+        ("src/index.tsx", ENTRY),
+        ("src/Main.tsx", "export const Main = () => null;\n"),
+    ]);
+    assert!(load(clean.path()).unwrap().load_warnings().is_empty());
+}
+
+#[test]
+fn input_props_must_be_an_object() {
+    let dir = project(&[
+        ("src/index.tsx", ENTRY),
+        ("src/Main.tsx", "export const Main = () => null;\n"),
+    ]);
+    for (props, expected) in [
+        (
+            serde_json::json!([1, 2]),
+            "input props must be a JSON object, got an array",
+        ),
+        (
+            serde_json::json!(5),
+            "input props must be a JSON object, got the number 5",
+        ),
+    ] {
+        let options = LoadOptions {
+            input_props: Some(props),
+            ..LoadOptions::default()
+        };
+        let error = QuickJsEngine::load(dir.path(), "src/index.tsx", options)
+            .err()
+            .expect("loading should fail");
+        assert_eq!(error.to_string(), expected);
+    }
+}
+
+#[test]
 fn hooks_outside_a_frame_fail_clearly() {
     let dir = project(&[
         ("src/index.tsx", ENTRY),

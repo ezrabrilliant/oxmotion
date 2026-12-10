@@ -52,6 +52,10 @@ pub enum JsError {
         limit_bytes: usize,
     },
 
+    /// `LoadOptions::input_props` (the CLI's `--props`) isn't a JSON object.
+    #[error("input props must be a JSON object, got {found}")]
+    InvalidInputProps { found: String },
+
     #[error("there is no composition \"{id}\"; available: {}", available.join(", "))]
     UnknownComposition { id: String, available: Vec<String> },
 

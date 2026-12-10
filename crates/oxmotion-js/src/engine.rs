@@ -3,7 +3,7 @@ use std::path::Path;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use oxmotion_core::{CompositionInfo, FrameOutput, SourceLocation};
+use oxmotion_core::{CompositionInfo, FrameOutput, SourceLocation, Warning};
 use rquickjs::{
     CatchResultExt, CaughtError, Context, Ctx, Function, Module, Object, Persistent, Runtime, Value,
 };
@@ -20,13 +20,18 @@ pub trait JsEngine {
     /// The compositions registered in the entry file.
     fn compositions(&self) -> &[CompositionInfo];
 
+    /// Problems found while loading that didn't stop it, such as unknown
+    /// `<Composition>` props.
+    fn load_warnings(&self) -> &[Warning];
+
     /// Runs the composition's component for `frame` and returns its element tree.
     fn render_frame(&mut self, composition_id: &str, frame: u32) -> Result<FrameOutput, JsError>;
 }
 
 #[derive(Debug, Clone)]
 pub struct LoadOptions {
-    /// Merged over each composition's `defaultProps` (the CLI's `--props`).
+    /// Merged over each composition's `defaultProps` (the CLI's `--props`). It must be
+    /// a JSON object.
     pub input_props: Option<serde_json::Value>,
     /// How long the JS of one frame (or of loading the project) may run.
     pub time_budget: Duration,
@@ -54,9 +59,17 @@ pub struct QuickJsEngine {
     /// expand.ts's `failureSite`: where a failed frame's error passed through.
     failure_site: Persistent<Function<'static>>,
     compositions: Vec<CompositionInfo>,
+    load_warnings: Vec<Warning>,
     options: LoadOptions,
     // Declared last so the runtime outlives the context and functions above.
     _runtime: Runtime,
+}
+
+/// What registry.ts's `registerCompositions` returns.
+#[derive(Deserialize)]
+struct Registration {
+    compositions: Vec<CompositionInfo>,
+    warnings: Vec<Warning>,
 }
 
 /// The component path and innermost component element of a frame's error, as
@@ -111,6 +124,13 @@ impl QuickJsEngine {
     /// Loads the project at `root`, starting from `entry` (a project-relative path such
     /// as `src/index.tsx`), and reads its compositions.
     pub fn load(root: &Path, entry: &str, options: LoadOptions) -> Result<Self, JsError> {
+        if let Some(props) = &options.input_props
+            && !props.is_object()
+        {
+            return Err(JsError::InvalidInputProps {
+                found: describe_json(props),
+            });
+        }
         let runtime = Runtime::new()?;
         runtime.set_memory_limit(options.memory_limit_bytes);
         let registry = ModuleRegistry::new(root.to_path_buf());
@@ -142,26 +162,27 @@ impl QuickJsEngine {
                 .call((root_value, props_json, entry))
                 .catch(&ctx)
                 .map_err(fail)?;
-            let compositions: Vec<CompositionInfo> = serde_json::from_str(&json)
+            let registration: Registration = serde_json::from_str(&json)
                 .map_err(|e| JsError::Internal(format!("invalid composition list: {e}")))?;
             let expand_module = import(&ctx, "oxmotion/internal/expand.ts").map_err(fail)?;
             let render: Function = expand_module.get("renderFrame")?;
             let failure_site: Function = expand_module.get("failureSite")?;
             Ok((
-                compositions,
+                registration,
                 Persistent::save(&ctx, render),
                 Persistent::save(&ctx, failure_site),
             ))
         });
         budget.disarm();
-        let (compositions, render, failure_site) = loaded?;
+        let (registration, render, failure_site) = loaded?;
         Ok(QuickJsEngine {
             context,
             registry,
             budget,
             render,
             failure_site,
-            compositions,
+            compositions: registration.compositions,
+            load_warnings: registration.warnings,
             options,
             _runtime: runtime,
         })
@@ -198,6 +219,10 @@ impl QuickJsEngine {
 impl JsEngine for QuickJsEngine {
     fn compositions(&self) -> &[CompositionInfo] {
         &self.compositions
+    }
+
+    fn load_warnings(&self) -> &[Warning] {
+        &self.load_warnings
     }
 
     fn render_frame(&mut self, composition_id: &str, frame: u32) -> Result<FrameOutput, JsError> {
@@ -239,6 +264,18 @@ impl JsEngine for QuickJsEngine {
         self.budget.disarm();
         serde_json::from_str(&result?)
             .map_err(|e| JsError::Internal(format!("invalid frame output: {e}")))
+    }
+}
+
+/// "an array", "the number 5", ... for messages about JSON values.
+fn describe_json(value: &serde_json::Value) -> String {
+    match value {
+        serde_json::Value::Null => "null".to_string(),
+        serde_json::Value::Bool(b) => format!("the boolean {b}"),
+        serde_json::Value::Number(n) => format!("the number {n}"),
+        serde_json::Value::String(s) => format!("the string {s:?}"),
+        serde_json::Value::Array(_) => "an array".to_string(),
+        serde_json::Value::Object(_) => "an object".to_string(),
     }
 }
 
