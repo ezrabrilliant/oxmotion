@@ -10,23 +10,64 @@ const PUBLIC_BUILTINS: [&str; 3] = [
     "oxmotion/jsx-dev-runtime",
 ];
 
-const NODE_BUILTINS: [&str; 18] = [
+/// The first path segment of every module in Node 24's `require("module").builtinModules`
+/// that works without the `node:` prefix (`fs/promises` is caught through `fs`). Modules
+/// that need the prefix, such as `node:sqlite`, are caught by the prefix check.
+const NODE_BUILTINS: [&str; 56] = [
+    "_http_agent",
+    "_http_client",
+    "_http_common",
+    "_http_incoming",
+    "_http_outgoing",
+    "_http_server",
+    "_stream_duplex",
+    "_stream_passthrough",
+    "_stream_readable",
+    "_stream_transform",
+    "_stream_wrap",
+    "_stream_writable",
+    "_tls_common",
+    "_tls_wrap",
     "assert",
+    "async_hooks",
     "buffer",
     "child_process",
+    "cluster",
+    "console",
+    "constants",
     "crypto",
+    "dgram",
+    "diagnostics_channel",
+    "dns",
+    "domain",
     "events",
     "fs",
     "http",
+    "http2",
     "https",
+    "inspector",
     "module",
     "net",
     "os",
     "path",
+    "perf_hooks",
     "process",
+    "punycode",
+    "querystring",
+    "readline",
+    "repl",
     "stream",
+    "string_decoder",
+    "sys",
+    "timers",
+    "tls",
+    "trace_events",
+    "tty",
     "url",
     "util",
+    "v8",
+    "vm",
+    "wasi",
     "worker_threads",
     "zlib",
 ];
@@ -345,6 +386,26 @@ mod tests {
             resolve(dir.path(), "oxmotion/internal/expand.ts", "./registry.ts").unwrap(),
             "oxmotion/internal/registry.ts"
         );
+    }
+
+    #[test]
+    fn knows_every_node_built_in_module() {
+        let dir = project(&[]);
+        for specifier in [
+            "dns",
+            "vm",
+            "readline",
+            "timers",
+            "fs/promises",
+            "_http_agent",
+            "node:sqlite",
+        ] {
+            assert_eq!(
+                reason(resolve(dir.path(), "src/a.tsx", specifier).unwrap_err()),
+                "Node.js built-in modules aren't available in oxmotion",
+                "{specifier}"
+            );
+        }
     }
 
     #[test]
