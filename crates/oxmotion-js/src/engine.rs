@@ -438,6 +438,15 @@ fn convert(
             };
             (message, stack)
         }
+        // QuickJS throws `null` when it has no memory left for an error object
+        // (quickjs.c, JS_ThrowError2), which is how most memory exhaustion ends. A
+        // literal `throw null` is reported as running out of memory too.
+        CaughtError::Value(value) if value.is_null() => {
+            return JsError::OutOfMemory {
+                frame,
+                limit_bytes: options.memory_limit_bytes,
+            };
+        }
         CaughtError::Value(value) => (
             format!("a non-Error value was thrown: {}", thrown_text(&value)),
             Vec::new(),

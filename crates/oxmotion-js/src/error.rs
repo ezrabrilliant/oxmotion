@@ -46,6 +46,8 @@ pub enum JsError {
         budget: Duration,
     },
 
+    /// The JS heap reached `LoadOptions::memory_limit_bytes`. QuickJS throws `null` when
+    /// it can't even allocate the error, so a literal `throw null` is reported as this.
     #[error("{}JS exceeded the {} MB memory limit", frame_prefix(*frame), limit_bytes / (1024 * 1024))]
     OutOfMemory {
         frame: Option<u32>,

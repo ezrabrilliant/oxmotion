@@ -123,3 +123,29 @@ fn large_allocations_hit_the_memory_limit() {
         "frame 0: JS exceeded the 32 MB memory limit"
     );
 }
+
+#[test]
+fn every_kind_of_allocation_hits_the_memory_limit() {
+    // When QuickJS has no memory left to build the error object, it throws `null`.
+    let loops = [
+        "const all: any[] = []; for (;;) all.push({ a: 1 });",
+        "let a: any = []; for (;;) a = [a, [1, 2, 3]];",
+        "const all: any[] = []; for (let i = 0; ; i++) all.push(() => i);",
+        "const m = new Map(); for (let i = 0; ; i++) m.set(i, { i });",
+        "const all: string[] = []; for (let i = 0; ; i++) all.push(\"x\".repeat(100) + i);",
+    ];
+    for body in loops {
+        let main = format!("export const Main = () => {{ {body} }};\n");
+        let dir = project(&[("src/index.tsx", ENTRY), ("src/Main.tsx", &main)]);
+        let options = LoadOptions {
+            memory_limit_bytes: 32 * 1024 * 1024,
+            ..LoadOptions::default()
+        };
+        let mut engine = QuickJsEngine::load(dir.path(), "src/index.tsx", options).unwrap();
+        let error = engine.render_frame("Main", 0).unwrap_err();
+        assert!(
+            matches!(error, JsError::OutOfMemory { frame: Some(0), .. }),
+            "{body}: {error:?}"
+        );
+    }
+}
