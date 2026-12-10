@@ -1,0 +1,240 @@
+use std::path::Path;
+
+use crate::JsError;
+use crate::builtins;
+
+/// Built-in modules that user code may import.
+const PUBLIC_BUILTINS: [&str; 3] = [
+    "oxmotion",
+    "oxmotion/jsx-runtime",
+    "oxmotion/jsx-dev-runtime",
+];
+
+const NODE_BUILTINS: [&str; 18] = [
+    "assert",
+    "buffer",
+    "child_process",
+    "crypto",
+    "events",
+    "fs",
+    "http",
+    "https",
+    "module",
+    "net",
+    "os",
+    "path",
+    "process",
+    "stream",
+    "url",
+    "util",
+    "worker_threads",
+    "zlib",
+];
+
+const SCRIPT_EXTENSIONS: [&str; 4] = [".tsx", ".ts", ".jsx", ".js"];
+
+/// Turns an import specifier into a module id.
+///
+/// Module ids are project-relative paths with `/` separators (`src/Intro.tsx`), or the
+/// names of built-in modules (`oxmotion`, `oxmotion/internal/expand.ts`). An empty
+/// `importer` means the import comes from Rust, which may name any module directly.
+pub(crate) fn resolve(root: &Path, importer: &str, specifier: &str) -> Result<String, JsError> {
+    if importer.is_empty() {
+        return Ok(specifier.to_string());
+    }
+    if builtins::is_builtin(importer) {
+        return match specifier.strip_prefix("./") {
+            Some(file) => Ok(format!("oxmotion/internal/{file}")),
+            None if PUBLIC_BUILTINS.contains(&specifier) => Ok(specifier.to_string()),
+            None => Err(JsError::Internal(format!(
+                "built-in module {importer} imports unknown module {specifier}"
+            ))),
+        };
+    }
+    let fail = |reason: String| JsError::Import {
+        specifier: specifier.to_string(),
+        importer: importer.to_string(),
+        reason,
+    };
+    if PUBLIC_BUILTINS.contains(&specifier) {
+        return Ok(specifier.to_string());
+    }
+    if specifier.starts_with("./") || specifier.starts_with("../") {
+        return resolve_relative(root, importer, specifier).map_err(fail);
+    }
+    let first_segment = specifier.split('/').next().unwrap_or(specifier);
+    if specifier.starts_with("node:") || NODE_BUILTINS.contains(&first_segment) {
+        return Err(fail(
+            "Node.js built-in modules aren't available in oxmotion".to_string(),
+        ));
+    }
+    if specifier.starts_with('/') || specifier.contains(':') {
+        return Err(fail(
+            "absolute paths aren't supported; use a relative import".to_string(),
+        ));
+    }
+    Err(fail(
+        "npm packages aren't supported yet; only relative imports and \"oxmotion\" work"
+            .to_string(),
+    ))
+}
+
+fn resolve_relative(root: &Path, importer: &str, specifier: &str) -> Result<String, String> {
+    let mut parts: Vec<&str> = importer.split('/').collect();
+    parts.pop(); // the importer's file name
+    for segment in specifier.split('/') {
+        match segment {
+            "" | "." => {}
+            ".." => {
+                if parts.pop().is_none() {
+                    return Err("the file is outside the project folder".to_string());
+                }
+            }
+            name => parts.push(name),
+        }
+    }
+    let base = parts.join("/");
+    let has_extension = [".tsx", ".ts", ".jsx", ".js", ".json"]
+        .iter()
+        .any(|ext| base.ends_with(ext));
+    let candidates: Vec<String> = if has_extension {
+        vec![base.clone()]
+    } else {
+        SCRIPT_EXTENSIONS
+            .iter()
+            .map(|ext| format!("{base}{ext}"))
+            .chain(
+                SCRIPT_EXTENSIONS
+                    .iter()
+                    .map(|ext| format!("{base}/index{ext}")),
+            )
+            .collect()
+    };
+    candidates
+        .iter()
+        .find(|candidate| root.join(candidate).is_file())
+        .cloned()
+        .ok_or_else(|| format!("file not found (tried {})", candidates.join(", ")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn project(files: &[&str]) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        for file in files {
+            let path = dir.path().join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "").unwrap();
+        }
+        dir
+    }
+
+    fn reason(error: JsError) -> String {
+        match error {
+            JsError::Import { reason, .. } => reason,
+            other => panic!("expected an import error, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn rust_imports_pass_through() {
+        let dir = project(&[]);
+        assert_eq!(
+            resolve(dir.path(), "", "oxmotion/internal/expand.ts").unwrap(),
+            "oxmotion/internal/expand.ts"
+        );
+    }
+
+    #[test]
+    fn resolves_relative_imports_with_extension_lookup() {
+        let dir = project(&[
+            "src/Intro.tsx",
+            "src/parts/Badge.ts",
+            "src/lib/index.js",
+            "src/theme.json",
+        ]);
+        let root = dir.path();
+        assert_eq!(
+            resolve(root, "src/index.tsx", "./Intro").unwrap(),
+            "src/Intro.tsx"
+        );
+        assert_eq!(
+            resolve(root, "src/Intro.tsx", "./parts/Badge").unwrap(),
+            "src/parts/Badge.ts"
+        );
+        assert_eq!(
+            resolve(root, "src/parts/Badge.ts", "../lib").unwrap(),
+            "src/lib/index.js"
+        );
+        assert_eq!(
+            resolve(root, "src/index.tsx", "./theme.json").unwrap(),
+            "src/theme.json"
+        );
+    }
+
+    #[test]
+    fn reports_missing_files_with_the_candidates_tried() {
+        let dir = project(&[]);
+        let error = resolve(dir.path(), "src/index.tsx", "./Nope").unwrap_err();
+        assert_eq!(
+            reason(error),
+            "file not found (tried src/Nope.tsx, src/Nope.ts, src/Nope.jsx, src/Nope.js, src/Nope/index.tsx, src/Nope/index.ts, src/Nope/index.jsx, src/Nope/index.js)"
+        );
+    }
+
+    #[test]
+    fn refuses_to_leave_the_project_folder() {
+        let dir = project(&[]);
+        let error = resolve(dir.path(), "src/index.tsx", "../../secret").unwrap_err();
+        assert_eq!(reason(error), "the file is outside the project folder");
+    }
+
+    #[test]
+    fn allows_only_public_builtins_from_user_code() {
+        let dir = project(&[]);
+        let root = dir.path();
+        assert_eq!(resolve(root, "src/a.tsx", "oxmotion").unwrap(), "oxmotion");
+        assert_eq!(
+            resolve(root, "src/a.tsx", "oxmotion/jsx-dev-runtime").unwrap(),
+            "oxmotion/jsx-dev-runtime"
+        );
+        assert!(resolve(root, "src/a.tsx", "oxmotion/internal/expand.ts").is_err());
+    }
+
+    #[test]
+    fn maps_relative_imports_inside_builtins_to_internal_modules() {
+        let dir = project(&[]);
+        assert_eq!(
+            resolve(dir.path(), "oxmotion", "./element.ts").unwrap(),
+            "oxmotion/internal/element.ts"
+        );
+        assert_eq!(
+            resolve(dir.path(), "oxmotion/internal/expand.ts", "./registry.ts").unwrap(),
+            "oxmotion/internal/registry.ts"
+        );
+    }
+
+    #[test]
+    fn explains_unsupported_imports() {
+        let dir = project(&[]);
+        let root = dir.path();
+        assert_eq!(
+            reason(resolve(root, "src/a.tsx", "node:fs").unwrap_err()),
+            "Node.js built-in modules aren't available in oxmotion"
+        );
+        assert_eq!(
+            reason(resolve(root, "src/a.tsx", "path").unwrap_err()),
+            "Node.js built-in modules aren't available in oxmotion"
+        );
+        assert_eq!(
+            reason(resolve(root, "src/a.tsx", "d3-scale").unwrap_err()),
+            "npm packages aren't supported yet; only relative imports and \"oxmotion\" work"
+        );
+        assert_eq!(
+            reason(resolve(root, "src/a.tsx", "C:/x.ts").unwrap_err()),
+            "absolute paths aren't supported; use a relative import"
+        );
+    }
+}
