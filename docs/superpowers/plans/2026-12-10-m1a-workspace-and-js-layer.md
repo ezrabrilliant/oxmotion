@@ -3627,6 +3627,7 @@ The helpers must return Remotion's numbers within 1e-6. The test doesn't trust h
 
 - `generate.mjs` runs Remotion's `spring`, `measureSpring`, `interpolate` and `Easing` over 2,626 cases and writes `helpers.json`, which is committed.
 - `tests/helpers.rs` runs the same cases inside QuickJS through `evaluate_module` and lists every case that differs.
+- `easing-spec.js` parses the easing notation, such as `"inOut(bezier(0.33,1,0.68,1))"`, for both sides. `generate.mjs` imports it, and `tests/helpers.rs` embeds it into the check project, so the two sides can't read a case differently.
 
 The fixture is the only place Node is needed. CI doesn't need it, because `helpers.json` is committed.
 
@@ -3646,6 +3647,7 @@ The behaviours below were found by comparing outputs, never by reading Remotion'
 - Create: `crates/oxmotion-js/js/easing.ts`
 - Create: `crates/oxmotion-js/js/spring.ts`
 - Create: `crates/oxmotion-js/tests/fixtures/remotion/package.json`
+- Create: `crates/oxmotion-js/tests/fixtures/remotion/easing-spec.js`
 - Create: `crates/oxmotion-js/tests/fixtures/remotion/generate.mjs`
 - Create: `crates/oxmotion-js/tests/helpers.rs`
 - Create (generated): `crates/oxmotion-js/tests/fixtures/remotion/helpers.json`
@@ -3685,6 +3687,22 @@ Create `crates/oxmotion-js/tests/fixtures/remotion/package.json`:
 }
 ```
 
+Create `crates/oxmotion-js/tests/fixtures/remotion/easing-spec.js`:
+
+```text
+// The easing notation of helpers.json, shared by generate.mjs (Node, running Remotion)
+// and tests/helpers.rs (QuickJS, running oxmotion), so both sides read a case the
+// same way. Examples: "quad", "poly(4)", "inOut(bezier(0.33,1,0.68,1))".
+// `Easing` is the Easing object of the library under test; null means no easing.
+export function parseEasing(Easing, spec) {
+  if (spec === null) return undefined;
+  const [, name, inner] = /^(\w+)(?:\((.*)\))?$/.exec(spec);
+  if (inner === undefined) return Easing[name];
+  if (name === "in" || name === "out" || name === "inOut") return Easing[name](parseEasing(Easing, inner));
+  return Easing[name](...inner.split(",").map(Number));
+}
+```
+
 Create `crates/oxmotion-js/tests/fixtures/remotion/generate.mjs`:
 
 ```js
@@ -3695,17 +3713,11 @@ Create `crates/oxmotion-js/tests/fixtures/remotion/generate.mjs`:
 // Usage (from this folder):  npm install && node generate.mjs > helpers.json
 import { createRequire } from "node:module";
 import { Easing, interpolate, measureSpring, spring } from "remotion";
+import { parseEasing } from "./easing-spec.js";
 
 const { version } = createRequire(import.meta.url)("remotion/package.json");
 
-/** Easing notation shared with tests/helpers.rs: "quad", "poly(4)", "inOut(bezier(0.33,1,0.68,1))". */
-function easing(spec) {
-  if (spec === null) return undefined;
-  const [, name, inner] = /^(\w+)(?:\((.*)\))?$/.exec(spec);
-  if (inner === undefined) return Easing[name];
-  if (name === "in" || name === "out" || name === "inOut") return Easing[name](easing(inner));
-  return Easing[name](...inner.split(",").map(Number));
-}
+const easing = (spec) => parseEasing(Easing, spec);
 
 const configs = [
   {},
@@ -3801,36 +3813,34 @@ use common::{ENTRY, load, project};
 use serde_json::{Value, json};
 
 const REFERENCE: &str = include_str!("fixtures/remotion/helpers.json");
+const EASING_SPEC: &str = include_str!("fixtures/remotion/easing-spec.js");
 
-/// Runs every reference case through oxmotion's helpers. The easing notation matches generate.mjs.
+/// Runs every reference case through oxmotion's helpers, reading easings with the same
+/// parser generate.mjs uses.
 const CHECK: &str = r#"import { Easing, interpolate, measureSpring, spring } from "oxmotion";
 import cases from "./cases.json";
+import { parseEasing } from "./easing-spec.js";
 
-function easing(spec: string | null): ((t: number) => number) | undefined {
-  if (spec === null) return undefined;
-  const [, name, inner] = /^(\w+)(?:\((.*)\))?$/.exec(spec)!;
-  const table = Easing as any;
-  if (inner === undefined) return table[name];
-  if (name === "in" || name === "out" || name === "inOut") return table[name](easing(inner));
-  return table[name](...inner.split(",").map(Number));
-}
+const easing = (spec: string | null) => parseEasing(Easing, spec);
 
 export default {
   spring: cases.spring.map((c: any) => spring(c.args)),
   measureSpring: cases.measureSpring.map((c: any) => measureSpring(c.args)),
-  easing: cases.easing.map((c: any) => easing(c.name)!(c.t)),
+  easing: cases.easing.map((c: any) => easing(c.name)(c.t)),
   interpolate: cases.interpolate.map((c: any) =>
     interpolate(c.input, c.inputRange, c.outputRange, { ...c.options, easing: easing(c.easing) }),
   ),
 };
 "#;
 
-/// Evaluates `source` as `src/check.ts` in a project that also holds the reference cases.
+/// Evaluates `source` as `src/check.ts` in a project that also holds the reference
+/// cases and the easing parser.
 fn evaluate(source: &str) -> Value {
     let dir = project(&[
         ("src/index.tsx", ENTRY),
         ("src/Main.tsx", "export const Main = () => null;\n"),
         ("src/cases.json", REFERENCE),
+        ("src/easing-spec.js", EASING_SPEC),
         ("src/check.ts", source),
     ]);
     load(dir.path())
@@ -4238,6 +4248,7 @@ Expected: all tests pass, and there are no warnings.
 git add crates/oxmotion-js/src/builtins.rs \
         crates/oxmotion-js/js/index.ts \
         crates/oxmotion-js/tests/fixtures/remotion/package.json \
+        crates/oxmotion-js/tests/fixtures/remotion/easing-spec.js \
         crates/oxmotion-js/tests/fixtures/remotion/generate.mjs \
         crates/oxmotion-js/tests/helpers.rs \
         crates/oxmotion-js/tests/fixtures/remotion/helpers.json \
