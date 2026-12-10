@@ -1,5 +1,5 @@
 // Reads the <Composition> elements from the entry file's default export.
-import { at, describe, Fragment, isElement, type Component, type OxElement } from "./element.ts";
+import { at, describe, Fragment, isElement, type Component, type OxElement, type Source } from "./element.ts";
 
 export type CompositionProps = {
   id: string;
@@ -21,6 +21,10 @@ export type Registered = {
   defaultProps: Record<string, unknown>;
   /** defaultProps with the input props (CLI --props) merged on top. */
   props: Record<string, unknown>;
+  /** Where the <Composition> element was written, for errors in its root component. */
+  source: Source | null;
+  /** The CompositionInfo Rust reads, as JSON. */
+  json: string;
 };
 
 /** Registers a video in the entry file. It is read by the runtime, never rendered. */
@@ -30,6 +34,10 @@ export function Composition(_props: CompositionProps): null {
 
 const registered: Registered[] = [];
 const ID = /^[A-Za-z0-9_-]+$/;
+/** Sizes and frame counts are u32 in Rust. */
+const MAX_U32 = 4294967295;
+/** The entry file's module id, for messages. */
+let entryFile = "the entry file";
 
 export function getComposition(index: number): Registered {
   const composition = registered[index];
@@ -41,24 +49,16 @@ export function getComposition(index: number): Registered {
  * Called by Rust once per load. Returns the compositions as JSON.
  * `inputPropsJson` arrives as `undefined` when Rust passes `None`.
  */
-export function registerCompositions(root: unknown, inputPropsJson?: string): string {
+export function registerCompositions(root: unknown, inputPropsJson: string | undefined, entry: string): string {
   registered.length = 0;
+  entryFile = entry;
   const inputProps =
     typeof inputPropsJson === "string" ? (JSON.parse(inputPropsJson) as Record<string, unknown>) : {};
   walk(root, inputProps);
   if (registered.length === 0) {
-    throw new Error("The entry file's default export contains no <Composition>");
+    throw new Error(`The default export of ${entryFile} contains no <Composition>`);
   }
-  return JSON.stringify(
-    registered.map(({ id, width, height, fps, durationInFrames, defaultProps }) => ({
-      id,
-      width,
-      height,
-      fps,
-      durationInFrames,
-      defaultProps,
-    })),
-  );
+  return `[${registered.map((c) => c.json).join(",")}]`;
 }
 
 function walk(node: unknown, inputProps: Record<string, unknown>): void {
@@ -68,7 +68,7 @@ function walk(node: unknown, inputProps: Record<string, unknown>): void {
     return;
   }
   if (!isElement(node)) {
-    throw new Error(`The entry file's default export must contain <Composition> elements, found ${describe(node)}`);
+    throw new Error(`The default export of ${entryFile} must contain <Composition> elements, found ${describe(node)}`);
   }
   if (node.type === Fragment) {
     walk(node.props.children, inputProps);
@@ -92,8 +92,8 @@ function add(element: OxElement, inputProps: Record<string, unknown>): void {
   if (typeof p.component !== "function") throw fail("component must be a function component");
   for (const key of ["width", "height", "durationInFrames"] as const) {
     const value = p[key];
-    if (typeof value !== "number" || !Number.isInteger(value) || value <= 0) {
-      throw fail(`${key} must be a positive whole number, got ${describe(value)}`);
+    if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > MAX_U32) {
+      throw fail(`${key} must be a whole number from 1 to ${MAX_U32}, got ${describe(value)}`);
     }
   }
   if (typeof p.fps !== "number" || !Number.isFinite(p.fps) || p.fps <= 0) {
@@ -103,14 +103,25 @@ function add(element: OxElement, inputProps: Record<string, unknown>): void {
   if (typeof defaultProps !== "object" || defaultProps === null || Array.isArray(defaultProps)) {
     throw fail("defaultProps must be an object");
   }
-  registered.push({
+  const info = {
     id: p.id,
-    component: p.component,
     width: p.width as number,
     height: p.height as number,
     fps: p.fps,
     durationInFrames: p.durationInFrames as number,
     defaultProps,
+  };
+  let json: string;
+  try {
+    json = JSON.stringify(info);
+  } catch (error) {
+    throw fail(`defaultProps can't be stored as JSON: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  registered.push({
+    ...info,
+    component: p.component,
     props: { ...defaultProps, ...inputProps },
+    source: element.source,
+    json,
   });
 }

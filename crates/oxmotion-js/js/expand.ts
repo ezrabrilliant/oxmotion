@@ -35,6 +35,14 @@ type FrameState = {
 
 let current: FrameState | null = null;
 
+/**
+ * The innermost component or <Sequence> an error passed through: its path and where
+ * its element was written. Kept here rather than on the error, because strings and
+ * frozen errors can't carry extra properties.
+ */
+type FailureSite = { error: unknown; path: string[]; source: Source | null };
+let failure: FailureSite | null = null;
+
 function state(hook: string): FrameState {
   if (current === null) {
     throw new Error(`${hook} can only be called inside a component while a frame renders`);
@@ -69,17 +77,33 @@ export function renderFrame(compositionIndex: number, frame: number): string {
   const composition = getComposition(compositionIndex);
   const s: FrameState = { frames: [frame], composition, nodes: [], warnings: [], path: [] };
   current = s;
+  failure = null;
   installRandom(frame, () =>
     s.warnings.push({
       message: "Math.random() is seeded from the frame number, so it returns the same values for the same frame on every render",
     }),
   );
   try {
-    expand(createElement(composition.component, composition.props, null, null), null, "root", null);
+    // The root element stands where the <Composition> was written.
+    const root = createElement(composition.component, composition.props, null, composition.source);
+    expand(root, null, "root", null);
     return JSON.stringify({ nodes: s.nodes, warnings: s.warnings });
   } finally {
     current = null;
   }
+}
+
+/**
+ * Called by Rust after renderFrame threw `error`. Returns, as JSON, the component path
+ * and the location of the innermost component the error passed through, or an empty
+ * path when it passed through none.
+ */
+export function failureSite(error: unknown): string {
+  const site = failure !== null && Object.is(failure.error, error) ? failure : null;
+  return JSON.stringify({
+    path: site?.path ?? [],
+    source: site?.source ? location(site.source) : null,
+  });
 }
 
 function expand(node: unknown, parent: number | null, parentKind: ParentKind, owner: Source | null): void {
@@ -115,11 +139,10 @@ function expand(node: unknown, parent: number | null, parentKind: ParentKind, ow
   }
 }
 
-/** Records the component path on the first (innermost) error that passes through. */
-function annotate(error: unknown, path: string[]): void {
-  if (typeof error === "object" && error !== null && !("__oxmotionPath" in error)) {
-    (error as { __oxmotionPath?: string[] }).__oxmotionPath = path.slice();
-  }
+/** Records where an error was first seen: the innermost component it passed through. */
+function annotate(error: unknown, element: OxElement): void {
+  if (failure !== null && Object.is(failure.error, error)) return;
+  failure = { error, path: (current as FrameState).path.slice(), source: element.source };
 }
 
 function expandComponent(element: OxElement, parent: number | null, parentKind: ParentKind): void {
@@ -129,7 +152,7 @@ function expandComponent(element: OxElement, parent: number | null, parentKind: 
   try {
     expand(type(element.props), parent, parentKind, element.source);
   } catch (error) {
-    annotate(error, s.path);
+    annotate(error, element);
     throw error;
   } finally {
     s.path.pop();
@@ -154,7 +177,7 @@ function expandSequence(element: OxElement, parent: number | null, parentKind: P
   try {
     expand(props.children, parent, parentKind, element.source);
   } catch (error) {
-    annotate(error, s.path);
+    annotate(error, element);
     throw error;
   } finally {
     s.frames.pop();

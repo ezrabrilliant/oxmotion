@@ -315,3 +315,122 @@ export function Badge() {
         at Badge (src/Badge.tsx:4:10)
     ");
 }
+
+#[test]
+fn thrown_strings_keep_their_text_component_path_and_location() {
+    let error = render_main(
+        r#"import { Box } from "oxmotion";
+const Inner = () => { throw "boom"; };
+export const Main = () => <Box><Inner /></Box>;
+"#,
+        2,
+    )
+    .unwrap_err();
+    // A string has no stack, so the location is where <Inner /> was written.
+    insta::assert_snapshot!(error.to_string(), @r"
+    frame 2 · <Main> › <Inner>
+    a non-Error value was thrown: boom
+        at <Inner> (src/Main.tsx:3:32)
+    ");
+}
+
+#[test]
+fn frozen_errors_keep_their_message_and_component_path() {
+    let error = render_main(
+        r#"import { Box } from "oxmotion";
+const Inner = () => { throw Object.freeze(new RangeError("frozen")); };
+export const Main = () => <Box><Inner /></Box>;
+"#,
+        2,
+    )
+    .unwrap_err();
+    let JsError::Runtime {
+        message,
+        component_path,
+        stack,
+        ..
+    } = &error
+    else {
+        panic!("expected a runtime error, got {error:?}");
+    };
+    assert_eq!(message, "RangeError: frozen");
+    assert_eq!(component_path, &["<Main>", "<Inner>"]);
+    assert_eq!(stack[0].function, "Inner");
+    assert_eq!(
+        (stack[0].location.file.as_str(), stack[0].location.line),
+        ("src/Main.tsx", 2)
+    );
+}
+
+#[test]
+fn errors_raised_by_oxmotion_itself_still_name_a_location() {
+    // Only built-in code is on the stack, so the innermost component's element is used.
+    let error = render_main(
+        "import { Box } from \"oxmotion\";\nconst Inner = () => <div />;\nexport const Main = () => <Box><Inner /></Box>;\n",
+        0,
+    )
+    .unwrap_err();
+    insta::assert_snapshot!(error.to_string(), @r"
+    frame 0 · <Main> › <Inner>
+    Error: <div> isn't an oxmotion element (src/Main.tsx:2:21). Use <Box> for containers and <Text> for text.
+        at <Inner> (src/Main.tsx:3:32)
+    ");
+}
+
+#[test]
+fn root_level_render_errors_point_at_the_composition() {
+    let text = render_main("export const Main = () => \"hello\";\n", 0).unwrap_err();
+    let object = render_main("export const Main = () => ({ a: 1 });\n", 0).unwrap_err();
+    insta::assert_snapshot!(text.to_string(), @r#"
+    frame 0 · <Main>
+    Error: The text "hello" must be inside <Text> (src/index.tsx:3:16)
+        at <Main> (src/index.tsx:3:16)
+    "#);
+    insta::assert_snapshot!(object.to_string(), @r"
+    frame 0 · <Main>
+    Error: Can't render an object (src/index.tsx:3:16). Components must return elements, strings, numbers, arrays or null.
+        at <Main> (src/index.tsx:3:16)
+    ");
+}
+
+/// The message of the error that loading an entry file with this source gives.
+fn load_entry_error(entry: &str) -> String {
+    let dir = project(&[("src/index.tsx", entry)]);
+    let error = load(dir.path()).err().expect("loading should fail");
+    let JsError::Runtime { message, .. } = &error else {
+        panic!("expected a runtime error, got {error:?}");
+    };
+    message.clone()
+}
+
+#[test]
+fn an_entry_without_compositions_is_named() {
+    assert_eq!(
+        load_entry_error("export default null;\n"),
+        "Error: The default export of src/index.tsx contains no <Composition>"
+    );
+}
+
+#[test]
+fn composition_sizes_must_fit_in_32_bits() {
+    let entry = r#"import { Composition } from "oxmotion";
+const Main = () => null;
+export default <Composition id="Main" component={Main} width={5000000000} height={100} fps={30} durationInFrames={30} />;
+"#;
+    assert_eq!(
+        load_entry_error(entry),
+        "Error: <Composition id=\"Main\">: width must be a whole number from 1 to 4294967295, got 5000000000 (src/index.tsx:3:16)"
+    );
+}
+
+#[test]
+fn default_props_that_are_not_json_name_the_composition() {
+    let entry = r#"import { Composition } from "oxmotion";
+const Main = () => null;
+export default <Composition id="Main" component={Main} width={100} height={100} fps={30} durationInFrames={30} defaultProps={{ n: 1n }} />;
+"#;
+    assert_eq!(
+        load_entry_error(entry),
+        "Error: <Composition id=\"Main\">: defaultProps can't be stored as JSON: BigInt are forbidden in JSON.stringify (src/index.tsx:3:16)"
+    );
+}

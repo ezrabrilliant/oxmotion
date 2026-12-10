@@ -113,7 +113,7 @@ export default <Composition id="my video" component={Main} width={10} height={10
         ),
         (
             "export default null;\n",
-            "The entry file's default export contains no <Composition>",
+            "The default export of src/index.tsx contains no <Composition>",
         ),
     ];
     for (entry, expected) in cases {

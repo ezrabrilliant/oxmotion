@@ -3,14 +3,15 @@ use std::path::Path;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use oxmotion_core::{CompositionInfo, FrameOutput};
+use oxmotion_core::{CompositionInfo, FrameOutput, SourceLocation};
 use rquickjs::{
     CatchResultExt, CaughtError, Context, Ctx, Function, Module, Object, Persistent, Runtime, Value,
 };
+use serde::Deserialize;
 
-use crate::JsError;
 use crate::loader::{IMPORT_ERROR_KEY, ModuleRegistry, OxLoader, OxResolver, SharedRegistry};
 use crate::stack::map_stack;
+use crate::{JsError, StackFrame};
 
 /// Runs a project's JS and returns one element tree per frame.
 ///
@@ -50,10 +51,31 @@ pub struct QuickJsEngine {
     registry: SharedRegistry,
     budget: Budget,
     render: Persistent<Function<'static>>,
+    /// expand.ts's `failureSite`: where a failed frame's error passed through.
+    failure_site: Persistent<Function<'static>>,
     compositions: Vec<CompositionInfo>,
     options: LoadOptions,
-    // Declared last so the runtime outlives the context and function above.
+    // Declared last so the runtime outlives the context and functions above.
     _runtime: Runtime,
+}
+
+/// The component path and innermost component element of a frame's error, as
+/// expand.ts recorded them.
+#[derive(Debug, Default, Deserialize)]
+struct FailureSite {
+    path: Vec<String>,
+    source: Option<SourceLocation>,
+}
+
+impl FailureSite {
+    /// The innermost component's element as a stack line, for errors whose own stack
+    /// has no user code in it.
+    fn frame(&self) -> Option<StackFrame> {
+        Some(StackFrame {
+            function: self.path.last()?.clone(),
+            location: self.source.clone()?,
+        })
+    }
 }
 
 /// Stops JS that runs past its deadline, through QuickJS's interrupt handler.
@@ -99,7 +121,7 @@ impl QuickJsEngine {
 
         budget.arm(options.time_budget);
         let loaded = context.with(|ctx| -> Result<_, JsError> {
-            let fail = |caught| convert(&registry, &budget, &options, caught, None);
+            let fail = |caught| convert(&registry, &budget, &options, caught, None, None);
             // Seeds Math.random before any project module runs. The entry's own imports
             // may run modules that never import "oxmotion".
             import(&ctx, "oxmotion/internal/random.ts").map_err(fail)?;
@@ -117,22 +139,28 @@ impl QuickJsEngine {
             let register: Function = registry_module.get("registerCompositions")?;
             let props_json = options.input_props.as_ref().map(|props| props.to_string());
             let json: String = register
-                .call((root_value, props_json))
+                .call((root_value, props_json, entry))
                 .catch(&ctx)
                 .map_err(fail)?;
             let compositions: Vec<CompositionInfo> = serde_json::from_str(&json)
                 .map_err(|e| JsError::Internal(format!("invalid composition list: {e}")))?;
             let expand_module = import(&ctx, "oxmotion/internal/expand.ts").map_err(fail)?;
             let render: Function = expand_module.get("renderFrame")?;
-            Ok((compositions, Persistent::save(&ctx, render)))
+            let failure_site: Function = expand_module.get("failureSite")?;
+            Ok((
+                compositions,
+                Persistent::save(&ctx, render),
+                Persistent::save(&ctx, failure_site),
+            ))
         });
         budget.disarm();
-        let (compositions, render) = loaded?;
+        let (compositions, render, failure_site) = loaded?;
         Ok(QuickJsEngine {
             context,
             registry,
             budget,
             render,
+            failure_site,
             compositions,
             options,
             _runtime: runtime,
@@ -145,7 +173,16 @@ impl QuickJsEngine {
         self.registry.borrow_mut().clear_pending_errors();
         self.budget.arm(self.options.time_budget);
         let result = self.context.with(|ctx| -> Result<String, JsError> {
-            let fail = |caught| convert(&self.registry, &self.budget, &self.options, caught, None);
+            let fail = |caught| {
+                convert(
+                    &self.registry,
+                    &self.budget,
+                    &self.options,
+                    caught,
+                    None,
+                    None,
+                )
+            };
             let module = import(&ctx, module_id).map_err(fail)?;
             let value: Value = module.get("default")?;
             ctx.json_stringify(value)?
@@ -188,12 +225,14 @@ impl JsEngine for QuickJsEngine {
                 .call((index as u32, frame))
                 .catch(&ctx)
                 .map_err(|caught| {
+                    let site = failure_site(&ctx, &self.failure_site, &caught);
                     convert(
                         &self.registry,
                         &self.budget,
                         &self.options,
                         caught,
                         Some(frame),
+                        site,
                     )
                 })
         });
@@ -211,13 +250,47 @@ fn import<'js>(ctx: &Ctx<'js>, module_id: &str) -> Result<Object<'js>, CaughtErr
         .catch(ctx)
 }
 
-/// Turns whatever QuickJS threw into the most specific `JsError`.
+/// Asks expand.ts where the error of a failed frame passed through. `None` when the
+/// error isn't a JS value or the question itself fails (after a timeout, say).
+fn failure_site<'js>(
+    ctx: &Ctx<'js>,
+    function: &Persistent<Function<'static>>,
+    caught: &CaughtError<'js>,
+) -> Option<FailureSite> {
+    let error: Value<'js> = match caught {
+        CaughtError::Exception(exception) => exception.clone().into_value(),
+        CaughtError::Value(value) => value.clone(),
+        CaughtError::Error(_) => return None,
+    };
+    let json: String = function.clone().restore(ctx).ok()?.call((error,)).ok()?;
+    serde_json::from_str(&json).ok()
+}
+
+/// What JS prints for a thrown value that isn't an Error: `String(value)`, or the JSON
+/// of a plain object.
+fn thrown_text(value: &Value<'_>) -> String {
+    let ctx = value.ctx();
+    if value.is_object()
+        && let Ok(Some(json)) = ctx.json_stringify(value.clone())
+        && let Ok(json) = json.to_string()
+    {
+        return json;
+    }
+    ctx.globals()
+        .get::<_, Function>("String")
+        .and_then(|string| string.call::<_, String>((value.clone(),)))
+        .unwrap_or_else(|_| format!("a {}", value.type_name()))
+}
+
+/// Turns whatever QuickJS threw into the most specific `JsError`. `site` says where a
+/// frame's error passed through; it is `None` while loading.
 fn convert(
     registry: &SharedRegistry,
     budget: &Budget,
     options: &LoadOptions,
     caught: CaughtError<'_>,
     frame: Option<u32>,
+    site: Option<FailureSite>,
 ) -> JsError {
     if let CaughtError::Exception(exception) = &caught {
         let id: Option<u32> = exception.get(IMPORT_ERROR_KEY).ok().flatten();
@@ -231,7 +304,8 @@ fn convert(
             budget: options.time_budget,
         };
     }
-    match caught {
+    let site = site.unwrap_or_default();
+    let (message, mut stack) = match caught {
         CaughtError::Exception(exception) => {
             let message = exception.message().unwrap_or_default();
             if message == "out of memory" {
@@ -241,27 +315,31 @@ fn convert(
                 };
             }
             let name: Option<String> = exception.get("name").ok();
-            let component_path: Vec<String> = exception.get("__oxmotionPath").unwrap_or_default();
             let stack = exception
                 .stack()
                 .map(|stack| map_stack(&registry.borrow(), &stack))
                 .unwrap_or_default();
-            JsError::Runtime {
-                message: match name {
-                    Some(name) if !name.is_empty() => format!("{name}: {message}"),
-                    _ => message,
-                },
-                frame,
-                component_path,
-                stack,
-            }
+            let message = match name {
+                Some(name) if !name.is_empty() => format!("{name}: {message}"),
+                _ => message,
+            };
+            (message, stack)
         }
-        CaughtError::Value(value) => JsError::Runtime {
-            message: format!("a non-Error value was thrown: {value:?}"),
-            frame,
-            component_path: Vec::new(),
-            stack: Vec::new(),
-        },
-        CaughtError::Error(error) => JsError::Internal(error.to_string()),
+        CaughtError::Value(value) => (
+            format!("a non-Error value was thrown: {}", thrown_text(&value)),
+            Vec::new(),
+        ),
+        CaughtError::Error(error) => return JsError::Internal(error.to_string()),
+    };
+    // With no user code on the stack (a thrown string, or an error raised by
+    // oxmotion's own modules), the innermost component's element is the location.
+    if stack.is_empty() {
+        stack.extend(site.frame());
+    }
+    JsError::Runtime {
+        message,
+        frame,
+        component_path: site.path,
+        stack,
     }
 }
