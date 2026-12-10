@@ -31,17 +31,18 @@ const variants = [
   { delay: 4 },
 ];
 
+// Low frame rates (below about 15.6 fps) behave differently, so they are covered too.
 const springCases = [];
-for (const fps of [30, 60])
+for (const fps of [1, 5, 10, 12, 15, 16, 30, 60])
   for (const config of configs)
-    for (const frame of [-3, 0, 1, 3, 8, 10.25, 21, 34, 55, 89])
+    for (const frame of [-3, 0, 1, 2.5, 3, 8, 10.25, 21, 34, 55, 89])
       for (const variant of variants) {
         const args = { frame, fps, config, ...variant };
         springCases.push({ args, value: spring(args) });
       }
 
 const measureCases = [];
-for (const fps of [24, 30, 60])
+for (const fps of [1, 5, 10, 12, 15, 16, 24, 30, 60])
   for (const config of configs)
     for (const threshold of [undefined, 0.001, 0.01]) {
       const args = { fps, config, threshold };

@@ -5,6 +5,21 @@ export type SpringConfig = { mass: number; damping: number; stiffness: number; o
 
 const DEFAULT_CONFIG: SpringConfig = { mass: 1, damping: 10, stiffness: 100, overshootClamping: false };
 
+/** The most spring time one frame can advance, in seconds. */
+const MAX_FRAME_STEP = 0.064;
+
+/**
+ * The spring time at `frame`. Each whole frame advances the spring by 1/fps seconds,
+ * but by no more than 64 ms, so below 15.625 fps a spring runs slower than the clock;
+ * the fraction of a frame advances by its share of 1/fps, also at most 64 ms. This is
+ * what Remotion's outputs show (tests/fixtures/remotion records fps 1 to 60), and it
+ * matches React Native's spring (MIT), which advances at most 64 ms per update.
+ */
+function seconds(frame: number, fps: number): number {
+  const whole = Math.floor(frame);
+  return whole * Math.min(1 / fps, MAX_FRAME_STEP) + Math.min((frame - whole) / fps, MAX_FRAME_STEP);
+}
+
 /**
  * Position of a spring released at rest from 0 and pulled towards 1, after `t` seconds:
  * the solution of m·x'' + d·x' + k·(x − 1) = 0 with x(0) = 0 and x'(0) = 0.
@@ -31,7 +46,7 @@ export function measureSpring({ fps, config, threshold = 0.005 }: MeasureSpringO
   const zeta = c.damping / (2 * Math.sqrt(c.stiffness * c.mass));
   let lastOutside = 0;
   for (let frame = 0; frame <= 100_000; frame++) {
-    const t = frame / fps;
+    const t = seconds(frame, fps);
     const offset = Math.abs(progress(t, c) - 1);
     if (offset > threshold) lastOutside = frame;
     // The largest offset the spring can still reach from this frame on.
@@ -78,7 +93,7 @@ export function spring({
   // A stretched spring that is past its duration rests exactly on `to`.
   if (durationInFrames !== undefined && f > durationInFrames) return to;
   if (durationInFrames !== undefined) f = (f * natural) / durationInFrames;
-  const value = from + (to - from) * progress(f / fps, c);
+  const value = from + (to - from) * progress(seconds(f, fps), c);
   if (!c.overshootClamping) return value;
   return to >= from ? Math.min(value, to) : Math.max(value, to);
 }
