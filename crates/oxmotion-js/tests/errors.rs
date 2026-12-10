@@ -560,6 +560,38 @@ fn an_entry_without_compositions_is_named() {
 }
 
 #[test]
+fn exporting_a_component_instead_of_an_element_gets_a_hint() {
+    let root = |export: &str| {
+        format!(
+            r#"import {{ Composition }} from "oxmotion";
+const Main = () => null;
+{export}
+"#
+        )
+    };
+    let compositions = r#"<Composition id="Main" component={Main} width={100} height={100} fps={30} durationInFrames={30} />"#;
+    let named = root(&format!(
+        "const Root = () => {compositions};\nexport default Root;"
+    ));
+    assert_eq!(
+        load_entry_error(&named),
+        "Error: The default export of src/index.tsx must contain <Composition> elements, found a function (Root); write `export default <Root />`, not `export default Root`"
+    );
+    let anonymous = root(&format!("export default () => {compositions};"));
+    assert_eq!(
+        load_entry_error(&anonymous),
+        "Error: The default export of src/index.tsx must contain <Composition> elements, found a function (default); give the component a name, such as Root, and use <Root />"
+    );
+    let nested = root(&format!(
+        "const Root = () => {compositions};\nexport default <>{{Root}}</>;"
+    ));
+    assert_eq!(
+        load_entry_error(&nested),
+        "Error: The default export of src/index.tsx must contain <Composition> elements, found a function (Root); write <Root />, not {Root}"
+    );
+}
+
+#[test]
 fn composition_sizes_must_fit_in_32_bits() {
     let entry = r#"import { Composition } from "oxmotion";
 const Main = () => null;

@@ -68,7 +68,7 @@ export function registerCompositions(root: unknown, inputPropsJson: string | und
   entryFile = entry;
   const inputProps =
     typeof inputPropsJson === "string" ? (JSON.parse(inputPropsJson) as Record<string, unknown>) : {};
-  walk(root, inputProps);
+  walk(root, inputProps, true);
   if (registered.length === 0) {
     throw new Error(`The default export of ${entryFile} contains no <Composition>`);
   }
@@ -76,14 +76,18 @@ export function registerCompositions(root: unknown, inputPropsJson: string | und
   return `{"compositions":[${compositions}],"warnings":${JSON.stringify(warnings)}}`;
 }
 
-function walk(node: unknown, inputProps: Record<string, unknown>): void {
+/** `top` is true for the default export itself. */
+function walk(node: unknown, inputProps: Record<string, unknown>, top = false): void {
   if (node === null || node === undefined || typeof node === "boolean") return;
   if (Array.isArray(node)) {
     for (const child of node) walk(child, inputProps);
     return;
   }
   if (!isElement(node)) {
-    throw new Error(`The default export of ${entryFile} must contain <Composition> elements, found ${describe(node)}`);
+    const hint = typeof node === "function" ? componentHint(node.name, top) : "";
+    throw new Error(
+      `The default export of ${entryFile} must contain <Composition> elements, found ${describe(node)}${hint}`,
+    );
   }
   if (node.type === Fragment) {
     walk(node.props.children, inputProps);
@@ -94,6 +98,15 @@ function walk(node: unknown, inputProps: Record<string, unknown>): void {
   } else {
     throw new Error(`Only <Composition> elements can be registered, found ${describe(node)}${at(node.source)}`);
   }
+}
+
+/** How to fix a component written where an element belongs, as in `export default Root`. */
+function componentHint(name: string, top: boolean): string {
+  // `export default () => ...` names the function "default".
+  if (name === "" || name === "default") return "; give the component a name, such as Root, and use <Root />";
+  return top
+    ? `; write \`export default <${name} />\`, not \`export default ${name}\``
+    : `; write <${name} />, not {${name}}`;
 }
 
 function add(element: OxElement, inputProps: Record<string, unknown>): void {
