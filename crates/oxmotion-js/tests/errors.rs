@@ -557,16 +557,19 @@ fn errors_raised_by_oxmotion_itself_still_name_a_location() {
 fn root_level_render_errors_point_at_the_composition() {
     let text = render_main("export const Main = () => \"hello\";\n", 0).unwrap_err();
     let object = render_main("export const Main = () => ({ a: 1 });\n", 0).unwrap_err();
+    // The message already names the location, so no stack line repeats it.
     insta::assert_snapshot!(text.to_string(), @r#"
     frame 0 · <Main>
     Error: The text "hello" must be inside <Text> (src/index.tsx:3:16)
-        at <Main> (src/index.tsx:3:16)
     "#);
     insta::assert_snapshot!(object.to_string(), @r"
     frame 0 · <Main>
     Error: Can't render an object (src/index.tsx:3:16). Components must return elements, strings, numbers, arrays or null.
-        at <Main> (src/index.tsx:3:16)
     ");
+    let JsError::Runtime { stack, .. } = &text else {
+        panic!("expected a runtime error, got {text:?}");
+    };
+    assert!(stack.is_empty(), "{stack:?}");
 }
 
 /// The message of the error that loading an entry file with this source gives.

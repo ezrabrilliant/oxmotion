@@ -445,9 +445,13 @@ fn convert(
         CaughtError::Error(error) => return JsError::Internal(error.to_string()),
     };
     // With no user code on the stack (a thrown string, or an error raised by
-    // oxmotion's own modules), the innermost component's element is the location.
-    if stack.is_empty() {
-        stack.extend(site.frame());
+    // oxmotion's own modules), the innermost component's element is the location,
+    // unless the message already names it.
+    if stack.is_empty()
+        && let Some(frame) = site.frame()
+        && !message.contains(&format!("({})", frame.location))
+    {
+        stack.push(frame);
     }
     JsError::Runtime {
         message,
