@@ -1,0 +1,795 @@
+# oxmotion design
+
+**Status:** design approved, 2026-12-10 · **Scope:** v0.1 · **License:** MIT OR Apache-2.0
+
+oxmotion is an open-source engine for programmatic video. You write a video as TSX
+components, and a native Rust engine lays out each frame, draws it on the GPU or CPU,
+and encodes it with FFmpeg. There is no browser, no Chrome and no Node.js.
+
+> oxmotion isn't fast because your code becomes Rust.
+> It's fast because there's no browser in the way.
+
+---
+
+## 1. Goals and non-goals
+
+### Goals
+
+- **Use cases:** motion graphics, animations, showreels and short videos, for anyone.
+- **Familiar to Remotion users.** The model is the same (each frame is a pure function of
+  the frame number), hooks and helpers have the same names, and styles use CSS syntax. A
+  Remotion user should be productive within an hour.
+- **Faster export than Remotion,** proven by a benchmark in milestone 1 (section 14).
+- **Fast iteration.** After you save a file, the preview shows the new frame in under
+  100 ms for typical scenes.
+- **The GPU is first-class.** The preview draws on the GPU, and `--gpu` gives a fast export.
+  CPU export is the default and the reference for correctness.
+
+### Not in v0.1
+
+- HTML, the DOM, the CSS cascade and React itself. oxmotion's API looks familiar, but it
+  is not source-compatible with Remotion.
+- `useState`, `useEffect` and any other state that lives between frames.
+- 3D transforms and `perspective`.
+- Mask layers, and colour filters other than `blur()` and `drop-shadow()`. vello doesn't
+  provide them; oxmotion will implement them itself after v0.1.
+- npm packages that only ship CommonJS (ESM packages work; see 3.3).
+- Video export with alpha, and codecs other than H.264.
+- A `playbackRate` that changes during a clip. A constant rate is supported.
+- Hardware and zero-copy encoding (planned for v0.3+), and distributed or cloud rendering.
+
+---
+
+## 2. How one frame is made
+
+```
+ Intro.tsx
+    │  oxc: strip types, compile JSX                          (once per save)
+    ▼
+ JS module ── QuickJS ──▶ element tree + audio records for frame N   (every frame)
+                              │
+                              ▼   ── Rust from here down ──
+                     styles (CSS parse, cached) · layout (taffy) · text (parley)
+                              │
+                              ▼
+                     display list: draw ops + layers (backend-independent)
+                              │
+               ┌──────────────┴──────────────┐
+               ▼                             ▼
+        vello_gpu (wgpu)               vello_cpu (SIMD)
+        preview, --gpu export          default export, still, CI
+               └──────────────┬──────────────┘
+                              ▼
+               preview window   or   FFmpeg (raw RGBA on stdin) → MP4
+```
+
+JS only *describes* a frame. Everything heavy (layout, text shaping, drawing, encoding)
+happens in Rust or on the GPU. The frame number is the only input, so frame N always
+produces tree N. That purity is what allows parallel rendering, exact scrubbing and
+caching.
+
+---
+
+## 3. Authoring model
+
+### 3.1 Compilation (oxc)
+
+- Each `.ts`/`.tsx`/`.js`/`.jsx` file is transformed with oxc: TypeScript types are stripped
+  and JSX is compiled. Files are transformed once when rendering starts, and again whenever
+  they change in the preview. Results are cached by content hash.
+- JSX uses oxc's **automatic runtime** with `importSource: "oxmotion"`, in development
+  mode. The output imports `jsxDEV` from `oxmotion/jsx-dev-runtime`, so every element
+  carries the file and line where it was written. Error messages use this location
+  (section 12).
+- oxc's source maps are kept so that JS stack traces map back to TSX lines.
+- oxmotion does not type-check. Type errors are reported by the editor, using the TypeScript
+  types from the `oxmotion` npm package.
+
+### 3.2 Execution (QuickJS)
+
+- JS runs in QuickJS through `rquickjs`, behind a `JsEngine` trait so that V8 can replace it
+  later if profiling shows a need.
+- Each render worker creates **its own runtime inside its own thread**. rquickjs runtimes are
+  not `Send` unless its `parallel` feature is on, and oxmotion leaves that feature off.
+- Each runtime has a **memory limit** (default 512 MB) and an **interrupt handler** that
+  enforces a time budget per frame (section 12). Memory limits only work with QuickJS's own
+  allocator, so rquickjs's `rust-alloc`/`allocator` features stay off.
+
+### 3.3 Modules
+
+- The entry point is `src/index.tsx`.
+- Relative imports of `.ts`, `.tsx`, `.js`, `.jsx` and `.json` files work.
+- The built-in modules are `oxmotion`, `oxmotion/jsx-runtime` and `oxmotion/jsx-dev-runtime`.
+- Bare imports such as `import { scaleLinear } from "d3-scale"` are resolved from
+  `node_modules` with `oxc_resolver`. **In v0.1 these packages must be ESM.** A CommonJS
+  package fails with an error that names the package. Node built-ins (`fs`, `path`, …) are
+  not available; importing one is an error.
+
+### 3.4 JSX runtime and the expand pass
+
+- `jsx()`/`jsxDEV()` only create lightweight element objects. **Components are not called
+  when the JSX is created.**
+- An **expand pass** walks the tree from the composition's root and calls function components
+  with their props. It keeps a **timeline stack**:
+  - `<Sequence from={45} durationInFrames={60}>` pushes an offset of 45. Its children see
+    frame 0 when the global frame is 45. Outside frames 45–104 the children are not
+    rendered.
+  - `<Series>` gives its `<Series.Sequence>` children consecutive offsets.
+  - `<Loop durationInFrames={30}>` gives its children `local = (frame − start) mod 30`, and
+    accepts an optional `times`.
+  - `useCurrentFrame()` reads the top of the stack, and `useVideoConfig()` reads the
+    composition's settings.
+- Hooks are plain functions that read this stack. There is no state between frames.
+- **What one frame produces:**
+  1. A tree that contains only native elements (`Fill`, `Box`, `Text`, …). It is handed to
+     Rust **once per frame as a flat node array** (type, parent index, props), not walked
+     object by object across the JS/Rust boundary.
+  2. **Audio records** for every `<Audio>`/`<Video>` in the tree (section 8.3).
+  3. Warnings.
+
+### 3.5 Purity
+
+Frames must be pure functions of `(frame, props)`, because workers render frames in any
+order and each worker has its own JS runtime.
+
+- `Math.random()` is re-seeded from the frame number at the start of every frame. It returns
+  the same values on every worker and every run, and the preview shows a one-time hint to use
+  `random(seed)` instead.
+- Module-level mutable state is not shared between workers. The docs say so plainly; v0.1
+  doesn't try to detect it.
+
+---
+
+## 4. TSX API (v0.1)
+
+### 4.1 A new project
+
+`oxmotion new my-video` creates:
+
+```
+my-video/
+├─ src/index.tsx      registers compositions
+├─ src/Intro.tsx      an example scene
+├─ public/            assets for staticFile()
+├─ tsconfig.json      "jsx": "react-jsx", "jsxImportSource": "oxmotion"
+└─ package.json       devDependency "oxmotion" (types only, for editor autocomplete)
+```
+
+`npm install` is optional. It only gives the editor its types, and rendering never needs Node.
+
+### 4.2 Registering compositions (`src/index.tsx`)
+
+```tsx
+import { Composition } from "oxmotion";
+import { Intro } from "./Intro";
+
+export default (
+  <>
+    <Composition id="Intro" component={Intro} width={1920} height={1080}
+                 fps={30} durationInFrames={150} defaultProps={{ title: "Hello" }} />
+  </>
+);
+```
+
+### 4.3 A scene (`src/Intro.tsx`)
+
+```tsx
+import { Fill, Box, Text, Img, Audio, Sequence, staticFile,
+         useCurrentFrame, useVideoConfig, spring, interpolate } from "oxmotion";
+
+export function Intro({ title }: { title: string }) {
+  const frame = useCurrentFrame();
+  const { fps } = useVideoConfig();
+  const pop  = spring({ frame, fps, config: { damping: 12 } });
+  const fade = interpolate(frame, [0, 20], [0, 1], { extrapolateRight: "clamp" });
+
+  return (
+    <Fill style={{ background: "linear-gradient(135deg, #0f172a, #312e81)",
+                   alignItems: "center", justifyContent: "center", gap: 32 }}>
+      <Img src={staticFile("logo.png")} style={{ width: 160, transform: `scale(${pop})` }} />
+      <Text style={{ fontFamily: "Inter", fontSize: 96, fontWeight: 800,
+                     color: "white", opacity: fade }}>{title}</Text>
+      <Sequence from={45}>
+        <Box style={{ padding: "12px 24px", borderRadius: 999, background: "#7c5cff",
+                      boxShadow: "0 8px 24px #7c5cff80" }}>
+          <Text style={{ fontSize: 32, color: "white" }}>Now in Rust</Text>
+        </Box>
+      </Sequence>
+      <Audio src={staticFile("whoosh.mp3")} />
+    </Fill>
+  );
+}
+```
+
+### 4.4 Elements
+
+These are native elements, not HTML.
+
+| Element | Purpose |
+|---|---|
+| `<Composition>` | Registers a video: `id`, `component`, `width`, `height`, `fps`, `durationInFrames`, `defaultProps` |
+| `<Fill>` | A layer that covers the whole frame (like `AbsoluteFill`) |
+| `<Box>` | The one container: flexbox, background, border, radius, shadow, transform, clip, blur, blend |
+| `<Text>`, `<Span>` | Text, with mixed styles in one paragraph through nested `<Span>` |
+| `<Img>` | PNG, JPEG or WebP image |
+| `<Svg>` | An SVG file, parsed with `usvg` and converted to display-list paths |
+| `<Path>` | An inline vector path (`d`, `fill`, `stroke`, `strokeWidth`, `strokeDasharray`, `strokeDashoffset` for draw-on effects) |
+| `<Audio>` | Audio clip: `src`, `volume` (a number or `(f) => number`), `trimBefore`, `trimAfter`, `playbackRate` (constant), `muted`, `loop` |
+| `<Video>` | Video clip: same timing props as `<Audio>`, plus style props for layout |
+| `<Sequence>`, `<Series>`, `<Loop>` | Timing (section 3.4) |
+
+### 4.5 Helpers
+
+| Helper | What it does |
+|---|---|
+| `useCurrentFrame()` | The frame number relative to the enclosing `<Sequence>` |
+| `useVideoConfig()` | `{ width, height, fps, durationInFrames, id }` |
+| `interpolate(v, input, output, opts)` | Maps ranges; `extrapolateLeft`/`extrapolateRight`: `"extend"`, `"clamp"`, `"identity"`; `easing` |
+| `interpolateColors(v, input, colors)` | Interpolates between CSS colour strings |
+| `spring({ frame, fps, config })` | Damped spring (`mass`, `damping`, `stiffness`, `overshootClamping`), plus `from`, `to`, `delay`, `durationInFrames` |
+| `Easing` | `linear`, `ease`, `in`/`out`/`inOut`, `bezier(x1,y1,x2,y2)`, `quad`, `cubic`, `sin`, `exp`, `circle`, `back`, `elastic`, `bounce` |
+| `random(seed)` | Deterministic number in [0, 1) |
+| `noise2D(seed, x, y)` | Deterministic 2D noise in [−1, 1] |
+| `staticFile(path)` | Resolves a file in `public/` |
+| `loadFont({ family, src, weight?, style? })` | Registers a font file for `fontFamily` |
+| `measureText(text, style)`, `fitText(text, style, { width })` | Text metrics computed by Rust (parley), returned synchronously |
+
+`interpolate`, `spring` and `Easing` must produce the same numbers as Remotion's versions,
+within 1e-6 (tested against values recorded from running Remotion; section 13.1). oxmotion never copies
+Remotion's source code, which isn't OSI-licensed.
+
+### 4.6 Styles
+
+- `style` takes CSS syntax: `"0 8px 24px #7c5cff80"`, `"linear-gradient(135deg, …)"`,
+  `` `scale(${pop})` ``. Rust parses these strings, with a cache keyed by the string, so a
+  value that repeats across frames is parsed once.
+- A bare number means pixels. Strings accept `px`, and `%` wherever flexbox accepts it.
+- Colours can be hex (3/4/6/8 digits), `rgb()`/`rgba()`, `hsl()`/`hsla()` or CSS colour
+  names.
+
+**The v0.1 property list:**
+
+| Group | Properties |
+|---|---|
+| Layout | `display: flex/none`, `flexDirection`, `flexWrap`, `flex`, `flexGrow`, `flexShrink`, `flexBasis`, `alignItems`, `alignSelf`, `alignContent`, `justifyContent`, `gap`/`rowGap`/`columnGap`, `padding*`, `margin*`, `width`, `height`, `min*`/`max*`, `position: relative/absolute`, `top`/`right`/`bottom`/`left`/`inset`, `aspectRatio` |
+| Visuals | `background`/`backgroundColor` (colour, `linear-gradient`, `radial-gradient`), `border*` (width, style `solid`, colour), `borderRadius*`, `boxShadow` (several shadows, outer only), `opacity`, `transform` (`translate`, `translateX/Y`, `scale`, `scaleX/Y`, `rotate`, `skew`, `skewX/Y`, `matrix`), `transformOrigin`, `filter: blur()` and `drop-shadow()`, `mixBlendMode`, `overflow: hidden`, `clipPath` (`inset()`, `circle()`, `ellipse()`, `polygon()`, `path()`) |
+| Text | `fontFamily`, `fontSize`, `fontWeight`, `fontStyle`, `color`, `letterSpacing`, `lineHeight`, `textAlign`, `whiteSpace` (`normal`/`nowrap`/`pre`) |
+
+- **Unsupported properties or invalid values are never ignored silently.** The preview shows
+  a live warning. A render prints each unique warning once with a count, and `--strict` turns
+  warnings into errors.
+- The TypeScript types autocomplete only the supported properties. They are **generated from
+  the Rust property table** (section 15.3), so the parser and the types can't disagree.
+- Text properties are inherited from `<Text>` to its `<Span>` children. Nothing else
+  cascades.
+- Paint order follows tree order: later siblings draw on top. There is no `zIndex` in v0.1.
+
+---
+
+## 5. Scene: styles, layout and text (`oxmotion-scene`)
+
+- **Style resolution:** CSS strings are parsed into typed values, using a per-worker
+  cache keyed by the string.
+- **Layout:** `taffy` provides flexbox and absolute positioning. Every native element is a
+  taffy node, and `<Text>` nodes are measured by parley during layout.
+- **Text:** `parley` handles shaping, line breaking, bidi and mixed `<Span>` styles. Fonts
+  come from `loadFont()` and from installed system fonts. **A `fontFamily` that matches
+  neither is an error**, never a silent fallback, because a silent fallback makes a video look
+  different on another machine.
+- **Display list:** layout produces a flat list of draw operations (fill/stroke a path, draw
+  glyphs, draw an image) plus layer pushes and pops (opacity, clip, blur, drop shadow, blend
+  mode). It doesn't depend on which backend draws it, and it contains no time.
+
+---
+
+## 6. Rasterization (`oxmotion-raster`)
+
+- A `Rasterizer` trait turns a display list into pixels. It has two backends:
+  - **CPU: `vello_cpu` 0.5.** During export, each worker draws its frame single-threaded,
+    because parallelism comes from rendering many frames at once. `oxmotion still` and the
+    CPU preview fallback enable vello_cpu's `multithreading` feature so one frame uses every
+    core.
+  - **GPU: `vello_gpu` 0.5** on native wgpu 30: DirectX 12 or Vulkan on Windows, Metal on
+    macOS, Vulkan on Linux. **The `webgl` feature stays off.**
+- Layers that vello provides: clip, blend modes, opacity, Gaussian blur, drop shadow.
+- Post-v0.1, implemented by oxmotion itself in this crate: mask layers and colour filters
+  (`brightness`, `grayscale`, `hue-rotate`, …).
+- Output is premultiplied RGBA8. Before encoding to H.264, frames are composited over opaque
+  black.
+
+---
+
+## 7. Export pipeline (`oxmotion-render`)
+
+### 7.1 CPU workers and frame order
+
+```
+ frame counter ─▶ next free worker takes the next frame (0, 1, 2, 3 …)
+                  W1 W2 W3 … W8   each: own QuickJS · layout · vello_cpu
+                        │ finishes out of order: 2, 0, 3, 1 …
+                        ▼
+ reorder buffer   { 2: ▇  3: ▇ }  ← waiting for 1
+                        │ sends strictly 0, 1, 2, 3 …
+                        ▼
+ FFmpeg stdin (raw RGBA) ─▶ x264 ─▶ out.mp4.part ─▶ renamed to out.mp4 on success
+```
+
+- **Work distribution:** a shared counter hands out single frames to whichever worker is
+  free. Frames are not split into fixed chunks.
+- **Window rule:** a worker may only start frame *i* while *i* < (frames already written +
+  window). The window is 2 × workers frames, capped at 512 MB of frame data. At 1080p
+  (8.3 MB per frame) with 8 workers, that's 16 frames, about 133 MB. If FFmpeg is the slow
+  stage, workers wait instead of filling memory.
+- **`--concurrency N`** (the same flag name as Remotion) sets the number of workers. The
+  default is logical cores − 1, minimum 1, and the milestone-1 benchmark tunes it.
+- **Shared between workers:** decoded images and font data (read-only), and one video
+  decoder per source file (section 8.4). **Per worker:** the JS runtime, the CSS cache,
+  layout and text contexts, and the pixel buffer.
+
+### 7.2 GPU export (`--gpu`)
+
+```
+time ─▶          t1            t2            t3
+CPU workers   build N+2     build N+3     build N+4   (JS → layout → vello Scene)
+GPU thread    render N+1    render N+2    render N+3
+copy-back     read N        read N+1      read N+2
+FFmpeg        encode N−1    encode N      encode N+1
+```
+
+- Workers build the `vello_gpu::Scene` themselves (the type is `Send`) and pass it to a
+  single GPU thread.
+- The GPU thread renders into a **ring of 3 slots**. Each slot has a texture and a staging
+  buffer, so the GPU keeps working while earlier frames are copied back (`map_async`).
+- **Readback padding:** wgpu copies rows in multiples of 256 bytes. A 1080-wide frame is
+  4320 bytes per row, so each row is padded to 4352 bytes and the padding is removed on the
+  CPU. A 1920-wide frame (7680 bytes) needs no padding, so tests must cover widths that do.
+- Frames then go through the same reorder buffer and FFmpeg stage as in 7.1.
+
+### 7.3 Output and cancellation
+
+- Video is written to `<out>.part` and renamed only when the render succeeds.
+- On any error or Ctrl+C, oxmotion cancels the workers, kills FFmpeg, deletes the `.part`
+  file and exits with a non-zero code.
+
+---
+
+## 8. Media (`oxmotion-media`)
+
+### 8.1 Images and SVG
+
+- Images are decoded once with the `image` crate into a cache keyed by path and shared by
+  all workers.
+- The first frame that uses an image blocks only until that image is decoded. There is no
+  `delayRender()`: because frames are pure, loading an asset is just a cache miss.
+- `<Svg>` files are parsed with `usvg` and converted into display-list paths, then cached
+  in the same way.
+
+### 8.2 Fonts
+
+Font files registered with `loadFont()` are read once and shared by all workers. Each
+worker's parley context points to the shared font data.
+
+### 8.3 Audio
+
+**Collecting.** During the expand pass, every `<Audio>` (and every `<Video>` that isn't
+muted) in the frame's tree produces a record:
+
+```
+AudioRecord { key, src, mediaTime, volume, playbackRate }
+```
+
+- `key` identifies the element across frames: its path in the tree, or its JSX `key` if
+  one is set.
+- `volume` is the value for this frame. A `(f) => number` volume is evaluated in JS during
+  the expand pass.
+
+**Stitching into clips.** After the render, records are grouped into clips. Records with the
+same `key` on consecutive frames whose `mediaTime` advances by `playbackRate / fps` form one
+clip. A jump in media time, such as a `<Loop>` restarting, starts a new clip. Example at
+30 fps:
+
+```tsx
+<Sequence from={45}>
+  <Audio src={staticFile("whoosh.mp3")} volume={(f) => interpolate(f, [0, 10], [0, 1])} />
+</Sequence>
+{frame > 120 && <Audio src={staticFile("outro.mp3")} />}
+```
+
+```
+whoosh.mp3   frames 45–149 → starts at 1.50 s, volume ramps 0 → 1 over frames 45–55
+outro.mp3    frames 121–149 → starts at 4.03 s, volume 1
+```
+
+**Mixing: FFmpeg decodes, Rust mixes.**
+1. FFmpeg decodes only the range of the source that each clip uses, to raw PCM: f32,
+   48 kHz, stereo. A constant `playbackRate` uses FFmpeg's `atempo`, which keeps the pitch.
+2. Rust adds the clips together. Volume is set per frame and ramped linearly across that
+   frame's samples, so there are no clicks. If the mix goes above 0 dBFS, oxmotion warns
+   and hard-clips.
+3. The mix is written as a temporary WAV file. A final FFmpeg pass muxes it into the video
+   with `-c:v copy -c:a aac -b:a 192k`, so the video is not re-encoded. A video with no
+   audio records skips this step.
+
+Mixing happens in Rust, not with FFmpeg's `amix`, for two reasons. FFmpeg can't call a JS
+`volume` function. And `amix` normalizes by default, so adding a track lowers the volume of
+the others.
+
+**In the preview.** After each reload, a background **timeline pass** runs only the JS and
+expand pass for every frame (no layout, no drawing). Its records go through the same
+stitcher, and the result plays through `cpal`. During playback the picture follows the audio
+clock.
+
+### 8.4 Video (`<Video>`)
+
+Each source file gets **one decoder shared by all workers**. It is a long-running FFmpeg
+process that decodes forwards into a ring buffer:
+
+```
+clip.mp4 ─▶ ffmpeg: -ss start · fps=<comp fps> · scale ≤ comp size · rgba
+              │ decodes forwards
+              ▼
+         ring buffer [f40 f41 f42 … f56]  ◀── W1 wants f42, W5 wants f47 …
+```
+
+- FFmpeg converts the source to the composition's fps, so a 24 fps clip in a 30 fps video
+  maps one frame to one frame. `trimBefore` sets the starting point, and a constant
+  `playbackRate` is applied with `setpts`.
+- The ring holds at least as many frames as the render window. Because of the window rule
+  (7.1), all workers' requests fall inside it. A request outside the ring restarts the
+  decoder with `-ss` (a seek).
+- In the preview, playback is sequential and fast. Scrubbing triggers seeks, whose cost
+  depends on the clip's keyframe spacing.
+- The audio of a `<Video>` goes through the audio pipeline in 8.3.
+
+---
+
+## 9. Encoding (`oxmotion-encode`)
+
+- FFmpeg must be on `PATH`, version **6.0 or newer**. oxmotion checks this before rendering
+  frame 0 and prints an install hint for the user's OS if FFmpeg is missing.
+- Video input: `-f rawvideo -pix_fmt rgba -s WxH -r FPS -i -` on stdin.
+- Video output: H.264 (`libx264`) in MP4, `yuv420p`, CRF 18 by default (`--crf`) and the
+  `medium` preset.
+- Audio is added by the mux step in 8.3.
+- If FFmpeg exits with an error, oxmotion shows the last 20 lines of its stderr.
+
+---
+
+## 10. Preview (`oxmotion-preview`)
+
+```
+┌ oxmotion preview ── Intro · 1920×1080 · 30fps ───────────────────┐
+│ Compositions │                                                   │
+│  ▸ Intro     │         [ frame drawn by the GPU ]                │
+│    Outro     │                                                   │
+│              ├───────────────────────────────────────────────────┤
+│              │  ▶  ❚❚   frame 42 / 150        00:01.12 / 00:05.00 │
+│              │  |=========●-------------------------------------| │
+│              │  ⚠ <Text>: "textDecoration" isn't supported yet    │
+└──────────────┴───────────────────────────────────────────────────┘
+```
+
+- **Window and drawing:** the window is built with eframe/egui 0.38 on wgpu 30. egui's wgpu
+  device is shared with vello_gpu (both depend on wgpu 30), so preview frames stay on the
+  GPU. If no usable GPU exists, the preview falls back to vello_cpu and shows a banner.
+- **Playback:** JS and layout run on background threads, which render a few frames ahead
+  during playback. Playback follows the audio clock and drops frames rather than drifting;
+  a counter shows how many were dropped.
+- **Controls:** a composition list, play/pause (Space), step one frame (← and →) and a
+  scrubber.
+
+**Hot reload:**
+
+```
+save Intro.tsx ─▶ notify (debounced ~50 ms) ─▶ oxc re-transforms only that file
+   ─▶ fresh JS context (no stale module state) ─▶ re-import the entry
+   ─▶ re-render the current frame                target: save → pixels < 100 ms
+```
+
+- The selected composition, frame number and play state survive a reload. If the selected
+  composition no longer exists, the preview selects the first one.
+- When a file in `public/` changes, only that path's cached image, font, SVG or video
+  decoder is evicted.
+- If the new code fails to compile or throws, the preview keeps the last good frame and
+  shows the error over it. The error disappears after the next successful reload.
+- The reload controller has no UI code, so it can be tested headless (section 13.4).
+
+---
+
+## 11. CLI (`oxmotion`)
+
+```
+oxmotion new <dir>                         create a project from templates/default
+oxmotion preview [entry]                   open the preview (default entry: src/index.tsx)
+oxmotion render <composition> [options]    export a video
+    -o, --output <file>       default: out/<composition>.mp4
+    --gpu                     draw on the GPU (error if no usable GPU)
+    --concurrency <n>         number of workers
+    --props <json|file>       override defaultProps
+    --frames <a-b>            render frames a to b, inclusive
+    --crf <n>                 H.264 quality (default 18)
+    --strict                  treat warnings as errors
+oxmotion still <composition> [--frame <n>] [-o <file.png>] [--gpu] [--props …]
+```
+
+Exit codes: `0` success, `1` render error, `2` usage or environment error (bad flag, FFmpeg
+missing, no GPU for `--gpu`).
+
+---
+
+## 12. Error handling
+
+**Principles:**
+- A render stops at the first error. The preview stays open.
+- Every message points to a TSX line, a frame number and a component path.
+- Nothing fails or degrades silently.
+
+| What goes wrong | What the user sees |
+|---|---|
+| Syntax error | `Intro.tsx:14:9` and the code around it. The preview keeps the last good frame and shows the error over it |
+| JS throws during a frame | The message, the stack mapped to TSX lines, and `frame 87 · <Intro> › <Sequence from={45}> › <Badge> (Badge.tsx:12)` |
+| Infinite loop or very slow JS | The interrupt handler stops it: "frame 87: JS ran longer than 10 s" (2 s in the preview) |
+| JS uses too much memory | "frame 87: JS exceeded the 512 MB memory limit" |
+| Unsupported CSS property or invalid value | A live warning in the preview. A render prints each unique warning once with a count; `--strict` turns it into an error |
+| Missing asset | Names the element and the path. A case mismatch (`logo.PNG` vs `logo.png`) is reported even on Windows, where it would work, because it breaks on Linux |
+| Font family not found | Names the family and the element, and lists the families that are available |
+| CommonJS or Node built-in import | Names the package or module and says v0.1 supports ESM only |
+| FFmpeg missing or too old | Checked before frame 0, with an install hint for the user's OS |
+| FFmpeg crashes | Its exit code and the last 20 lines of its stderr |
+| `--gpu` with no usable GPU | Error (exit code 2), not a silent fallback, because a hidden 5× slowdown is worse than an error. The preview falls back to the CPU and shows a banner |
+| `Math.random()` used | Works deterministically (3.5), plus a one-time hint to use `random(seed)` |
+
+When a render fails, oxmotion runs the cancellation in 7.3.
+
+---
+
+## 13. Testing
+
+```
+                ┌────────────────┐  benchmark vs Remotion (manual, real hardware)
+               ┌┴────────────────┴┐  real-GPU tests (maintainer's machine, before each release)
+              ┌┴──────────────────┴┐  end-to-end: TSX → MP4 → decode it back and check
+             ┌┴────────────────────┴┐  pixel snapshots: CPU = reference, GPU with tolerance
+            ┌┴──────────────────────┴┐  stage snapshots: element tree, display list (as text)
+           ┌┴────────────────────────┴┐  unit tests: pure functions in every crate
+```
+
+### 13.1 Unit tests
+
+- **CSS parser:** `"0 8px 24px #7c5cff80"` becomes a `BoxShadow { … }`, and invalid input
+  gives an error with its position.
+- **Reorder buffer:** property tests check that frames finishing in any order come out
+  exactly as 0..N, and that frames in flight never exceed the window.
+- **Clip stitcher:** a table of record sequences mapped to their expected clips (Sequence
+  offsets, conditional audio, Loop restarts, playbackRate).
+- **Readback padding:** widths 1, 7, 1080, 1920 and 3840.
+- **`interpolate`, `spring`, `Easing`:** run inside QuickJS and compared with values
+  recorded by running Remotion once. Those values are stored as JSON fixtures and
+  regenerated with the benchmark's Remotion install.
+
+### 13.2 Stage snapshots
+
+For each test scene, `insta` snapshots the element tree and the display list as readable
+text. A layout bug then shows up as a diff like `Text "Hello" x=812 → x=798`, not as a
+pixel blob.
+
+### 13.3 Pixel snapshots
+
+- `tests/scenes/*.tsx` holds small scenes that each test one feature (gradients, shadows,
+  blur, clipPath, blend modes, text wrapping, `<Span>`, image fit, dashed `<Path>`, …). Each
+  scene lists the frames to check.
+- **CPU is the reference.** vello_cpu output is compared with committed PNGs in
+  `tests/snapshots/`.
+  - The comparison is exact on Linux x86-64 (CI). On Windows and macOS (ARM) it allows ±1
+    per channel, because different SIMD paths may round differently.
+  - If vello_cpu turns out to produce identical pixels on every platform, the tolerance is
+    removed.
+- Tests use only the fonts bundled in `tests/fonts/` (OFL-licensed), with system fonts
+  switched off. Otherwise snapshots would depend on which fonts the machine has.
+- When a test fails, it writes `actual.png` and `diff.png` (changed pixels in magenta) to
+  `target/snapshots/`. `cargo xtask bless` accepts the new output.
+- **GPU:** the same scenes are rendered with vello_gpu and compared with the CPU PNGs. The
+  starting tolerance is ≤ 2/255 per channel on ≤ 0.1% of pixels, calibrated in milestone 1.
+
+### 13.4 GPU tests without a GPU, and end-to-end tests
+
+- **Software GPU drivers in CI.** GitHub Actions has no GPU, so the GPU snapshot tests run
+  on lavapipe (Vulkan, Linux) and WARP (DX12, Windows), selected with wgpu's
+  `force_fallback_adapter`. These drivers are slow but run the same vello_gpu code, so CI
+  catches readback padding bugs, ring-slot ordering bugs and shader validation errors.
+  `cargo xtask test-gpu` runs the same tests on a real GPU before each release.
+- **Frame barcode.** A test scene draws its own frame number as 16 black-and-white blocks.
+  CI renders 90 frames with `--concurrency 8` (and `--gpu` on the software drivers), decodes
+  the MP4 and reads each barcode back. The result must be exactly 0, 1, 2, …, 89.
+- **ffprobe checks:** frame count, fps, size, duration, pixel format, and whether an audio
+  stream exists.
+- **Audio onset.** The test generates a 1 kHz tone with FFmpeg's `sine` source, so the repo
+  has no binary audio fixtures. It places the tone with `<Sequence from={30}>` at 30 fps,
+  and the decoded output must start at 1.000 s ± 1 ms with the expected level.
+- **Error messages:** the cases in section 12 are snapshotted word for word.
+- **Hot reload:** a test writes a file, fires the change event and checks that the
+  controller produces the new tree at the same frame.
+
+### 13.5 CI (GitHub Actions)
+
+```
+lint      cargo fmt --check · clippy -D warnings · tsc --noEmit (types package + examples)
+test      ubuntu · windows · macos (ARM): unit, stage snapshots, CPU pixel snapshots
+gpu-soft  ubuntu (lavapipe) · windows (WARP): GPU pixel snapshots, barcode test with --gpu
+e2e       ubuntu + FFmpeg: barcode, ffprobe, audio onset, error messages, hot reload
+codegen   generated style types match the Rust property table
+```
+
+---
+
+## 14. Benchmark (milestone 1)
+
+The benchmark answers one question with numbers: is oxmotion actually faster than Remotion?
+
+```
+bench/scenes/
+  simple-spring/   remotion/  oxmotion/   text + spring           → encoder-bound
+  layer-heavy/     remotion/  oxmotion/   200 boxes, blur, blend  → raster-bound
+  kinetic-text/    remotion/  oxmotion/   per-word springs        → text-bound
+bench/results/<date>-<machine>.json and .md
+```
+
+Each scene renders at 1080p30 for 300 frames. Each measurement is the median of 5 runs, after
+one warm-up run that is discarded.
+
+| Metric | Remotion | oxmotion CPU | oxmotion `--gpu` |
+|---|---|---|---|
+| End-to-end: CLI start → finished MP4 | ✓ | ✓ | ✓ |
+| Render only (encoder replaced by a null sink) | | ✓ | ✓ |
+| Encoder alone: raw frames → FFmpeg with the same settings | ✓ (the ceiling for both) | | |
+| Peak memory · time to first frame | ✓ | ✓ | ✓ |
+
+**Fairness rules:**
+- Both tools use the same concurrency, resolution, fps, frame count and x264 settings.
+- Remotion's bundling time is reported separately from its rendering time.
+- Both FFmpeg versions and the Remotion version are recorded.
+- Frames 0, 150 and 299 from both tools are saved side by side with the results, so readers
+  can check that the scenes match.
+
+The benchmark doesn't run in CI, because shared runners are too noisy. A maintainer runs
+`cargo xtask bench` and commits the results, and the README quotes them.
+
+---
+
+## 15. Repository layout
+
+### 15.1 Folders
+
+```
+oxmotion/
+├─ Cargo.toml             workspace; pins wgpu 30 and vello_* 0.5 in one place
+├─ rust-toolchain.toml
+├─ crates/
+│  ├─ oxmotion-core/      shared plain types: ElementTree, DisplayList, AudioRecord, FrameBuffer, SourceLocation
+│  ├─ oxmotion-js/        oxc transform, module loader (oxc_resolver), JsEngine trait + QuickJS,
+│  │  └─ js/              JSX runtime and expand pass; js/ holds the built-in "oxmotion" module in TS
+│  ├─ oxmotion-scene/     CSS parsing + cache, styles, taffy layout, parley text → DisplayList
+│  ├─ oxmotion-raster/    Rasterizer trait: cpu (vello_cpu), gpu (vello_gpu, feature "gpu"), readback ring
+│  ├─ oxmotion-media/     shared assets: images, SVG, fonts, video decoder per source, audio decode + mixer
+│  ├─ oxmotion-encode/    FFmpeg discovery and version check, raw-video sink, final mux
+│  ├─ oxmotion-render/    orchestrator and embeddable Rust API: worker pool, reorder window,
+│  │                      GPU pipeline, timeline pass, clip stitcher
+│  ├─ oxmotion-preview/   egui app, reload controller, cpal playback
+│  └─ oxmotion/           the CLI binary: new · preview · render · still   (cargo install oxmotion)
+├─ packages/oxmotion/     npm package: TypeScript types only (JSX, components, helpers, style props)
+├─ templates/default/     what `oxmotion new` copies
+├─ examples/              example videos, also run as end-to-end tests
+├─ tests/                 scenes/*.tsx · snapshots/*.png · fonts/
+├─ bench/                 Remotion vs oxmotion harness and results/
+├─ xtask/                 bless · test-gpu · bench · codegen
+└─ docs/superpowers/specs/
+```
+
+### 15.2 Dependencies between crates
+
+```
+oxmotion (CLI) ─┬─▶ oxmotion-preview ─▶ oxmotion-render
+                └─────────────────────▶ oxmotion-render ─▶ js · scene · raster · media · encode ─▶ core
+```
+
+- Only `oxmotion-render` depends on every crate. It is also the Rust API for embedding
+  oxmotion, for example in a server that renders personalised videos.
+- `oxmotion-scene` and `oxmotion-raster` do no I/O, so their tests use in-memory data.
+- Only `oxmotion-media` and `oxmotion-encode` start FFmpeg processes.
+- `oxmotion-core` holds only plain data types and has no heavy dependencies. Crates share
+  types through it instead of depending on each other.
+
+### 15.3 Single sources of truth
+
+- **The built-in JS module** is written in TypeScript in `crates/oxmotion-js/js/`. It lives
+  inside the crate because `cargo publish` only packages files from the crate's own folder.
+  The npm package builds its `.d.ts` files from this source, so the runtime and the types
+  can't drift apart.
+- **Style property types** in the npm package are generated from the Rust property table by
+  `cargo xtask codegen`. CI fails if the generated file is out of date.
+
+---
+
+## 16. Milestones
+
+Each milestone gets its own implementation plan. The first plan covers milestone 1.
+
+**Milestone 1: first video, and proof that it's fast**
+- The workspace, `oxmotion-core`, and CI with the lint, test, gpu-soft and e2e jobs.
+- `oxmotion-js`: oxc transform, QuickJS runtime, JSX runtime, the expand pass,
+  `<Composition>`, `<Sequence>`, `useCurrentFrame`, `useVideoConfig`, `interpolate`,
+  `spring`, `Easing`.
+- `oxmotion-scene`: `<Fill>`, `<Box>`, `<Text>`, `<Span>`. Layout properties; background
+  (colour and gradients), border, radius, boxShadow, opacity, 2D transform, `filter: blur()`
+  and `drop-shadow()`, mixBlendMode, `overflow: hidden`; the text properties; `loadFont`.
+- `oxmotion-raster`: the CPU and GPU backends.
+- `oxmotion-encode` (H.264) and `oxmotion-render` (workers, reorder window, GPU ring).
+- The CLI's `render` and `still` commands.
+- The unit, stage, pixel and barcode tests.
+- **The benchmark (section 14), with results committed.**
+
+**Milestone 2: preview**
+- `oxmotion-preview`: the window, GPU preview with CPU fallback, scrubber and controls, hot
+  reload, the error overlay and the warnings panel.
+- `oxmotion preview` and `oxmotion new` with the default template.
+- The `oxmotion` npm types package and the style-type codegen.
+
+**Milestone 3: media and the rest of the v0.1 API**
+- `<Img>`, `<Svg>`, `<Path>`, `clipPath`.
+- `<Audio>`: collection, stitching, mixing, muxing and preview playback.
+- `<Video>`: the shared decoder.
+- `<Series>`, `<Loop>`, `interpolateColors`, `random`, `noise2D`, `measureText`, `fitText`.
+- npm ESM imports through `oxc_resolver`.
+
+**v0.1 release**
+- README with the benchmark results and the per-frame diagram.
+- API docs, examples, `cargo install oxmotion`, and the npm types package published.
+
+**After v0.1 (not yet ordered)**
+- Mask layers and colour filters.
+- CommonJS npm packages.
+- Video export with alpha (ProRes 4444, VP9) and other codecs.
+- RGBA → YUV conversion on the GPU, to cut readback from 8.3 MB to 3.1 MB per 1080p frame.
+- **v0.3+:** zero-copy hardware encoding (NVENC, QuickSync, VideoToolbox) straight from GPU
+  textures.
+
+---
+
+## 17. Verified dependencies (checked 2026-12-10)
+
+| Crate / tool | Version | Note |
+|---|---|---|
+| `vello_cpu` | 0.5.0 | `multithreading` feature is optional (rayon) |
+| `vello_gpu` | 0.5.0 | depends on wgpu ^30; `webgl` is an optional feature, left off; `Scene` is `Send` |
+| `wgpu` | 30.x | 31.0.1 exists, but vello_gpu 0.5 and egui-wgpu 0.38 both require 30 |
+| `egui`, `eframe`, `egui-wgpu` | 0.38.0 | egui-wgpu depends on wgpu ^30 |
+| `rquickjs` | 0.15.0 | `Runtime` is `Send` only with `parallel`; memory limit doesn't work with custom allocators |
+| `oxc` | 0.162.0 | automatic JSX runtime with `importSource`, source maps |
+| `oxc_resolver` | 11.25.0 | Node-style resolution for npm imports |
+| `taffy` | 0.16.1 | flexbox layout |
+| `parley` | 0.14.0 | text layout and shaping |
+| `usvg` | 0.51.0 | SVG parsing |
+| `image` | 0.25.10 | PNG, JPEG, WebP decoding |
+| `notify`, `notify-debouncer-full` | 9.0.0, 0.8.0 | file watching |
+| `cpal` | 0.18.2 | audio playback in the preview |
+| `clap` | 4.6.10 | CLI |
+| `insta` | 1.49.0 | stage snapshots |
+| FFmpeg | ≥ 6.0 required | developed against 9.0.1 |
+
+When wgpu is upgraded, vello_gpu and egui-wgpu must be upgraded with it, because the
+preview shares one wgpu device between them.
+
+---
+
+## 18. Values calibrated in milestone 1
+
+These start with the values below. Milestone 1 measures them and updates this spec.
+
+| Value | Starting point |
+|---|---|
+| Default `--concurrency` | logical cores − 1 |
+| Reorder window | 2 × workers, max 512 MB |
+| GPU vs CPU snapshot tolerance | ≤ 2/255 per channel on ≤ 0.1% of pixels |
+| CPU snapshot tolerance off the reference platform | ±1 per channel |
+| JS time budget per frame | 10 s render, 2 s preview |
+| JS memory limit per runtime | 512 MB |
