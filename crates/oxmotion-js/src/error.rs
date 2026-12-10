@@ -104,16 +104,28 @@ fn format_runtime(
     out
 }
 
-/// `<Main> › <R> ×412`: runs of the same component, as deep recursion makes, print once.
+/// How many segments of a long component path print at each end.
+const PATH_ENDS: usize = 10;
+
+/// `<Main> › <R> ×412`: runs of the same component, as deep recursion makes, print
+/// once. Paths still longer than 20 segments (mutual recursion, say) keep their first
+/// and last 10, around `… N more …`.
 fn collapse_path(component_path: &[String]) -> String {
-    component_path
+    let mut segments: Vec<String> = component_path
         .chunk_by(|a, b| a == b)
         .map(|run| match run.len() {
             1 => run[0].clone(),
             n => format!("{} ×{n}", run[0]),
         })
-        .collect::<Vec<_>>()
-        .join(" › ")
+        .collect();
+    if segments.len() > 2 * PATH_ENDS {
+        let hidden = segments.len() - 2 * PATH_ENDS;
+        segments.splice(
+            PATH_ENDS..PATH_ENDS + hidden,
+            [format!("… {hidden} more …")],
+        );
+    }
+    segments.join(" › ")
 }
 
 impl From<rquickjs::Error> for JsError {
@@ -139,5 +151,22 @@ mod tests {
             error.to_string(),
             "frame 0 · <Main> › <R> ×3 › <Box> › <R>\nRangeError: Maximum call stack size exceeded"
         );
+    }
+
+    #[test]
+    fn long_component_paths_keep_their_ends() {
+        // Mutual recursion: nothing repeats back to back, so only eliding helps.
+        let mut path = vec!["<Main>".to_string()];
+        for _ in 0..400 {
+            path.extend(["<A>", "<B>"].map(String::from));
+        }
+        let first_10 = "<Main> › <A> › <B> › <A> › <B> › <A> › <B> › <A> › <B> › <A>";
+        let last_10 = "<A> › <B> › <A> › <B> › <A> › <B> › <A> › <B> › <A> › <B>";
+        assert_eq!(
+            collapse_path(&path),
+            format!("{first_10} › … 781 more … › {last_10}")
+        );
+        // 20 segments or fewer print in full.
+        assert_eq!(collapse_path(&path[..20]).split(" › ").count(), 20);
     }
 }
