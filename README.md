@@ -1,0 +1,67 @@
+# oxmotion
+
+**Write motion graphics in TSX. Render them natively on your GPU.**
+
+oxmotion isn't fast because your code becomes Rust.
+It's fast because there's no browser in the way.
+
+> **Status: design phase.** There is nothing to install yet. Star or watch the repo to follow along.
+
+## The idea
+
+Writing video as code is great: components, props, version control, and templates that turn data into a thousand videos. But the usual way to render it is to load every frame as a web page in a headless browser and capture the result. Most of each frame's time goes into the browser itself: updating the DOM, resolving CSS, layout, paint and capture.
+
+oxmotion keeps the part developers like, writing scenes as TSX components with `useCurrentFrame()`, `spring()` and `<Sequence>`. It replaces the browser with a native engine written in Rust.
+
+```tsx
+import { Fill, Text, useCurrentFrame, useVideoConfig, spring } from "oxmotion";
+
+export function Intro() {
+  const frame = useCurrentFrame();
+  const { fps } = useVideoConfig();
+  const pop = spring({ frame, fps });
+
+  return (
+    <Fill style={{ background: "#0f172a", alignItems: "center", justifyContent: "center" }}>
+      <Text style={{ fontSize: 96, color: "white", transform: `scale(${pop})` }}>
+        Hello
+      </Text>
+    </Fill>
+  );
+}
+```
+
+## How it works
+
+```
+ your .tsx ──▶ built-in JavaScript engine ──▶ a description of the frame
+                                                     │
+                 Rust: layout · text · layers ◀──────┘
+                                │
+                 vello: GPU (wgpu) or CPU ──▶ pixels ──▶ FFmpeg ──▶ MP4
+```
+
+- Your TSX runs as JavaScript inside oxmotion. It only *describes* each frame and is never compiled to Rust.
+- Everything heavy (layout, text shaping, drawing and encoding) happens in Rust, on the GPU or the CPU.
+- On the GPU, oxmotion uses DirectX 12, Vulkan or Metal through wgpu. No WebGL and no browser are involved.
+- Rendering needs one binary plus FFmpeg: no Chrome, and no Node.js.
+
+## Planned for v0.1
+
+- TSX authoring with a familiar API: `useCurrentFrame`, `interpolate`, `spring`, `<Sequence>`, `<Series>`
+- Native elements: `<Fill>`, `<Box>`, `<Text>`, `<Img>`, `<Svg>`, `<Path>`, `<Audio>`, `<Video>`
+- CSS-syntax styles: flexbox, gradients, shadows, transforms, blur, blend modes and clip paths
+- A preview window that reloads instantly on save, drawn on the GPU
+- MP4 export on the CPU (deterministic) or the GPU (`--gpu`)
+- A published benchmark, so the speed claim can be checked rather than taken on trust
+
+## License
+
+Licensed under either of
+
+- Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE))
+- MIT license ([LICENSE-MIT](LICENSE-MIT))
+
+at your option.
+
+Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in oxmotion by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.

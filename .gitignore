@@ -1,0 +1,16 @@
+# Rust build output
+/target/
+
+# JS tooling (types package, examples)
+node_modules/
+
+# Rendered output
+/out/
+
+# Local session data from editor plugins
+.remember/
+.claude/settings.local.json
+
+# OS files
+.DS_Store
+Thumbs.db
