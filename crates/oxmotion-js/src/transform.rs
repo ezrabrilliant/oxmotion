@@ -115,8 +115,16 @@ pub(crate) fn location_at(file: &str, source: &str, offset: usize) -> SourceLoca
 ///   3 | );
 /// ```
 pub(crate) fn code_frame(source: &str, line: u32, column: u32) -> String {
-    let lines: Vec<&str> = source.lines().collect();
+    // `split`, unlike `lines`, keeps the empty line after a trailing newline: the end
+    // of the file, where errors such as a missing `}` point.
+    let mut lines: Vec<&str> = source
+        .split('\n')
+        .map(|line| line.strip_suffix('\r').unwrap_or(line))
+        .collect();
     let target = line as usize;
+    if lines.len() > target && lines.last() == Some(&"") {
+        lines.pop(); // not worth showing as context
+    }
     let first = target.saturating_sub(2).max(1);
     let last = (target + 1).min(lines.len());
     let width = last.to_string().len();
@@ -126,7 +134,13 @@ pub(crate) fn code_frame(source: &str, line: u32, column: u32) -> String {
         let marker = if number == target { '>' } else { ' ' };
         let _ = writeln!(out, "{marker} {number:>width$} | {text}");
         if number == target {
-            let pad = " ".repeat(column.saturating_sub(1) as usize);
+            // Repeats the line's tabs so the caret lines up at any tab width.
+            let pad: String = text
+                .chars()
+                .chain(std::iter::repeat(' '))
+                .take(column.saturating_sub(1) as usize)
+                .map(|c| if c == '\t' { '\t' } else { ' ' })
+                .collect();
             let _ = writeln!(out, "  {:>width$} | {pad}^", "");
         }
     }
@@ -168,6 +182,49 @@ mod tests {
         assert_eq!(
             code_frame,
             "  1 | export const A = () => (\n> 2 |   <Box>hi</Bx>\n    |            ^\n  3 | );"
+        );
+    }
+
+    #[test]
+    fn code_frames_point_at_the_end_of_the_file() {
+        // After a trailing newline the end of the file is an empty last line.
+        assert_eq!(
+            code_frame("a\nb\n", 3, 1),
+            "  1 | a\n  2 | b\n> 3 | \n    | ^"
+        );
+        assert_eq!(
+            code_frame("a\r\nb\r\n", 3, 1),
+            "  1 | a\n  2 | b\n> 3 | \n    | ^"
+        );
+        // That empty line isn't shown as context for an error above it.
+        assert_eq!(code_frame("a\nb\n", 2, 2), "  1 | a\n> 2 | b\n    |  ^");
+    }
+
+    #[test]
+    fn code_frame_carets_line_up_after_tabs() {
+        // The padding repeats the line's tabs, so the caret lines up at any tab width.
+        assert_eq!(
+            code_frame("\tlet x = <Bx>;\n", 1, 10),
+            "> 1 | \tlet x = <Bx>;\n    | \t        ^"
+        );
+    }
+
+    #[test]
+    fn errors_at_the_end_of_the_file_get_a_caret() {
+        let source = "export function A() {\n  return 1;\n";
+        let JsError::Syntax {
+            location,
+            message,
+            code_frame,
+        } = transform("src/A.tsx", source).unwrap_err()
+        else {
+            panic!("expected a syntax error");
+        };
+        assert_eq!(location.to_string(), "src/A.tsx:3:1");
+        assert_eq!(message, "Expected `}` but found `EOF`");
+        assert_eq!(
+            code_frame,
+            "  1 | export function A() {\n  2 |   return 1;\n> 3 | \n    | ^"
         );
     }
 
