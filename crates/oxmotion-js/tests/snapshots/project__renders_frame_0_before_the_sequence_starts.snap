@@ -1,0 +1,11 @@
+---
+source: crates/oxmotion-js/tests/project.rs
+expression: output.tree.to_text()
+---
+Fill {alignItems: "center", background: "#0f172a", justifyContent: "center"}  @src/Intro.tsx:9:5
+  Text {color: "white", fontSize: 96}  @src/Intro.tsx:10:7
+    "Hello"
+    " "
+    Span {fontWeight: 800}  @src/Intro.tsx:11:17
+      "frame "
+      "0"

@@ -1,0 +1,16 @@
+---
+source: crates/oxmotion-js/tests/project.rs
+expression: last.tree.to_text()
+---
+Fill {alignItems: "center", background: "#0f172a", justifyContent: "center"}  @src/Intro.tsx:9:5
+  Text {color: "white", fontSize: 96}  @src/Intro.tsx:10:7
+    "Hello"
+    " "
+    Span {fontWeight: 800}  @src/Intro.tsx:11:17
+      "frame "
+      "104"
+  Box {borderRadius: 999, opacity: 5.9, padding: "12px 24px"}  @src/Badge.tsx:6:5
+    Text {fontSize: 32}  @src/Badge.tsx:7:7
+      "width 1920"
+      " @ "
+      "59"

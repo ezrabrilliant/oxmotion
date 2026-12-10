@@ -1,0 +1,151 @@
+mod common;
+
+use oxmotion_js::{JsEngine, JsError};
+
+use common::{ENTRY, load, project};
+
+/// Loads a project whose `src/Main.tsx` is `main`, and renders frame `frame`.
+fn render_main(main: &str, frame: u32) -> Result<oxmotion_core::FrameOutput, JsError> {
+    let dir = project(&[("src/index.tsx", ENTRY), ("src/Main.tsx", main)]);
+    load(dir.path())?.render_frame("Main", frame)
+}
+
+#[test]
+fn syntax_errors_point_at_the_tsx_line() {
+    let dir = project(&[
+        ("src/index.tsx", ENTRY),
+        (
+            "src/Main.tsx",
+            "import { Box } from \"oxmotion\";\nexport const Main = () => (\n  <Box>hi</Bx>\n);\n",
+        ),
+    ]);
+    let error = load(dir.path()).err().unwrap();
+    insta::assert_snapshot!(error.to_string(), @r#"
+    src/Main.tsx:3:12: Expected corresponding JSX closing tag for 'Box'.
+      1 | import { Box } from "oxmotion";
+      2 | export const Main = () => (
+    > 3 |   <Box>hi</Bx>
+        |            ^
+      4 | );
+    "#);
+}
+
+#[test]
+fn unsupported_imports_explain_why() {
+    // Each import is used: TypeScript drops imports whose bindings are never used.
+    let cases = [
+        (
+            "import fs from \"node:fs\";\nvoid fs;",
+            "can't import \"node:fs\" from src/Main.tsx: Node.js built-in modules aren't available in oxmotion",
+        ),
+        (
+            "import { scaleLinear } from \"d3-scale\";\nvoid scaleLinear;",
+            "can't import \"d3-scale\" from src/Main.tsx: npm packages aren't supported yet; only relative imports and \"oxmotion\" work",
+        ),
+        (
+            "import { x } from \"./missing\";\nvoid x;",
+            "can't import \"./missing\" from src/Main.tsx: file not found (tried src/missing.tsx, src/missing.ts, src/missing.jsx, src/missing.js, src/missing/index.tsx, src/missing/index.ts, src/missing/index.jsx, src/missing/index.js)",
+        ),
+    ];
+    for (import, expected) in cases {
+        let main = format!("{import}\nexport const Main = () => null;\n");
+        let dir = project(&[("src/index.tsx", ENTRY), ("src/Main.tsx", &main)]);
+        let error = load(dir.path()).err().unwrap();
+        assert_eq!(error.to_string(), expected);
+    }
+}
+
+#[test]
+fn html_elements_are_rejected_with_a_hint() {
+    let error = render_main("export const Main = () => <div>hi</div>;\n", 0).unwrap_err();
+    let JsError::Runtime { message, .. } = error else {
+        panic!()
+    };
+    assert_eq!(
+        message,
+        "Error: <div> isn't an oxmotion element (src/Main.tsx:1:27). Use <Box> for containers and <Text> for text."
+    );
+}
+
+#[test]
+fn text_must_be_inside_text() {
+    let error = render_main(
+        "import { Box } from \"oxmotion\";\nexport const Main = () => <Box>hello</Box>;\n",
+        0,
+    )
+    .unwrap_err();
+    let JsError::Runtime { message, .. } = error else {
+        panic!()
+    };
+    assert_eq!(
+        message,
+        "Error: The text \"hello\" must be inside <Text> (src/Main.tsx:2:27)"
+    );
+}
+
+#[test]
+fn span_must_be_inside_text_and_box_cannot_be() {
+    let span = render_main(
+        "import { Span } from \"oxmotion\";\nexport const Main = () => <Span>x</Span>;\n",
+        0,
+    )
+    .unwrap_err();
+    assert!(
+        span.to_string()
+            .contains("<Span> must be inside <Text> (src/Main.tsx:2:27)")
+    );
+    let boxed = render_main(
+        "import { Box, Text } from \"oxmotion\";\nexport const Main = () => <Text><Box /></Text>;\n",
+        0,
+    )
+    .unwrap_err();
+    assert!(
+        boxed.to_string().contains(
+            "<Box> can't be inside <Text> (src/Main.tsx:2:33). Only text and <Span> can."
+        )
+    );
+}
+
+#[test]
+fn bad_style_values_and_unknown_props_become_warnings() {
+    let output = render_main(
+        "import { Box } from \"oxmotion\";\nexport const Main = () => <Box src=\"x.png\" style={{ opacity: NaN, width: 10, color: true }} />;\n",
+        0,
+    )
+    .unwrap();
+    let messages: Vec<String> = output
+        .warnings
+        .iter()
+        .map(|w| format!("{} @{}", w.message, w.source.as_ref().unwrap()))
+        .collect();
+    assert_eq!(
+        messages,
+        [
+            "style.opacity on <Box> is NaN, so it was skipped @src/Main.tsx:2:27",
+            "style.color on <Box> must be a string or a number, got true @src/Main.tsx:2:27",
+            "<Box> doesn't support the prop \"src\", so it has no effect @src/Main.tsx:2:27",
+        ]
+    );
+    assert_eq!(
+        output.tree.to_text(),
+        "Box {width: 10}  @src/Main.tsx:2:27\n"
+    );
+}
+
+#[test]
+fn hooks_outside_a_frame_fail_clearly() {
+    let dir = project(&[
+        ("src/index.tsx", ENTRY),
+        (
+            "src/Main.tsx",
+            "import { useCurrentFrame } from \"oxmotion\";\nconst f = useCurrentFrame();\nexport const Main = () => null;\n",
+        ),
+    ]);
+    let error = load(dir.path()).err().unwrap();
+    assert!(
+        error.to_string().starts_with(
+            "Error: useCurrentFrame() can only be called inside a component while a frame renders"
+        ),
+        "{error}"
+    );
+}

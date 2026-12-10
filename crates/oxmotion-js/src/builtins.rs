@@ -1,7 +1,68 @@
 //! The built-in `oxmotion` modules, written in TypeScript in `js/` and embedded in
 //! the binary. They are compiled with the same oxc transform as user files.
 
+const BUILTINS: &[(&str, &str)] = &[
+    ("oxmotion", include_str!("../js/index.ts")),
+    ("oxmotion/jsx-runtime", include_str!("../js/jsx-runtime.ts")),
+    (
+        "oxmotion/jsx-dev-runtime",
+        include_str!("../js/jsx-dev-runtime.ts"),
+    ),
+    (
+        "oxmotion/internal/element.ts",
+        include_str!("../js/element.ts"),
+    ),
+    (
+        "oxmotion/internal/registry.ts",
+        include_str!("../js/registry.ts"),
+    ),
+    (
+        "oxmotion/internal/expand.ts",
+        include_str!("../js/expand.ts"),
+    ),
+];
+
 /// Whether `module_id` names a built-in module.
 pub(crate) fn is_builtin(module_id: &str) -> bool {
     module_id == "oxmotion" || module_id.starts_with("oxmotion/")
+}
+
+/// The TypeScript source of a built-in module.
+pub(crate) fn source(module_id: &str) -> Option<&'static str> {
+    BUILTINS
+        .iter()
+        .find(|(id, _)| *id == module_id)
+        .map(|(_, source)| *source)
+}
+
+/// The file name a built-in module should be compiled as (it needs a `.ts` extension).
+pub(crate) fn file_name(module_id: &str) -> String {
+    if module_id.ends_with(".ts") {
+        module_id.to_string()
+    } else {
+        format!("{module_id}.ts")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_builtin_compiles() {
+        for (id, source) in BUILTINS {
+            crate::transform::transform(&file_name(id), source)
+                .unwrap_or_else(|e| panic!("{id} doesn't compile: {e}"));
+        }
+    }
+
+    #[test]
+    fn finds_public_and_internal_modules() {
+        assert!(source("oxmotion").is_some());
+        assert!(source("oxmotion/jsx-dev-runtime").is_some());
+        assert!(source("oxmotion/internal/expand.ts").is_some());
+        assert!(source("oxmotion/internal/nope.ts").is_none());
+        assert!(is_builtin("oxmotion/internal/expand.ts"));
+        assert!(!is_builtin("src/oxmotion.ts"));
+    }
 }
