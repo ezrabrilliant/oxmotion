@@ -49,7 +49,7 @@ pub struct ElementTree {
 }
 
 /// Something worth telling the user that doesn't stop the render.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Warning {
     pub message: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -254,6 +254,21 @@ mod tests {
             tree.validate(),
             Err(TreeError::InvalidNesting { index: 1, .. })
         ));
+    }
+
+    #[test]
+    fn warnings_can_be_deduplicated() {
+        let warning = |line| Warning {
+            message: "careful".into(),
+            source: Some(SourceLocation {
+                file: "src/A.tsx".into(),
+                line,
+                column: 7,
+            }),
+        };
+        let unique: std::collections::HashSet<Warning> =
+            [warning(3), warning(3), warning(4)].into_iter().collect();
+        assert_eq!(unique.len(), 2);
     }
 
     #[test]
