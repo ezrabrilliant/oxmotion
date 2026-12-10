@@ -1,0 +1,24 @@
+[package]
+name = "oxmotion-js"
+description = "Compiles oxmotion TSX with oxc and runs it in QuickJS to produce element trees"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+oxmotion-core.workspace = true
+oxc.workspace = true
+oxc_sourcemap.workspace = true
+rquickjs.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+insta.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true
