@@ -31,6 +31,17 @@ const variants = [
   { delay: 4 },
 ];
 
+// Slow, lightly damped springs swing through the threshold many times before they stay
+// inside it, and at high frame rates some swings stay inside for many frames. They test
+// measureSpring's settle rule, which spring() uses for durationInFrames and reverse.
+const lightConfigs = [
+  { mass: 3, stiffness: 20, damping: 4 },
+  { damping: 3 },
+  { mass: 5, stiffness: 50, damping: 2 },
+  { mass: 4, stiffness: 35, damping: 5 },
+  { mass: 3, stiffness: 20, damping: 4, overshootClamping: true },
+];
+
 // Low frame rates (below about 15.6 fps) behave differently, so they are covered too.
 const springCases = [];
 for (const fps of [1, 5, 10, 12, 15, 16, 30, 60])
@@ -40,10 +51,17 @@ for (const fps of [1, 5, 10, 12, 15, 16, 30, 60])
         const args = { frame, fps, config, ...variant };
         springCases.push({ args, value: spring(args) });
       }
+for (const fps of [1, 5, 10, 12, 15, 16, 30, 50, 60, 120, 240])
+  for (const config of lightConfigs)
+    for (const frame of [-3, 0, 1, 1.5, 2.5, 3, 8, 10.25, 21, 34, 55, 89, 144, 233])
+      for (const variant of [...variants, { durationInFrames: 13 }]) {
+        const args = { frame, fps, config, ...variant };
+        springCases.push({ args, value: spring(args) });
+      }
 
 const measureCases = [];
-for (const fps of [1, 5, 10, 12, 15, 16, 24, 30, 60])
-  for (const config of configs)
+for (const fps of [1, 5, 10, 12, 15, 16, 24, 30, 50, 60, 120, 240])
+  for (const config of [...configs, ...lightConfigs])
     for (const threshold of [undefined, 0.001, 0.01]) {
       const args = { fps, config, threshold };
       measureCases.push({ args, value: measureSpring(args) });

@@ -38,22 +38,39 @@ function progress(t: number, c: SpringConfig): number {
 
 export type MeasureSpringOptions = { fps: number; config?: Partial<SpringConfig>; threshold?: number };
 
-/** How many frames the spring needs until it stays within `threshold` of its target. */
+/** Frames a spring must stay within the threshold, after it first gets there, to settle. */
+const SETTLE_FRAMES = 20;
+/** Where measureSpring gives up on a spring that never settles. */
+const MAX_FRAMES = 100_000;
+
+/**
+ * How many frames the spring needs to settle within `threshold` of its target.
+ *
+ * From the first frame within the threshold, the next 20 frames must stay within it
+ * too. A frame outside it restarts the count from the frame after it, which then needs
+ * only 19 more frames. So a slow, lightly damped spring counts as settled once one of
+ * its swings stays close to the target for about 20 frames, even if a later swing leaves
+ * the threshold again. This is the rule Remotion's outputs follow, 20/19 asymmetry
+ * included (tests/fixtures/remotion), and like Remotion it ignores overshootClamping.
+ */
 export function measureSpring({ fps, config, threshold = 0.005 }: MeasureSpringOptions): number {
   if (!(fps > 0)) throw new Error(`measureSpring: fps must be a positive number, got ${fps}`);
   const c = { ...DEFAULT_CONFIG, ...config };
-  const w0 = Math.sqrt(c.stiffness / c.mass);
-  const zeta = c.damping / (2 * Math.sqrt(c.stiffness * c.mass));
-  let lastOutside = 0;
-  for (let frame = 0; frame <= 100_000; frame++) {
-    const t = seconds(frame, fps);
-    const offset = Math.abs(progress(t, c) - 1);
-    if (offset > threshold) lastOutside = frame;
-    // The largest offset the spring can still reach from this frame on.
-    const reach = zeta < 1 ? Math.exp(-zeta * w0 * t) / Math.sqrt(1 - zeta * zeta) : offset;
-    if (reach < threshold && frame > lastOutside) break;
+  const inside = (frame: number) => Math.abs(progress(seconds(frame, fps), c) - 1) < threshold;
+  let frame = 0;
+  while (!inside(frame) && frame < MAX_FRAMES) frame++;
+  let settled = frame;
+  let needed = SETTLE_FRAMES;
+  while (needed > 0 && frame < MAX_FRAMES) {
+    frame++;
+    if (inside(frame)) {
+      needed--;
+    } else {
+      settled = frame + 1;
+      needed = SETTLE_FRAMES - 1;
+    }
   }
-  return lastOutside + 1;
+  return settled;
 }
 
 export type SpringOptions = {
