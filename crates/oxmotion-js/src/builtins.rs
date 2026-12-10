@@ -20,6 +20,18 @@ const BUILTINS: &[(&str, &str)] = &[
         "oxmotion/internal/expand.ts",
         include_str!("../js/expand.ts"),
     ),
+    (
+        "oxmotion/internal/interpolate.ts",
+        include_str!("../js/interpolate.ts"),
+    ),
+    (
+        "oxmotion/internal/easing.ts",
+        include_str!("../js/easing.ts"),
+    ),
+    (
+        "oxmotion/internal/spring.ts",
+        include_str!("../js/spring.ts"),
+    ),
 ];
 
 /// Whether `module_id` names a built-in module.

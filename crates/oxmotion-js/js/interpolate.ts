@@ -1,0 +1,61 @@
+import type { EasingFn } from "./easing.ts";
+
+export type ExtrapolateType = "extend" | "clamp" | "identity";
+export type InterpolateOptions = {
+  easing?: EasingFn;
+  extrapolateLeft?: ExtrapolateType;
+  extrapolateRight?: ExtrapolateType;
+};
+
+function checkRange(name: string, range: readonly number[]): void {
+  if (!Array.isArray(range) || range.length < 2) {
+    throw new Error(`interpolate: ${name} must have at least 2 values`);
+  }
+  for (const v of range) {
+    if (typeof v !== "number" || !Number.isFinite(v)) {
+      throw new Error(`interpolate: ${name} must contain only finite numbers, got ${String(v)}`);
+    }
+  }
+}
+
+export function interpolate(
+  input: number,
+  inputRange: readonly number[],
+  outputRange: readonly number[],
+  options: InterpolateOptions = {},
+): number {
+  if (typeof input !== "number") throw new Error(`interpolate: input must be a number, got ${typeof input}`);
+  checkRange("inputRange", inputRange);
+  checkRange("outputRange", outputRange);
+  if (inputRange.length !== outputRange.length) {
+    throw new Error(`interpolate: inputRange (${inputRange.length} values) and outputRange (${outputRange.length} values) must have the same length`);
+  }
+  for (let i = 1; i < inputRange.length; i++) {
+    if (!(inputRange[i] > inputRange[i - 1])) {
+      throw new Error(`interpolate: inputRange must be strictly increasing, got [${inputRange.join(", ")}]`);
+    }
+  }
+  const easing = options.easing ?? ((t: number) => t);
+  const left = options.extrapolateLeft ?? "extend";
+  const right = options.extrapolateRight ?? "extend";
+
+  // Segment i covers [inputRange[i], inputRange[i + 1]]; inputs outside use the first/last segment.
+  let i = 1;
+  for (; i < inputRange.length - 1; i++) if (inputRange[i] >= input) break;
+  i -= 1;
+  const inMin = inputRange[i], inMax = inputRange[i + 1];
+  const outMin = outputRange[i], outMax = outputRange[i + 1];
+
+  let x = input;
+  if (x < inMin) {
+    if (left === "identity") return x;
+    if (left === "clamp") x = inMin;
+  }
+  if (x > inMax) {
+    if (right === "identity") return x;
+    if (right === "clamp") x = inMax;
+  }
+  if (outMin === outMax) return outMin;
+  const progress = easing((x - inMin) / (inMax - inMin));
+  return outMin + progress * (outMax - outMin);
+}

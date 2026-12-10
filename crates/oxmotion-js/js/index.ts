@@ -12,3 +12,8 @@ export const Box = "Box";
 export const Text = "Text";
 /** A styled run of text inside <Text>. */
 export const Span = "Span";
+
+// Animation helpers. They return the same numbers as Remotion's.
+export { interpolate } from "./interpolate.ts";
+export { Easing } from "./easing.ts";
+export { spring, measureSpring } from "./spring.ts";
