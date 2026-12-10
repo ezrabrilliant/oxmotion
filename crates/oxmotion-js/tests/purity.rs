@@ -61,6 +61,31 @@ export const Main = () => <Text>{seed}</Text>;
 }
 
 #[test]
+fn math_random_is_seeded_before_any_project_module_runs() {
+    // stars.ts runs before anything imports "oxmotion", so it must not see QuickJS's
+    // own generator, which is seeded from the OS.
+    let entry = r#"import { Main } from "./Main";
+import { Composition } from "oxmotion";
+export default <Composition id="Main" component={Main} width={100} height={100} fps={30} durationInFrames={30} />;
+"#;
+    let main = r#"import { stars } from "./stars";
+import { Text } from "oxmotion";
+export const Main = () => <Text>{stars}</Text>;
+"#;
+    let dir = project(&[
+        ("src/index.tsx", entry),
+        ("src/Main.tsx", main),
+        (
+            "src/stars.ts",
+            "export const stars = String(Math.random());\n",
+        ),
+    ]);
+    let mut first = load(dir.path()).unwrap();
+    let mut second = load(dir.path()).unwrap();
+    assert_eq!(random_text(&mut first, 0), random_text(&mut second, 0));
+}
+
+#[test]
 fn engines_on_different_threads_render_identical_frames() {
     let render_all = || -> Vec<FrameOutput> {
         let options = LoadOptions::default();

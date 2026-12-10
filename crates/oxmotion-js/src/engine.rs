@@ -100,6 +100,9 @@ impl QuickJsEngine {
         budget.arm(options.time_budget);
         let loaded = context.with(|ctx| -> Result<_, JsError> {
             let fail = |caught| convert(&registry, &budget, &options, caught, None);
+            // Seeds Math.random before any project module runs. The entry's own imports
+            // may run modules that never import "oxmotion".
+            import(&ctx, "oxmotion/internal/random.ts").map_err(fail)?;
             let entry_module = import(&ctx, entry).map_err(fail)?;
             let root_value: Value = entry_module.get("default")?;
             if root_value.is_undefined() {
