@@ -9,7 +9,7 @@ use rquickjs::loader::{ImportAttributes, Loader, Resolver};
 use rquickjs::module::Declared;
 use rquickjs::{Ctx, Module};
 
-use crate::resolve::resolve;
+use crate::resolve::{project_path, resolve};
 use crate::transform::{code_frame, transform};
 use crate::{JsError, builtins};
 
@@ -47,7 +47,12 @@ impl ModuleRegistry {
             self.maps.insert(module_id.to_string(), compiled.map);
             return Ok(compiled.code);
         }
-        let path = self.root.join(module_id);
+        // Ids from the resolver are already checked; ids from Rust (the entry file,
+        // evaluate_module) and from code QuickJS evaluates are checked here.
+        let path = project_path(&self.root, module_id).map_err(|reason| JsError::Io {
+            path: self.root.join(module_id),
+            message: reason,
+        })?;
         let text = std::fs::read_to_string(&path).map_err(|e| JsError::Io {
             path: path.clone(),
             message: e.to_string(),

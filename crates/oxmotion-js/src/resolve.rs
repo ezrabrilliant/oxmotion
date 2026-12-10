@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 
 use crate::JsError;
 use crate::builtins;
@@ -59,7 +59,10 @@ pub(crate) fn resolve(root: &Path, importer: &str, specifier: &str) -> Result<St
     if PUBLIC_BUILTINS.contains(&specifier) {
         return Ok(specifier.to_string());
     }
-    if specifier.starts_with("./") || specifier.starts_with("../") {
+    if matches!(specifier, "." | "..")
+        || specifier.starts_with("./")
+        || specifier.starts_with("../")
+    {
         return resolve_relative(root, importer, specifier).map_err(fail);
     }
     let first_segment = specifier.split('/').next().unwrap_or(specifier);
@@ -68,10 +71,13 @@ pub(crate) fn resolve(root: &Path, importer: &str, specifier: &str) -> Result<St
             "Node.js built-in modules aren't available in oxmotion".to_string(),
         ));
     }
-    if specifier.starts_with('/') || specifier.contains(':') {
+    if specifier.starts_with(['/', '\\']) || specifier.contains(':') {
         return Err(fail(
             "absolute paths aren't supported; use a relative import".to_string(),
         ));
+    }
+    if specifier.contains('\\') {
+        return Err(fail(BACKSLASH.to_string()));
     }
     Err(fail(
         "npm packages aren't supported yet; only relative imports and \"oxmotion\" work"
@@ -79,15 +85,46 @@ pub(crate) fn resolve(root: &Path, importer: &str, specifier: &str) -> Result<St
     ))
 }
 
+const OUTSIDE: &str = "the file is outside the project folder";
+const BACKSLASH: &str = "import paths must use `/` separators";
+
+/// Rejects path segments that some OS reads as more than one plain name: `\` is a
+/// separator on Windows, and `:` starts a drive or an NTFS stream name. Rejecting them
+/// everywhere keeps imports portable and gives the same error on every OS.
+fn check_segment(segment: &str) -> Result<(), String> {
+    if segment.contains('\\') {
+        Err(BACKSLASH.to_string())
+    } else if segment.contains([':', '\0']) {
+        Err("import paths can't contain \":\" or NUL characters".to_string())
+    } else {
+        Ok(())
+    }
+}
+
+/// The on-disk path of a project file. `module_id` must be a project-relative path of
+/// plain names joined by `/`, so the result can't point outside `root` on any OS.
+pub(crate) fn project_path(root: &Path, module_id: &str) -> Result<PathBuf, String> {
+    module_id.split('/').try_for_each(check_segment)?;
+    let mut components = Path::new(module_id).components().peekable();
+    if components.peek().is_none() {
+        return Err("the path is empty".to_string());
+    }
+    if !components.all(|c| matches!(c, Component::Normal(_))) {
+        return Err(OUTSIDE.to_string());
+    }
+    Ok(root.join(module_id))
+}
+
 fn resolve_relative(root: &Path, importer: &str, specifier: &str) -> Result<String, String> {
     let mut parts: Vec<&str> = importer.split('/').collect();
     parts.pop(); // the importer's file name
     for segment in specifier.split('/') {
+        check_segment(segment)?;
         match segment {
             "" | "." => {}
             ".." => {
                 if parts.pop().is_none() {
-                    return Err("the file is outside the project folder".to_string());
+                    return Err(OUTSIDE.to_string());
                 }
             }
             name => parts.push(name),
@@ -99,6 +136,12 @@ fn resolve_relative(root: &Path, importer: &str, specifier: &str) -> Result<Stri
         .any(|ext| base.ends_with(ext));
     let candidates: Vec<String> = if has_extension {
         vec![base.clone()]
+    } else if base.is_empty() {
+        // The project folder itself, e.g. `../` from `src/index.tsx`.
+        SCRIPT_EXTENSIONS
+            .iter()
+            .map(|ext| format!("index{ext}"))
+            .collect()
     } else {
         SCRIPT_EXTENSIONS
             .iter()
@@ -110,11 +153,12 @@ fn resolve_relative(root: &Path, importer: &str, specifier: &str) -> Result<Stri
             )
             .collect()
     };
-    candidates
-        .iter()
-        .find(|candidate| root.join(candidate).is_file())
-        .cloned()
-        .ok_or_else(|| format!("file not found (tried {})", candidates.join(", ")))
+    for candidate in &candidates {
+        if project_path(root, candidate)?.is_file() {
+            return Ok(candidate.clone());
+        }
+    }
+    Err(format!("file not found (tried {})", candidates.join(", ")))
 }
 
 #[cfg(test)]
@@ -192,6 +236,52 @@ mod tests {
     }
 
     #[test]
+    fn rejects_backslashes_on_every_os() {
+        // Windows reads `\` as a separator, so `..\..` would leave the project there.
+        let dir = project(&["x.json", "src/a/x.ts"]);
+        let root = dir.path();
+        for specifier in ["./..\\..\\x.json", "./a\\..\\..\\x", "./a\\x", ".\\a\\x"] {
+            assert_eq!(
+                reason(resolve(root, "src/index.tsx", specifier).unwrap_err()),
+                "import paths must use `/` separators",
+                "{specifier}"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_colons_and_nul_in_relative_imports() {
+        // `a:b` names an NTFS alternate data stream on Windows.
+        let dir = project(&[]);
+        for specifier in ["./a:b", "./a\0b"] {
+            assert_eq!(
+                reason(resolve(dir.path(), "src/index.tsx", specifier).unwrap_err()),
+                "import paths can't contain \":\" or NUL characters",
+                "{specifier:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn project_paths_stay_inside_the_root() {
+        let root = Path::new("proj");
+        assert_eq!(
+            project_path(root, "src/Intro.tsx").unwrap(),
+            root.join("src/Intro.tsx")
+        );
+        for id in [
+            "../x.ts",
+            "src/../../x.ts",
+            "/etc/x.ts",
+            "C:/x.ts",
+            "src\\x.ts",
+            "",
+        ] {
+            assert!(project_path(root, id).is_err(), "{id:?}");
+        }
+    }
+
+    #[test]
     fn allows_only_public_builtins_from_user_code() {
         let dir = project(&[]);
         let root = dir.path();
@@ -235,6 +325,22 @@ mod tests {
         assert_eq!(
             reason(resolve(root, "src/a.tsx", "C:/x.ts").unwrap_err()),
             "absolute paths aren't supported; use a relative import"
+        );
+    }
+
+    #[test]
+    fn the_project_folder_resolves_to_its_index_file() {
+        // `../` from src/ is the project folder; it used to probe `/index.tsx`, at the
+        // root of the file system.
+        let dir = project(&["index.ts"]);
+        assert_eq!(
+            resolve(dir.path(), "src/index.tsx", "../").unwrap(),
+            "index.ts"
+        );
+        let empty = project(&[]);
+        assert_eq!(
+            reason(resolve(empty.path(), "src/index.tsx", "..").unwrap_err()),
+            "file not found (tried index.tsx, index.ts, index.jsx, index.js)"
         );
     }
 }

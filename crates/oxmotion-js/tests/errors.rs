@@ -1,6 +1,6 @@
 mod common;
 
-use oxmotion_js::{JsEngine, JsError};
+use oxmotion_js::{JsEngine, JsError, LoadOptions, QuickJsEngine};
 
 use common::{ENTRY, load, project};
 
@@ -53,6 +53,52 @@ fn unsupported_imports_explain_why() {
         let error = load(dir.path()).err().unwrap();
         assert_eq!(error.to_string(), expected);
     }
+}
+
+#[test]
+fn backslash_imports_cannot_leave_the_project() {
+    // On Windows `\` is a path separator, so this would read the file above the project.
+    // Every OS must give the same error.
+    let main = r#"import { Text } from "oxmotion";
+import secret from "./..\\..\\outside.json";
+export const Main = () => <Text>{JSON.stringify(secret)}</Text>;
+"#;
+    let dir = project(&[
+        ("outside.json", r#"{ "secret": 42 }"#),
+        ("proj/src/index.tsx", ENTRY),
+        ("proj/src/Main.tsx", main),
+    ]);
+    let error = load(&dir.path().join("proj")).err().unwrap();
+    assert!(matches!(error, JsError::Import { .. }), "{error:?}");
+    assert_eq!(
+        error.to_string(),
+        r#"can't import "./..\..\outside.json" from src/Main.tsx: import paths must use `/` separators"#
+    );
+}
+
+#[test]
+fn module_ids_from_rust_cannot_leave_the_project() {
+    let dir = project(&[
+        ("outside.tsx", ENTRY),
+        ("proj/src/index.tsx", ENTRY),
+        ("proj/src/Main.tsx", "export const Main = () => null;\n"),
+    ]);
+    let root = dir.path().join("proj");
+    let error = QuickJsEngine::load(&root, "../outside.tsx", LoadOptions::default())
+        .err()
+        .unwrap();
+    let JsError::Io { message, .. } = &error else {
+        panic!("expected an I/O error, got {error:?}");
+    };
+    assert_eq!(message, "the file is outside the project folder");
+    let mut engine = load(&root).unwrap();
+    let error = engine
+        .evaluate_module("src/..\\..\\outside.tsx")
+        .unwrap_err();
+    let JsError::Io { message, .. } = &error else {
+        panic!("expected an I/O error, got {error:?}");
+    };
+    assert_eq!(message, "import paths must use `/` separators");
 }
 
 #[test]
