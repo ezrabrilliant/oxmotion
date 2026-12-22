@@ -1,0 +1,283 @@
+use oxmotion_core::{DisplayList, ElementTree, Warning};
+
+use crate::layout::layout;
+use crate::paint::paint;
+use crate::style::StyleResolver;
+use crate::text::TextEngine;
+use crate::{FontLibrary, SceneError};
+
+/// One frame, ready to be drawn.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Scene {
+    pub display_list: DisplayList,
+    /// Styles that had no effect and characters without a glyph.
+    pub warnings: Vec<Warning>,
+}
+
+/// Turns element trees into display lists. It keeps fonts, parsed CSS and scratch
+/// memory between frames, so each render thread should reuse its own.
+pub struct SceneBuilder {
+    styles: StyleResolver,
+    text: TextEngine,
+}
+
+impl SceneBuilder {
+    pub fn new(fonts: FontLibrary) -> Self {
+        SceneBuilder {
+            styles: StyleResolver::default(),
+            text: TextEngine::new(fonts),
+        }
+    }
+
+    /// Lays out `tree` in a frame of `width` × `height` pixels.
+    pub fn build(
+        &mut self,
+        tree: &ElementTree,
+        width: u32,
+        height: u32,
+    ) -> Result<Scene, SceneError> {
+        tree.validate()?;
+        let mut warnings = Vec::new();
+        let styles = self.styles.resolve_tree(tree, &mut warnings);
+        let mut paragraphs = self.text.paragraphs(tree, &styles)?;
+        let boxes = layout(tree, &styles, &mut paragraphs, width, height);
+        let items = paint(tree, &styles, &boxes, &paragraphs, &mut warnings);
+        Ok(Scene {
+            display_list: DisplayList {
+                width,
+                height,
+                items,
+            },
+            warnings,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::{test_fonts, tree};
+
+    /// The display list of JSON nodes in a 200×100 frame, without its first line.
+    fn list(nodes: &str) -> String {
+        let scene = SceneBuilder::new(test_fonts())
+            .build(&tree(nodes), 200, 100)
+            .unwrap();
+        assert_eq!(scene.warnings, []);
+        let text = scene.display_list.to_text();
+        text.strip_prefix("frame 200x100\n").unwrap().to_string()
+    }
+
+    /// The display list of one 100×50 `<Box>` at the top left with `style` (JSON).
+    fn single(style: &str) -> String {
+        list(&format!(
+            r#"[{{"kind":"Box","parent":null,"style":{{"alignSelf":"flex-start","width":100,"height":50,{style}}}}}]"#
+        ))
+    }
+
+    #[test]
+    fn a_box_paints_shadows_background_gradients_and_border_in_css_order() {
+        assert_eq!(
+            single(
+                r#""background":"radial-gradient(circle 9px, red, blue), linear-gradient(red, blue), white",
+                   "boxShadow":"0 0 4px red, 1px 2px 0 3px blue","border":"2px solid black","borderRadius":8"#
+            ),
+            "\
+shadow -2 -1 106x56 r=11  blur=0  #0000ff  outside 0 0 100x50 r=8
+shadow 0 0 100x50 r=8  blur=2  #ff0000  outside 0 0 100x50 r=8
+fill 0 0 100x50 r=8  #ffffff
+fill 0 0 100x50 r=8  linear(50 2 to 50 48, #ff0000 0, #0000ff 1)
+fill 0 0 100x50 r=8  radial(9x9 at 50 25, #ff0000 0, #0000ff 1)
+fill ring(0 0 100x50 r=8 minus 2 2 96x46 r=6)  #000000
+"
+        );
+    }
+
+    #[test]
+    fn invisible_parts_are_left_out() {
+        assert_eq!(single(r#""borderRadius":4"#), "");
+        assert_eq!(single(r#""background":"transparent""#), "");
+        for hidden in [
+            r#""opacity":0"#,
+            r#""display":"none""#,
+            r#""transform":"scale(0)""#,
+        ] {
+            assert_eq!(
+                list(&format!(
+                    r#"[
+                        {{"kind":"Box","parent":null,"style":{{{hidden}}}}},
+                        {{"kind":"Box","parent":0,"style":{{"width":9,"height":9,"background":"red"}}}},
+                        {{"kind":"Box","parent":null,"style":{{"height":9,"background":"blue"}}}}
+                    ]"#
+                ))
+                .lines()
+                .count(),
+                1,
+                "{hidden}"
+            );
+        }
+    }
+
+    #[test]
+    fn radii_shrink_to_fit() {
+        assert_eq!(
+            single(r#""background":"red","borderRadius":999"#),
+            "fill 0 0 100x50 r=25  #ff0000\n"
+        );
+        assert_eq!(
+            single(r#""background":"red","borderRadius":"50%""#),
+            "fill 0 0 100x50 r=[50/25 50/25 50/25 50/25]  #ff0000\n"
+        );
+    }
+
+    #[test]
+    fn borders_of_one_colour_are_a_single_ring() {
+        assert_eq!(
+            single(r#""borderBottom":"3px solid red""#),
+            "fill ring(0 0 100x50 minus 0 0 100x47)  #ff0000\n"
+        );
+    }
+
+    #[test]
+    fn borders_of_different_colours_are_split_at_the_corners() {
+        assert_eq!(
+            single(r#""borderTop":"10px solid red","borderLeft":"10px solid blue""#),
+            "\
+push clip polygon(0 0, 100 0, 100 50, 50 50)
+  fill ring(0 0 100x50 minus 10 10 90x40)  #ff0000
+pop
+push clip polygon(0 50, 0 0, 50 50, 50 50)
+  fill ring(0 0 100x50 minus 10 10 90x40)  #0000ff
+pop
+"
+        );
+    }
+
+    #[test]
+    fn effects_wrap_the_element_and_its_children() {
+        assert_eq!(
+            list(
+                r#"[
+                    {"kind":"Box","parent":null,"style":{
+                        "height":40,"background":"red","borderRadius":4,"border":"1px solid blue","overflow":"hidden",
+                        "opacity":0.5,"mixBlendMode":"screen","filter":"blur(2px) drop-shadow(1px 1px 4px black)"}},
+                    {"kind":"Box","parent":0,"style":{"flex":1,"background":"lime"}},
+                    {"kind":"Box","parent":null,"style":{"height":10,"background":"white"}}
+                ]"#
+            ),
+            "\
+push group opacity=0.5 blend=Screen
+  push drop-shadow 1 1  blur=4  #000000
+    push blur 2
+      fill 0 0 200x40 r=4  #ff0000
+      fill ring(0 0 200x40 r=4 minus 1 1 198x38 r=3)  #0000ff
+      push clip 1 1 198x38 r=3
+        fill 1 1 198x38  #00ff00
+      pop
+    pop
+  pop
+pop
+fill 0 40 200x10  #ffffff
+"
+        );
+    }
+
+    #[test]
+    fn hidden_elements_and_spans_leave_the_layers_around_them_open() {
+        let text = list(
+            r#"[
+                {"kind":"Box","parent":null,"style":{"opacity":0.5,"flexDirection":"column"}},
+                {"kind":"Box","parent":0,"style":{"display":"none"}},
+                {"kind":"Box","parent":1},
+                {"kind":"Text","parent":0,"style":{"fontFamily":"Test"}},
+                {"kind":"Span","parent":3},
+                {"kind":"Run","parent":4,"text":"x"},
+                {"kind":"Box","parent":0,"style":{"height":9,"background":"red"}}
+            ]"#,
+        );
+        assert_eq!(
+            text,
+            "\
+push group opacity=0.5
+  text \"x\"  x=0 y=16  size=16  #000000
+  fill 0 20 200x9  #ff0000
+pop
+"
+        );
+    }
+
+    #[test]
+    fn transforms_nest_and_isolate_blend_modes() {
+        let nodes = |blend: &str| {
+            list(&format!(
+                r#"[
+                    {{"kind":"Box","parent":null,"style":{{"width":100,"height":100,"transform":"translateX(10px) scale(2)","transformOrigin":"0 0"}}}},
+                    {{"kind":"Box","parent":0,"style":{{"width":50,"height":50,"background":"red","transform":"translateX(100%)"{blend}}}}}
+                ]"#
+            ))
+        };
+        assert_eq!(
+            nodes(""),
+            "fill 0 0 50x50  #ff0000  matrix(2 0 0 2 110 0)\n"
+        );
+        assert_eq!(
+            nodes(r#","mixBlendMode":"multiply""#),
+            "\
+push group  matrix(2 0 0 2 10 0)
+  push group blend=Multiply  matrix(2 0 0 2 110 0)
+    fill 0 0 50x50  #ff0000  matrix(2 0 0 2 110 0)
+  pop
+pop
+"
+        );
+    }
+
+    #[test]
+    fn text_is_drawn_inside_padding_and_border() {
+        let text = list(
+            r##"[
+                {"kind":"Text","parent":null,"style":{"fontFamily":"Test","fontSize":20,"padding":"5px 7px",
+                    "border":"1px solid red","background":"#eee","color":"#123"}},
+                {"kind":"Run","parent":0,"text":"Hi "},
+                {"kind":"Span","parent":0,"style":{"color":"blue"}},
+                {"kind":"Run","parent":2,"text":"you"}
+            ]"##,
+        );
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), 4);
+        assert_eq!(lines[0], "fill 0 0 200x37  #eeeeee");
+        // 1 border + 5 padding + 20 down to the baseline.
+        assert_eq!(lines[2], "text \"Hi \"  x=8 y=26  size=20  #112233");
+        assert!(lines[3].starts_with("text \"you\"  x="), "{}", lines[3]);
+        assert!(lines[3].ends_with("y=26  size=20  #0000ff"), "{}", lines[3]);
+    }
+
+    #[test]
+    fn missing_glyphs_are_warnings() {
+        let nodes = r#"[
+            {"kind":"Text","parent":null,"style":{"fontFamily":"Test"},"source":{"file":"src/A.tsx","line":3,"column":7}},
+            {"kind":"Run","parent":0,"text":"漢"}
+        ]"#;
+        let scene = SceneBuilder::new(test_fonts())
+            .build(&tree(nodes), 200, 100)
+            .unwrap();
+        assert_eq!(
+            scene.warnings[0].message,
+            "<Text>: no available font has a glyph for \"漢\""
+        );
+        assert_eq!(scene.warnings[0].source.as_ref().unwrap().line, 3);
+    }
+
+    #[test]
+    fn a_builder_gives_the_same_scene_every_time() {
+        let nodes = tree(
+            r#"[
+                {"kind":"Text","parent":null,"style":{"fontFamily":"Test","transform":"rotate(3deg)"}},
+                {"kind":"Run","parent":0,"text":"again"}
+            ]"#,
+        );
+        let mut builder = SceneBuilder::new(test_fonts());
+        let first = builder.build(&nodes, 200, 100).unwrap();
+        assert_eq!(builder.build(&nodes, 200, 100).unwrap(), first);
+    }
+}
