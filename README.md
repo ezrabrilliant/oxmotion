@@ -67,7 +67,7 @@ oxmotion still Intro --frame 12 --props '{ "title": "Hi" }'
 
 Windows shells treat the quotes in inline JSON differently, so there, put the props in a file and pass its name: `--props props.json`.
 
-The image is `out/Intro.png`. `<Text>` uses this machine's sans-serif font unless you name another. Fonts of your own go in `public/`: `loadFont({ family: "Inter", src: staticFile("Inter.ttf") })`, then `fontFamily: "Inter"`.
+The image is `out/Intro.png`. `<Text>` uses this machine's sans-serif font unless you name another. (On Linux, installed fonts are found through the fontconfig library. A server without it needs a font of your own.) Fonts of your own go in `public/`: `loadFont({ family: "Inter", src: staticFile("Inter.ttf") })`, then `fontFamily: "Inter"`.
 
 ## How it works
 
