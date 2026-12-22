@@ -1,0 +1,180 @@
+use oxmotion_core::{FontRegistration, FontSlant, SourceLocation};
+use parley::fontique::{Blob, Collection, CollectionOptions, FontInfoOverride, SourceCache};
+use parley::{FontContext, FontFamilyName, FontStyle, FontWeight};
+
+use crate::SceneError;
+
+/// The fonts a project can use: files registered with `loadFont()` and, if wanted, the
+/// fonts installed on this machine. Clones share the font files' bytes, so each render
+/// thread can have its own.
+#[derive(Clone)]
+pub struct FontLibrary {
+    pub(crate) context: FontContext,
+    /// Names from `loadFont()`, in call order.
+    loaded: Vec<String>,
+}
+
+impl FontLibrary {
+    /// Only fonts added with `register`. Tests use this, so their output doesn't depend
+    /// on the machine.
+    pub fn without_system_fonts() -> Self {
+        Self::new(false)
+    }
+
+    /// Installed fonts, and the ones added with `register`.
+    pub fn with_system_fonts() -> Self {
+        Self::new(true)
+    }
+
+    fn new(system_fonts: bool) -> Self {
+        FontLibrary {
+            context: FontContext {
+                collection: Collection::new(CollectionOptions {
+                    shared: false,
+                    system_fonts,
+                }),
+                source_cache: SourceCache::new_shared(),
+            },
+            loaded: Vec::new(),
+        }
+    }
+
+    /// Adds a font file under the family name the user chose. `bytes` is the content of
+    /// `font.src`.
+    pub fn register(&mut self, font: &FontRegistration, bytes: Vec<u8>) -> Result<(), SceneError> {
+        let overrides = FontInfoOverride {
+            family_name: Some(&font.family),
+            weight: font.weight.map(FontWeight::new),
+            style: font.style.map(font_style),
+            ..FontInfoOverride::default()
+        };
+        let added = self
+            .context
+            .collection
+            .register_fonts(Blob::from(bytes), Some(overrides));
+        if added.is_empty() {
+            return Err(SceneError::InvalidFont {
+                family: font.family.clone(),
+                src: font.src.clone(),
+                source_location: font.source.clone(),
+            });
+        }
+        if !self.loaded.contains(&font.family) {
+            self.loaded.push(font.family.clone());
+        }
+        Ok(())
+    }
+
+    /// Checks a `fontFamily` list. Every family in it must exist, even the ones after
+    /// the first: falling back silently would make the video look different on a
+    /// machine with other fonts.
+    pub(crate) fn check(
+        &mut self,
+        list: &str,
+        source: Option<&SourceLocation>,
+    ) -> Result<(), SceneError> {
+        let names: Result<Vec<_>, _> = FontFamilyName::parse_css_list(list).collect();
+        let names = names
+            .ok()
+            .filter(|names| !names.is_empty())
+            .ok_or_else(|| SceneError::InvalidFontFamily {
+                list: list.to_string(),
+                source_location: source.cloned(),
+            })?;
+        for name in names {
+            let (found, family) = match &name {
+                FontFamilyName::Named(family) => (
+                    self.context.collection.family_id(family).is_some(),
+                    family.to_string(),
+                ),
+                FontFamilyName::Generic(generic) => {
+                    let mut families = self.context.collection.generic_families(*generic);
+                    (families.next().is_some(), generic.to_string())
+                }
+            };
+            if !found {
+                return Err(SceneError::FontNotFound {
+                    family,
+                    available: self.available(),
+                    source_location: source.cloned(),
+                });
+            }
+        }
+        Ok(())
+    }
+
+    fn available(&mut self) -> Vec<String> {
+        let mut installed: Vec<String> = self
+            .context
+            .collection
+            .family_names()
+            .map(str::to_string)
+            .filter(|name| !self.loaded.iter().any(|l| l.eq_ignore_ascii_case(name)))
+            .collect();
+        installed.sort_unstable();
+        installed.dedup();
+        let mut names = self.loaded.clone();
+        names.extend(installed);
+        names
+    }
+}
+
+pub(crate) fn font_style(slant: FontSlant) -> FontStyle {
+    match slant {
+        FontSlant::Normal => FontStyle::Normal,
+        FontSlant::Italic => FontStyle::Italic,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::{test_font, test_font_bytes, test_fonts};
+
+    fn check(list: &str) -> Result<(), String> {
+        let mut fonts = test_fonts();
+        fonts
+            .register(&test_font("Other Font"), test_font_bytes())
+            .unwrap();
+        fonts.check(list, None).map_err(|e| e.to_string())
+    }
+
+    #[test]
+    fn families_use_the_registered_name() {
+        assert_eq!(check("Test"), Ok(()));
+        assert_eq!(check("test, 'Other Font'"), Ok(()));
+        assert_eq!(check("Other Font"), Ok(()));
+        // The name inside the file doesn't count.
+        assert_eq!(
+            check("Quicksand"),
+            Err("there is no font family \"Quicksand\"; available: Test, Other Font".into())
+        );
+    }
+
+    #[test]
+    fn every_family_in_a_list_must_exist() {
+        assert_eq!(
+            check("Test, Missing"),
+            Err("there is no font family \"Missing\"; available: Test, Other Font".into())
+        );
+        assert_eq!(
+            check("sans-serif"),
+            Err("there is no font family \"sans-serif\"; available: Test, Other Font".into())
+        );
+        assert_eq!(
+            check("Test,,"),
+            Err("\"Test,,\" isn't a valid fontFamily; write names like \"Inter\" or \"Inter, sans-serif\"".into())
+        );
+    }
+
+    #[test]
+    fn files_that_are_not_fonts_are_errors() {
+        let error = FontLibrary::without_system_fonts()
+            .register(&test_font("Test"), b"wOF2 not a font".to_vec())
+            .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "can't load the font \"Test\": fonts/Quicksand.ttf isn't a TrueType or OpenType font (WOFF and WOFF2 files aren't supported)"
+        );
+    }
+}

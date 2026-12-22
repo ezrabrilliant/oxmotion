@@ -5,4 +5,12 @@
 #![allow(dead_code)]
 
 mod css;
+mod error;
+mod fonts;
 mod style;
+#[cfg(test)]
+mod testing;
+mod text;
+
+pub use error::SceneError;
+pub use fonts::FontLibrary;

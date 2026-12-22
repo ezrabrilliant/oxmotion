@@ -1,0 +1,440 @@
+use std::collections::HashSet;
+use std::sync::Arc;
+
+use oxmotion_core::{Color, ElementKind, ElementTree, FontData, Glyph, GlyphRun, Point};
+use parley::{
+    Alignment, AlignmentOptions, FontFamily, FontWeight, LayoutContext, PositionedLayoutItem,
+    TextWrapMode, WhiteSpaceCollapse,
+};
+use taffy::{AvailableSpace, Size};
+
+use crate::fonts::font_style;
+use crate::style::{LineHeight, Style, TextAlign, TextStyle, WhiteSpace};
+use crate::{FontLibrary, SceneError};
+
+/// What parley carries along with each piece of text.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct TextBrush(Color);
+
+impl Default for TextBrush {
+    fn default() -> Self {
+        TextBrush(Color::BLACK)
+    }
+}
+
+/// Shapes `<Text>` elements.
+pub(crate) struct TextEngine {
+    fonts: FontLibrary,
+    layouts: LayoutContext<TextBrush>,
+    /// `fontFamily` lists that were already found to be fine.
+    checked: HashSet<Arc<str>>,
+}
+
+/// The shaped text of one `<Text>`. It can be broken into lines again for each width
+/// layout tries.
+pub(crate) struct Paragraph {
+    layout: parley::Layout<TextBrush>,
+    /// The text after white space was collapsed; glyph positions refer to it.
+    text: String,
+}
+
+impl TextEngine {
+    pub(crate) fn new(fonts: FontLibrary) -> Self {
+        TextEngine {
+            fonts,
+            layouts: LayoutContext::new(),
+            checked: HashSet::new(),
+        }
+    }
+
+    /// Shapes every `<Text>` of the tree. `styles` and the result have one entry per node.
+    pub(crate) fn paragraphs(
+        &mut self,
+        tree: &ElementTree,
+        styles: &[Style],
+    ) -> Result<Vec<Option<Paragraph>>, SceneError> {
+        (0..tree.nodes.len())
+            .map(|index| {
+                (tree.nodes[index].kind == ElementKind::Text)
+                    .then(|| self.paragraph(tree, index, styles))
+                    .transpose()
+            })
+            .collect()
+    }
+
+    /// Shapes the `<Text>` at `index`.
+    fn paragraph(
+        &mut self,
+        tree: &ElementTree,
+        index: usize,
+        styles: &[Style],
+    ) -> Result<Paragraph, SceneError> {
+        // The nodes are in pre-order, so the element's content follows it directly.
+        let end = tree.nodes[index + 1..]
+            .iter()
+            .position(|node| node.parent.is_none_or(|parent| (parent as usize) < index))
+            .map_or(tree.nodes.len(), |length| index + 1 + length);
+        let elements = || tree.nodes.iter().zip(styles).enumerate().take(end);
+        for (_, (node, style)) in elements().skip(index) {
+            let family = &style.text.family;
+            if node.text.is_none() && !self.checked.contains(family) {
+                self.fonts.check(family, node.source.as_ref())?;
+                self.checked.insert(family.clone());
+            }
+        }
+
+        let root = &styles[index].text;
+        let mut builder =
+            self.layouts
+                .tree_builder(&mut self.fonts.context, 1.0, true, &parley_style(root));
+        let mut open = vec![index];
+        for (i, (node, style)) in elements().skip(index + 1) {
+            while open.last().copied() != node.parent.map(|p| p as usize) {
+                open.pop();
+                builder.pop_style_span();
+            }
+            if let Some(text) = &node.text {
+                builder.push_text(text);
+            } else {
+                builder.push_style_span(parley_style(&style.text));
+                open.push(i);
+            }
+        }
+        let (mut layout, text) = builder.build();
+        let alignment = match root.align {
+            TextAlign::Start => Alignment::Start,
+            TextAlign::End => Alignment::End,
+            TextAlign::Left => Alignment::Left,
+            TextAlign::Center => Alignment::Center,
+            TextAlign::Right => Alignment::Right,
+            TextAlign::Justify => Alignment::Justify,
+        };
+        layout.set_alignment(alignment, AlignmentOptions::default());
+        Ok(Paragraph { layout, text })
+    }
+}
+
+fn parley_style(style: &TextStyle) -> parley::TextStyle<'_, 'static, TextBrush> {
+    parley::TextStyle {
+        font_family: FontFamily::Source((&*style.family).into()),
+        font_size: style.size,
+        font_weight: FontWeight::new(style.weight),
+        font_style: font_style(style.slant),
+        brush: TextBrush(style.color),
+        line_height: match style.line_height {
+            LineHeight::Normal => parley::LineHeight::NORMAL,
+            LineHeight::Factor(factor) => parley::LineHeight::FontSizeRelative(factor),
+            LineHeight::Px(px) => parley::LineHeight::Absolute(px),
+        },
+        letter_spacing: style.letter_spacing,
+        text_wrap_mode: match style.white_space {
+            WhiteSpace::Normal => TextWrapMode::Wrap,
+            WhiteSpace::NoWrap | WhiteSpace::Pre => TextWrapMode::NoWrap,
+        },
+        white_space_collapse: match style.white_space {
+            WhiteSpace::Normal | WhiteSpace::NoWrap => WhiteSpaceCollapse::Collapse,
+            WhiteSpace::Pre => WhiteSpaceCollapse::Preserve,
+        },
+        ..parley::TextStyle::default()
+    }
+}
+
+impl Paragraph {
+    /// The size of the text for the constraints layout tries.
+    pub(crate) fn measure(
+        &mut self,
+        known: Size<Option<f32>>,
+        available: Size<AvailableSpace>,
+    ) -> Size<f32> {
+        let width = known.width.or(match available.width {
+            AvailableSpace::Definite(width) => Some(width),
+            AvailableSpace::MinContent => Some(self.layout.calculate_content_widths().min),
+            AvailableSpace::MaxContent => None,
+        });
+        self.layout.break_all_lines(width);
+        Size {
+            // Layout adds and subtracts paddings from this width. Rounding it up (to
+            // 1/64 pixel, like browsers) keeps float errors from wrapping the last word.
+            width: ((self.layout.width() + 0.001) * 64.0).ceil() / 64.0,
+            height: self.layout.height(),
+        }
+    }
+
+    pub(crate) fn first_baseline(&self) -> Option<f32> {
+        self.layout.first_baseline()
+    }
+
+    /// Breaks and aligns the lines for the final width of the text box.
+    pub(crate) fn break_lines(&mut self, width: f32) {
+        self.layout.break_all_lines(Some(width));
+    }
+
+    /// The glyphs to draw when the text box starts at `origin`, and the characters no
+    /// font has a glyph for.
+    pub(crate) fn glyph_runs(&self, origin: Point) -> (Vec<GlyphRun>, String) {
+        let mut runs = Vec::new();
+        let mut missing = String::new();
+        for line in self.layout.lines() {
+            // A parley run can hold several glyph runs that differ in colour. Walking the
+            // run's clusters alongside them finds the text of each glyph run.
+            let mut run_index = None;
+            let mut clusters = Vec::new();
+            let mut next = 0;
+            for item in line.items() {
+                let PositionedLayoutItem::GlyphRun(glyph_run) = item else {
+                    continue;
+                };
+                let run = glyph_run.run();
+                if run_index != Some(run.index()) {
+                    run_index = Some(run.index());
+                    clusters = run.visual_clusters().collect();
+                    next = 0;
+                }
+                let glyphs: Vec<Glyph> = glyph_run
+                    .positioned_glyphs()
+                    .map(|g| Glyph {
+                        id: g.id,
+                        x: g.x + origin.x as f32,
+                        y: g.y + origin.y as f32,
+                    })
+                    .collect();
+                let mut start = usize::MAX;
+                let mut end = 0;
+                let mut covered = 0;
+                while let Some(cluster) = clusters.get(next) {
+                    let count = cluster.glyphs().count();
+                    // The rest of a ligature has no glyphs of its own.
+                    if covered == glyphs.len() && count > 0 {
+                        break;
+                    }
+                    covered += count;
+                    next += 1;
+                    let range = cluster.text_range();
+                    if cluster.glyphs().any(|g| g.id == 0) {
+                        missing.push_str(&self.text[range.clone()]);
+                    }
+                    start = start.min(range.start);
+                    end = end.max(range.end);
+                }
+                let color = glyph_run.style().brush.0;
+                if color.a == 0 || glyphs.is_empty() {
+                    continue;
+                }
+                let font = run.font().clone();
+                let (bytes, id) = font.data.into_raw_parts();
+                runs.push(GlyphRun {
+                    font: FontData {
+                        bytes,
+                        id,
+                        index: font.index,
+                    },
+                    size: run.font_size(),
+                    variations: run
+                        .normalized_coords()
+                        .iter()
+                        .map(|c| c.to_bits())
+                        .collect(),
+                    synthetic_bold: run.synthesis().embolden(),
+                    synthetic_slant: run.synthesis().skew(),
+                    color,
+                    glyphs,
+                    text: self.text[start..end].to_string(),
+                });
+            }
+        }
+        (runs, missing)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::{styles, test_fonts, tree};
+    use taffy::prelude::{TaffyMaxContent, TaffyMinContent};
+
+    /// The paragraph of a `<Text>` given as the JSON nodes JS would produce.
+    fn paragraph(nodes: &str) -> Result<Paragraph, SceneError> {
+        let tree = tree(nodes);
+        TextEngine::new(test_fonts()).paragraph(&tree, 0, &styles(&tree))
+    }
+
+    /// A `<Text>` with `style` (JSON) around one string.
+    fn simple(style: &str, text: &str) -> Paragraph {
+        paragraph(&format!(
+            r#"[{{"kind":"Text","parent":null,"style":{style}}},{{"kind":"Run","parent":0,"text":{text:?}}}]"#
+        ))
+        .unwrap()
+    }
+
+    /// The text of each line, after breaking at `width`.
+    fn lines(paragraph: &mut Paragraph, width: f32) -> Vec<String> {
+        paragraph.break_lines(width);
+        paragraph
+            .layout
+            .lines()
+            .map(|line| paragraph.text[line.text_range()].trim_end().to_string())
+            .collect()
+    }
+
+    fn runs(paragraph: &mut Paragraph, width: f32) -> Vec<String> {
+        paragraph.break_lines(width);
+        let (runs, _) = paragraph.glyph_runs(Point::new(0.0, 0.0));
+        runs.iter().map(ToString::to_string).collect()
+    }
+
+    const FREE: Size<Option<f32>> = Size {
+        width: None,
+        height: None,
+    };
+
+    #[test]
+    fn text_measured_without_a_limit_fits_on_one_line_in_that_width() {
+        let mut p = simple(r#"{"fontFamily":"Test","fontSize":33}"#, "one two three");
+        let size = p.measure(FREE, Size::MAX_CONTENT);
+        assert_eq!(lines(&mut p, size.width), ["one two three"]);
+        assert_eq!(lines(&mut p, size.width - 1.0), ["one two", "three"]);
+        let narrow = p.measure(FREE, Size::MIN_CONTENT);
+        assert_eq!(lines(&mut p, narrow.width), ["one", "two", "three"]);
+        assert_eq!(narrow.height, 3.0 * size.height);
+    }
+
+    #[test]
+    fn white_space_controls_collapsing_and_wrapping() {
+        let p = |white_space: &str| {
+            let style = format!(r#"{{"fontFamily":"Test","whiteSpace":"{white_space}"}}"#);
+            lines(&mut simple(&style, "a  b\nc"), 1.0)
+        };
+        assert_eq!(p("normal"), ["a", "b", "c"]);
+        assert_eq!(p("nowrap"), ["a b c"]);
+        assert_eq!(p("pre"), ["a  b", "c"]);
+    }
+
+    #[test]
+    fn line_height_sets_the_distance_between_lines() {
+        let height = |style: &str| {
+            simple(
+                &format!(r#"{{"fontFamily":"Test","fontSize":20{style}}}"#),
+                "x",
+            )
+            .measure(FREE, Size::MAX_CONTENT)
+            .height
+        };
+        assert_eq!(height(r#","lineHeight":1.5"#), 30.0);
+        assert_eq!(height(r#","lineHeight":"44px""#), 44.0);
+        // Quicksand asks for 1.25 times the font size.
+        assert_eq!(height(""), 25.0);
+    }
+
+    #[test]
+    fn spans_split_the_text_into_runs() {
+        let mut p = paragraph(
+            r##"[
+                {"kind":"Text","parent":null,"style":{"fontFamily":"Test","fontSize":20}},
+                {"kind":"Run","parent":0,"text":"one "},
+                {"kind":"Span","parent":0,"style":{"color":"red"}},
+                {"kind":"Run","parent":2,"text":"two "},
+                {"kind":"Span","parent":2,"style":{"fontSize":40}},
+                {"kind":"Run","parent":4,"text":"three"},
+                {"kind":"Run","parent":0,"text":" four"}
+            ]"##,
+        )
+        .unwrap();
+        let runs: Vec<String> = runs(&mut p, 1000.0)
+            .iter()
+            .map(|run| {
+                let (text, rest) = run[6..].split_once("\"  ").unwrap();
+                format!("{text}|{}", &rest[rest.find("size").unwrap()..])
+            })
+            .collect();
+        assert_eq!(
+            runs,
+            [
+                "one |size=20  #000000",
+                "two |size=20  #ff0000",
+                "three|size=40  #ff0000",
+                " four|size=20  #000000",
+            ]
+        );
+    }
+
+    #[test]
+    fn alignment_moves_lines_inside_the_box() {
+        let first_x = |align: &str| {
+            let style = format!(r#"{{"fontFamily":"Test","textAlign":"{align}"}}"#);
+            let mut p = simple(&style, "x");
+            p.break_lines(100.0);
+            p.glyph_runs(Point::new(10.0, 0.0)).0[0].glyphs[0].x
+        };
+        let width = simple(r#"{"fontFamily":"Test"}"#, "x")
+            .layout
+            .calculate_content_widths()
+            .max;
+        assert_eq!(first_x("left"), 10.0);
+        assert!((first_x("right") - (110.0 - width)).abs() < 0.01);
+        assert!((first_x("center") - (110.0 + 10.0 - width) / 2.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn weights_come_from_the_variable_font_and_italics_are_synthesised() {
+        let run = |style: &str| {
+            let mut p = simple(style, "x");
+            p.break_lines(100.0);
+            p.glyph_runs(Point::default()).0.remove(0)
+        };
+        let regular = run(r#"{"fontFamily":"Test"}"#);
+        let bold = run(r#"{"fontFamily":"Test","fontWeight":700}"#);
+        assert_ne!(regular.variations, bold.variations);
+        assert!(!bold.synthetic_bold);
+        assert_eq!(regular.synthetic_slant, None);
+        let italic = run(r#"{"fontFamily":"Test","fontStyle":"italic"}"#);
+        assert!(italic.synthetic_slant.is_some_and(|degrees| degrees > 0.0));
+    }
+
+    #[test]
+    fn characters_without_a_glyph_are_reported() {
+        let mut p = simple(r#"{"fontFamily":"Test"}"#, "a漢b字");
+        p.break_lines(1000.0);
+        assert_eq!(p.glyph_runs(Point::default()).1, "漢字");
+    }
+
+    #[test]
+    fn an_unknown_family_names_the_element() {
+        let error = paragraph(
+            r#"[
+                {"kind":"Text","parent":null,"style":{"fontFamily":"Test"}},
+                {"kind":"Span","parent":0,"style":{"fontFamily":"Tset"},
+                 "source":{"file":"src/A.tsx","line":4,"column":9}},
+                {"kind":"Run","parent":1,"text":"x"}
+            ]"#,
+        )
+        .err()
+        .unwrap();
+        assert_eq!(
+            error.to_string(),
+            "src/A.tsx:4:9: there is no font family \"Tset\"; available: Test"
+        );
+    }
+
+    #[test]
+    fn empty_and_invisible_text_draws_nothing() {
+        assert_eq!(
+            runs(&mut simple(r#"{"fontFamily":"Test"}"#, " "), 100.0),
+            [""; 0]
+        );
+        assert_eq!(
+            runs(
+                &mut simple(r#"{"fontFamily":"Test","fontSize":0}"#, "x"),
+                100.0
+            )
+            .len(),
+            1
+        );
+        assert_eq!(
+            runs(
+                &mut simple(r#"{"fontFamily":"Test","color":"transparent"}"#, "x"),
+                100.0
+            ),
+            [""; 0]
+        );
+    }
+}
