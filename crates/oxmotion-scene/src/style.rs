@@ -343,6 +343,27 @@ mod tests {
     }
 
     #[test]
+    fn border_widths_snap_to_whole_pixels_as_in_css() {
+        let style = resolve(
+            ElementKind::Box,
+            &[
+                ("borderTop", text("0.5px solid red")),
+                ("borderRightWidth", number(1.9)),
+                ("borderBottomWidth", number(0.01)),
+                ("borderLeftWidth", number(0.0)),
+            ],
+        );
+        let border = style.layout.border;
+        assert_eq!(border.top, LengthPercentage::length(1.0));
+        assert_eq!(border.right, LengthPercentage::length(1.0));
+        assert_eq!(border.bottom, LengthPercentage::length(1.0));
+        assert_eq!(border.left, LengthPercentage::length(0.0));
+        let style = resolve(ElementKind::Box, &[("borderWidth", text("2.5px 7px"))]);
+        assert_eq!(style.layout.border.top, LengthPercentage::length(2.0));
+        assert_eq!(style.layout.border.left, LengthPercentage::length(7.0));
+    }
+
+    #[test]
     fn longhands_win_over_shorthands() {
         // Alphabetical order would apply `borderTopWidth` and `bottom` first.
         let style = resolve(

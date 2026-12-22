@@ -143,13 +143,90 @@ fill ring(0 0 100x50 r=8 minus 2 2 96x46 r=6)  #000000
         assert_eq!(
             single(r#""borderTop":"10px solid red","borderLeft":"10px solid blue""#),
             "\
-push clip polygon(0 0, 100 0, 100 50, 50 50)
+push clip polygon(0 0, 100 0, 100 10, 10 10)
   fill ring(0 0 100x50 minus 10 10 90x40)  #ff0000
 pop
-push clip polygon(0 50, 0 0, 50 50, 50 50)
+push clip polygon(0 50, 0 0, 10 10, 10 50)
   fill ring(0 0 100x50 minus 10 10 90x40)  #0000ff
 pop
 "
+        );
+    }
+
+    #[test]
+    fn a_small_radius_grows_less_than_the_shadow_spread() {
+        let shadow = |radius: &str| {
+            single(&format!(
+                r#""boxShadow":"0 0 0 20px red","borderRadius":{radius}"#
+            ))
+        };
+        // 20 * (1 - (1 - r/20)^3) is added to the radius.
+        for (radius, grown) in [("2", "7.42"), ("8", "23.68"), ("20", "40"), ("30", "45")] {
+            let text = shadow(radius);
+            // The shadow's radius, not that of the box it cuts out.
+            assert!(
+                text.contains(&format!("140x90 r={grown} ")),
+                "{radius}: {text}"
+            );
+        }
+        assert!(!shadow("0").contains(" r="), "{}", shadow("0"));
+        assert!(shadow("0.01").contains(" r=0.0"), "{}", shadow("0.01"));
+    }
+
+    #[test]
+    fn a_thin_border_at_a_fractional_position_has_all_four_sides() {
+        assert_eq!(
+            list(
+                r#"[{"kind":"Box","parent":null,"style":{
+                    "position":"absolute","left":10.25,"top":10.25,"width":20,"height":20,
+                    "border":"0.5px solid red"}}]"#
+            ),
+            "fill ring(10 10 20x20 minus 11 11 18x18)  #ff0000\n"
+        );
+    }
+
+    #[test]
+    fn a_gradient_needs_a_padding_box() {
+        assert_eq!(
+            single(r#""background":"linear-gradient(red, blue)","borderWidth":"25px 0""#),
+            "fill ring(0 0 100x50 minus 0 25 100x0)  #000000\n"
+        );
+    }
+
+    #[test]
+    fn corner_lines_of_unequal_borders_stop_at_their_corner() {
+        let sides = r#""borderTop":"2px solid red","borderLeft":"20px solid blue""#;
+        let clips = |style: &str| -> Vec<String> {
+            single(style)
+                .lines()
+                .filter(|line| line.starts_with("push clip"))
+                .map(str::to_string)
+                .collect()
+        };
+        assert_eq!(
+            clips(sides),
+            [
+                "push clip polygon(0 0, 100 0, 100 2, 20 2)",
+                "push clip polygon(0 50, 0 0, 20 2, 20 50)",
+            ]
+        );
+        // The whole top-right arc belongs to the top.
+        assert_eq!(
+            clips(&format!(r#"{sides},"borderRadius":25"#)),
+            [
+                "push clip polygon(0 0, 100 0, 100 25, 25 2.5)",
+                "push clip polygon(0 50, 0 0, 25 2.5, 25 50)",
+            ]
+        );
+        // A transparent side keeps its part of the ring empty.
+        assert_eq!(
+            clips(&format!(
+                r#"{sides},"borderRight":"10px solid transparent""#
+            )),
+            [
+                "push clip polygon(0 0, 100 0, 90 2, 20 2)",
+                "push clip polygon(0 50, 0 0, 20 2, 20 50)",
+            ]
         );
     }
 

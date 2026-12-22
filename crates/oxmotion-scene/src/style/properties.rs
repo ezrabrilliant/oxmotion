@@ -728,9 +728,12 @@ fn max_size(v: &StyleValue) -> Result<LengthPercentageAuto, ValueError> {
     limit(length)
 }
 
+/// A border width, snapped to whole pixels as CSS does: a thinner line than 1 pixel
+/// becomes 1, anything else is rounded down.
 fn border_width(length: LengthOrAuto) -> Result<LengthPercentage, ValueError> {
     match length {
         Some(Length::Percent(_)) => Err(ValueError::new("a border width can't be a percentage")),
+        Some(Length::Px(px)) if px > 0.0 => size(Some(Length::Px(px.floor().max(1.0)))),
         length => size(length),
     }
 }
