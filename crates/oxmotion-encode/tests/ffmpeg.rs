@@ -100,6 +100,36 @@ fn an_unfinished_video_leaves_the_old_one_alone() {
     assert_eq!(colors(&output).len(), 1);
 }
 
+/// Two threads of one program have the same process id, and so do programs in two
+/// containers that share a folder.
+#[test]
+#[ignore = "needs FFmpeg"]
+fn two_encoders_with_one_output_do_not_share_a_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = dir.path().join("video.mp4");
+    let mut red = start(&output).unwrap();
+    let mut blue = start(&output).unwrap();
+    for _ in 0..3 {
+        red.write(&frame([255, 0, 0, 255])).unwrap();
+    }
+    for _ in 0..5 {
+        blue.write(&frame([0, 0, 255, 255])).unwrap();
+    }
+    let check = |count: usize, color: [u8; 3]| {
+        let shown = colors(&output);
+        assert_eq!(shown.len(), count);
+        for actual in shown {
+            let close = actual.iter().zip(color).all(|(a, c)| a.abs_diff(c) <= 4);
+            assert!(close, "{actual:?} isn't close to {color:?}");
+        }
+    };
+    red.finish(&CONTINUE).unwrap();
+    check(3, [255, 0, 0]);
+    blue.finish(&CONTINUE).unwrap();
+    check(5, [0, 0, 255]);
+    assert_eq!(files(dir.path()), ["video.mp4"]);
+}
+
 #[test]
 #[ignore = "needs FFmpeg"]
 fn a_failure_shows_what_ffmpeg_printed() {

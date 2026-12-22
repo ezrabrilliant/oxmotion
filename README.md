@@ -82,7 +82,7 @@ Both commands take `--props`, so one composition makes many videos: `--props '{ 
 ```
 
 - Your TSX runs as JavaScript inside oxmotion. It only *describes* each frame and is never compiled to Rust.
-- Everything heavy (layout, text shaping, drawing and encoding) happens in Rust, on the CPU today and later on the GPU too.
+- Layout, text shaping and drawing happen in Rust, on the CPU today; drawing will also run on the GPU. FFmpeg encodes the video.
 - On the GPU, oxmotion will use DirectX 12, Vulkan or Metal through wgpu. No WebGL and no browser are involved.
 - Rendering needs one binary plus FFmpeg: no Chrome, and no Node.js.
 

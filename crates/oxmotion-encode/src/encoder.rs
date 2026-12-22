@@ -56,6 +56,28 @@ fn check_output(output: &Path) -> Result<(), EncodeError> {
     Ok(())
 }
 
+/// Creates the file the video goes to until it is complete, and returns its path. It never
+/// takes a file that is there already: two threads of one program share a process id, and
+/// so can programs in two containers that share a folder.
+fn create_part(output: &Path) -> io::Result<PathBuf> {
+    let id = std::process::id();
+    let mut suffix = format!(".{id}.part");
+    let mut count = 0u64;
+    loop {
+        let mut part = OsString::from(output);
+        part.push(&suffix);
+        let part = PathBuf::from(part);
+        match fs::File::create_new(&part) {
+            Ok(_) => return Ok(part),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                count += 1;
+                suffix = format!(".{id}-{count}.part");
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
 /// How many lines of FFmpeg's messages an error shows.
 const LAST_LINES: usize = 20;
 
@@ -100,9 +122,10 @@ pub enum EncodeError {
 
 /// Writes an H.264 MP4 file, one frame after the other.
 ///
-/// The video goes to `<output>.<process id>.part`, which gets its real name in `finish`.
-/// Dropping an encoder without finishing it stops FFmpeg and deletes that file, so a failed
-/// render leaves nothing behind and never damages an older video.
+/// The video goes to `<output>.<process id>.part`, with a counter after the id if that file
+/// is there already, and gets its real name in `finish`. Dropping an encoder without
+/// finishing it stops FFmpeg and deletes that file, so a failed render leaves nothing behind
+/// and never damages an older video.
 pub struct VideoEncoder {
     child: Child,
     /// `None` once all frames are written.
@@ -126,23 +149,18 @@ impl VideoEncoder {
             return Err(EncodeError::OddSize { width, height });
         }
         check_output(output)?;
-        // With the process id in the name, two renders to one output don't write to the same
-        // file. The last one to finish wins.
-        let mut part = OsString::from(output);
-        part.push(format!(".{}.part", std::process::id()));
-        let part = PathBuf::from(part);
-        // A `file:` prefix stops FFmpeg from reading a relative name as an option or as a
-        // protocol such as `take:`.
-        let mut target = OsString::from("file:");
-        target.push(part.as_os_str());
         let folder = output.parent().unwrap_or(Path::new(""));
         // Creating the file here gives a clear error when the path can't be written.
-        fs::create_dir_all(folder)
-            .and_then(|()| fs::File::create(&part))
+        let part = fs::create_dir_all(folder)
+            .and_then(|()| create_part(output))
             .map_err(|error| EncodeError::Output {
                 path: output.to_path_buf(),
                 error,
             })?;
+        // A `file:` prefix stops FFmpeg from reading a relative name as an option or as a
+        // protocol such as `take:`.
+        let mut target = OsString::from("file:");
+        target.push(part.as_os_str());
         let mut child = ffmpeg
             .command()
             .args(arguments(settings))

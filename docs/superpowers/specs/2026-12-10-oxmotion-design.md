@@ -369,8 +369,9 @@ FFmpeg        encode N−1    encode N      encode N+1
 
 ### 7.3 Output and cancellation
 
-- Video is written to `<out>.<process id>.part` and renamed only when the render succeeds,
-  so two renders to one output don't damage each other: the last one to finish wins.
+- Video is written to `<out>.<process id>.part` and renamed only when the render succeeds.
+  If that file is there already, a counter follows the id (`<out>.<process id>-1.part`), so
+  two renders to one output don't damage each other: the last one to finish wins.
 - An output that couldn't be replaced (a folder, or on Windows a read-only file or one that
   another program holds) is refused before the first frame.
 - On any error, on Ctrl+C, and on Unix on SIGTERM, oxmotion stops the workers and FFmpeg,
@@ -579,6 +580,11 @@ The known exceptions to "Nothing fails or degrades silently":
 - Warnings about characters are lost when the same frame fails before it is painted.
 - A frame's JS warnings are lost if its JS threw.
 - The limits of the CPU rasterizer (section 6) are silent.
+- An emoji that is also a plain character, such as ❤️, is drawn by Inter in the text's
+  colour, without a warning.
+- Thai, Lao, Khmer and Burmese text, which has no spaces between words, doesn't wrap inside
+  such a run and overflows its box, without a warning. parley's dictionaries for these
+  scripts (its `complex-scripts` feature) are off. Chinese and Japanese text wraps.
 
 When a render fails, oxmotion runs the cancellation in 7.3.
 
