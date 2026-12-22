@@ -228,7 +228,9 @@ function emitText(text: string, parent: number | null, parentKind: ParentKind, o
   if (parentKind !== "Text" && parentKind !== "Span") {
     throw new Error(`The text ${describe(text)} must be inside <Text>${at(owner)}`);
   }
-  (current as FrameState).nodes.push({ kind: "Run", parent, text });
+  // Half an emoji, as `text.slice(0, n)` leaves it, isn't valid text for Rust. Like in a
+  // browser, it becomes the replacement character.
+  (current as FrameState).nodes.push({ kind: "Run", parent, text: text.toWellFormed() });
 }
 
 function normalizeStyle(style: unknown, kind: string, source: Source | null): Record<string, string | number> {
@@ -241,7 +243,7 @@ function normalizeStyle(style: unknown, kind: string, source: Source | null): Re
   for (const [key, value] of Object.entries(style as Record<string, unknown>)) {
     if (value === undefined || value === null) continue;
     if (typeof value === "string") {
-      out[key] = value;
+      out[key] = value.toWellFormed();
     } else if (typeof value === "number" && Number.isFinite(value)) {
       out[key] = value;
     } else if (typeof value === "number") {
