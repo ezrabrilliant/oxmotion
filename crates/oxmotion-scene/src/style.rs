@@ -1,0 +1,525 @@
+//! The typed style of one element, resolved from the raw values JS produced.
+
+mod properties;
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use oxmotion_core::{BlendMode, Color, ElementKind, ElementTree, Filter, FontSlant, Node, Warning};
+use taffy::prelude::{auto, length, percent};
+
+use crate::css::{
+    Background, BoxShadow, Length, Parser, Position, TransformList, ValueError, parse,
+};
+use properties::{AppliesTo, PROPERTIES};
+
+/// Everything layout and painting need to know about one element.
+#[derive(Debug, Clone)]
+pub(crate) struct Style {
+    pub(crate) layout: taffy::Style,
+    pub(crate) background: Arc<Background>,
+    pub(crate) background_color: Option<Color>,
+    /// `[top, right, bottom, left]`. The widths are in `layout.border`.
+    pub(crate) border_colors: [Color; 4],
+    /// `[top-left, top-right, bottom-right, bottom-left]`, each horizontal and vertical.
+    pub(crate) radii: [[Length; 2]; 4],
+    pub(crate) shadows: Arc<Vec<BoxShadow>>,
+    pub(crate) opacity: f32,
+    pub(crate) transform: Arc<TransformList>,
+    pub(crate) transform_origin: Position,
+    pub(crate) filters: Arc<Vec<Filter>>,
+    pub(crate) blend: BlendMode,
+    pub(crate) text: TextStyle,
+}
+
+/// The text properties, which `<Span>` inherits from its parent.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct TextStyle {
+    /// The CSS `font-family` list as written.
+    pub(crate) family: Arc<str>,
+    pub(crate) size: f32,
+    pub(crate) weight: f32,
+    pub(crate) slant: FontSlant,
+    pub(crate) color: Color,
+    pub(crate) letter_spacing: f32,
+    pub(crate) line_height: LineHeight,
+    pub(crate) align: TextAlign,
+    pub(crate) white_space: WhiteSpace,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum LineHeight {
+    /// What the font asks for.
+    Normal,
+    /// A multiple of the font size.
+    Factor(f32),
+    Px(f32),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TextAlign {
+    Start,
+    End,
+    Left,
+    Center,
+    Right,
+    Justify,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WhiteSpace {
+    Normal,
+    NoWrap,
+    Pre,
+}
+
+impl Default for TextStyle {
+    fn default() -> Self {
+        TextStyle {
+            family: Arc::from("sans-serif"),
+            size: 16.0,
+            weight: 400.0,
+            slant: FontSlant::Normal,
+            color: Color::BLACK,
+            letter_spacing: 0.0,
+            line_height: LineHeight::Normal,
+            align: TextAlign::Start,
+            white_space: WhiteSpace::Normal,
+        }
+    }
+}
+
+impl Style {
+    /// The style of an element that sets nothing. `text` is what it inherits.
+    fn initial(kind: ElementKind, text: TextStyle) -> Self {
+        let mut layout = taffy::Style {
+            // There is no `static`, so absolute children always refer to their parent.
+            position: taffy::Position::Relative,
+            ..taffy::Style::default()
+        };
+        if kind == ElementKind::Fill {
+            layout.position = taffy::Position::Absolute;
+            layout.inset = taffy::Rect {
+                left: length(0.0),
+                right: auto(),
+                top: length(0.0),
+                bottom: auto(),
+            };
+            layout.size = taffy::Size {
+                width: percent(1.0),
+                height: percent(1.0),
+            };
+            layout.flex_direction = taffy::FlexDirection::Column;
+        }
+        Style {
+            layout,
+            background: Arc::default(),
+            background_color: None,
+            border_colors: [Color::BLACK; 4],
+            radii: [[Length::ZERO; 2]; 4],
+            shadows: Arc::default(),
+            opacity: 1.0,
+            transform: Arc::default(),
+            transform_origin: Position::CENTER,
+            filters: Arc::default(),
+            blend: BlendMode::Normal,
+            text,
+        }
+    }
+}
+
+/// How many different strings a cache keeps. Animated values such as `scale(1.0372)`
+/// rarely repeat, so a full cache is emptied instead of growing for the whole video.
+const CACHE_CAPACITY: usize = 1024;
+
+/// Remembers the parsed form of the strings one property was given.
+struct StringCache<T>(HashMap<String, Result<Arc<T>, ValueError>>);
+
+impl<T> Default for StringCache<T> {
+    fn default() -> Self {
+        StringCache(HashMap::new())
+    }
+}
+
+impl<T> StringCache<T> {
+    fn parse(
+        &mut self,
+        text: &str,
+        value: for<'a> fn(&mut Parser<'a>) -> Result<T, ValueError>,
+    ) -> Result<Arc<T>, ValueError> {
+        if let Some(known) = self.0.get(text) {
+            return known.clone();
+        }
+        let parsed = parse(text, value).map(Arc::new);
+        if self.0.len() >= CACHE_CAPACITY {
+            self.0.clear();
+        }
+        self.0.insert(text.to_string(), parsed.clone());
+        parsed
+    }
+}
+
+/// Parsed values of the properties whose strings can be long. Short values such as
+/// `12px` or `center` are parsed every time.
+#[derive(Default)]
+struct Caches {
+    backgrounds: StringCache<Background>,
+    shadows: StringCache<Vec<BoxShadow>>,
+    transforms: StringCache<TransformList>,
+    filters: StringCache<Vec<Filter>>,
+}
+
+/// Turns raw styles into typed ones.
+#[derive(Default)]
+pub(crate) struct StyleResolver {
+    caches: Caches,
+}
+
+impl StyleResolver {
+    /// Resolves the style of every node, in order. Anything that can't be used becomes a
+    /// warning.
+    pub(crate) fn resolve_tree(
+        &mut self,
+        tree: &ElementTree,
+        warnings: &mut Vec<Warning>,
+    ) -> Vec<Style> {
+        let mut styles: Vec<Style> = Vec::with_capacity(tree.nodes.len());
+        for node in &tree.nodes {
+            let inherited = node.parent.filter(|_| node.kind.is_inline());
+            let text = inherited.map(|parent| styles[parent as usize].text.clone());
+            styles.push(self.resolve(node, text.unwrap_or_default(), warnings));
+        }
+        styles
+    }
+
+    /// Resolves the style of `node`, starting from the text style it inherits.
+    fn resolve(&mut self, node: &Node, text: TextStyle, warnings: &mut Vec<Warning>) -> Style {
+        let mut style = Style::initial(node.kind, text);
+        let mut warn = |name: &str, problem: String| {
+            warnings.push(Warning {
+                message: format!("<{:?}> style.{name}{problem}", node.kind),
+                source: node.source.clone(),
+            });
+        };
+        // `node.style` is sorted by name, but shorthands have to come first: the table
+        // lists `padding` before `paddingTop`, so the longhand always wins.
+        let mut known = Vec::with_capacity(node.style.len());
+        for (name, value) in &node.style {
+            match properties::find(name) {
+                Some(index) => known.push((index, value)),
+                None => warn(name, unknown_property(name)),
+            }
+        }
+        known.sort_unstable_by_key(|(index, _)| *index);
+        for (index, value) in known {
+            let property = &PROPERTIES[index];
+            if let Some(problem) = misplaced(property.applies_to, node.kind) {
+                warn(property.name, format!(" has no effect: {problem}"));
+            } else if let Err(error) = (property.set)(&mut style, value, &mut self.caches) {
+                warn(property.name, format!(": {error}"));
+            }
+        }
+        style
+    }
+}
+
+fn unknown_property(name: &str) -> String {
+    if !name.contains('-') {
+        return " isn't supported, so it has no effect".to_string();
+    }
+    // `font-size` → `fontSize`
+    let mut camel = String::new();
+    let mut upper = false;
+    for c in name.chars() {
+        match c {
+            '-' => upper = !camel.is_empty(),
+            c if upper => {
+                camel.extend(c.to_uppercase());
+                upper = false;
+            }
+            c => camel.push(c),
+        }
+    }
+    if properties::find(&camel).is_some() {
+        format!(" isn't supported; write it as {camel}")
+    } else {
+        " isn't supported, so it has no effect".to_string()
+    }
+}
+
+/// Why a property does nothing on this kind of element, if so.
+fn misplaced(applies_to: AppliesTo, kind: ElementKind) -> Option<&'static str> {
+    use ElementKind::{Box, Fill, Span, Text};
+    match (applies_to, kind) {
+        (AppliesTo::Boxes, Fill | Box | Text)
+        | (AppliesTo::Containers, Fill | Box)
+        | (AppliesTo::Paragraphs, Text)
+        | (AppliesTo::Characters, Text | Span) => None,
+        (AppliesTo::Boxes | AppliesTo::Containers, Span) => {
+            Some("a <Span> only takes text properties")
+        }
+        (AppliesTo::Paragraphs, Span) => Some("set it on the <Text> around the <Span>"),
+        (AppliesTo::Containers, Text) => Some("a <Text> has no child boxes to arrange"),
+        _ => Some("set it on the <Text>; text properties aren't inherited from boxes"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use oxmotion_core::StyleValue;
+    use taffy::prelude::{LengthPercentage, LengthPercentageAuto};
+
+    fn node(kind: ElementKind, style: &[(&str, StyleValue)]) -> Node {
+        Node {
+            kind,
+            parent: None,
+            style: style
+                .iter()
+                .map(|(name, value)| ((*name).to_string(), value.clone()))
+                .collect(),
+            text: None,
+            source: None,
+        }
+    }
+
+    fn text(value: &str) -> StyleValue {
+        StyleValue::Text(value.into())
+    }
+
+    fn number(value: f64) -> StyleValue {
+        StyleValue::Number(value)
+    }
+
+    /// Resolves a style that must not cause warnings.
+    fn resolve(kind: ElementKind, style: &[(&str, StyleValue)]) -> Style {
+        let mut warnings = Vec::new();
+        let style = StyleResolver::default().resolve(
+            &node(kind, style),
+            TextStyle::default(),
+            &mut warnings,
+        );
+        assert_eq!(warnings, []);
+        style
+    }
+
+    fn warnings(kind: ElementKind, style: &[(&str, StyleValue)]) -> Vec<String> {
+        let mut warnings = Vec::new();
+        StyleResolver::default().resolve(&node(kind, style), TextStyle::default(), &mut warnings);
+        warnings.into_iter().map(|w| w.message).collect()
+    }
+
+    #[test]
+    fn numbers_are_pixels_and_strings_are_css() {
+        let style = resolve(
+            ElementKind::Box,
+            &[
+                ("padding", text("12px 5%")),
+                ("marginTop", text("auto")),
+                ("width", number(200.0)),
+                ("height", text("50%")),
+                ("gap", number(8.0)),
+            ],
+        );
+        let layout = &style.layout;
+        assert_eq!(layout.padding.top, LengthPercentage::length(12.0));
+        assert_eq!(layout.padding.left, LengthPercentage::percent(0.05));
+        assert_eq!(layout.margin.top, LengthPercentageAuto::auto());
+        assert_eq!(layout.margin.left, LengthPercentageAuto::length(0.0));
+        assert_eq!(layout.size.width, length(200.0));
+        assert_eq!(layout.size.height, percent(0.5));
+        assert_eq!(layout.gap.height, LengthPercentage::length(8.0));
+    }
+
+    #[test]
+    fn longhands_win_over_shorthands() {
+        // Alphabetical order would apply `borderTopWidth` and `bottom` first.
+        let style = resolve(
+            ElementKind::Box,
+            &[
+                ("borderWidth", number(1.0)),
+                ("borderTopWidth", number(5.0)),
+                ("inset", number(0.0)),
+                ("bottom", number(7.0)),
+                ("background", text("red")),
+                ("backgroundColor", text("blue")),
+            ],
+        );
+        assert_eq!(style.layout.border.top, LengthPercentage::length(5.0));
+        assert_eq!(style.layout.border.left, LengthPercentage::length(1.0));
+        assert_eq!(style.layout.inset.bottom, LengthPercentageAuto::length(7.0));
+        assert_eq!(style.layout.inset.top, LengthPercentageAuto::length(0.0));
+        assert_eq!(style.background_color, Some(Color::rgba(0, 0, 255, 255)));
+    }
+
+    #[test]
+    fn reads_the_flex_shorthand() {
+        let flex = |value: StyleValue| {
+            let layout = resolve(ElementKind::Box, &[("flex", value)]).layout;
+            (layout.flex_grow, layout.flex_shrink, layout.flex_basis)
+        };
+        assert_eq!(flex(number(2.0)), (2.0, 1.0, length(0.0)));
+        assert_eq!(flex(text("none")), (0.0, 0.0, auto()));
+        assert_eq!(flex(text("auto")), (1.0, 1.0, auto()));
+        assert_eq!(flex(text("1 0 200px")), (1.0, 0.0, length(200.0)));
+        assert_eq!(flex(text("3 50%")), (3.0, 1.0, percent(0.5)));
+    }
+
+    #[test]
+    fn reads_borders_in_any_order() {
+        let red = Color::rgba(255, 0, 0, 255);
+        let style = resolve(
+            ElementKind::Box,
+            &[
+                ("border", text("solid red 2px")),
+                ("borderLeft", text("none")),
+                ("borderBottomColor", text("blue")),
+            ],
+        );
+        let border = style.layout.border;
+        assert_eq!(border.top, LengthPercentage::length(2.0));
+        assert_eq!(border.left, LengthPercentage::length(0.0));
+        assert_eq!(style.border_colors[0], red);
+        assert_eq!(style.border_colors[2], Color::rgba(0, 0, 255, 255));
+    }
+
+    #[test]
+    fn reads_corner_radii() {
+        let px = |x, y| [Length::Px(x), Length::Px(y)];
+        let radii = |value: StyleValue| resolve(ElementKind::Box, &[("borderRadius", value)]).radii;
+        assert_eq!(radii(number(8.0)), [px(8.0, 8.0); 4]);
+        assert_eq!(
+            radii(text("1px 2px 3px")),
+            [px(1.0, 1.0), px(2.0, 2.0), px(3.0, 3.0), px(2.0, 2.0)]
+        );
+        assert_eq!(radii(text("4px / 6px")), [px(4.0, 6.0); 4]);
+    }
+
+    #[test]
+    fn spans_inherit_text_properties_only() {
+        let parent = node(
+            ElementKind::Text,
+            &[
+                ("fontSize", number(32.0)),
+                ("color", text("red")),
+                ("opacity", number(0.5)),
+            ],
+        );
+        let mut span = node(ElementKind::Span, &[("fontWeight", text("bold"))]);
+        span.parent = Some(0);
+        let tree = ElementTree {
+            nodes: vec![parent, span],
+        };
+        let mut warnings = Vec::new();
+        let styles = StyleResolver::default().resolve_tree(&tree, &mut warnings);
+        let span = &styles[1];
+        assert_eq!(span.text.size, 32.0);
+        assert_eq!(span.text.color, Color::rgba(255, 0, 0, 255));
+        assert_eq!(span.text.weight, 700.0);
+        assert_eq!(span.opacity, 1.0);
+        assert_eq!(warnings, []);
+    }
+
+    #[test]
+    fn unsupported_properties_are_warnings() {
+        assert_eq!(
+            warnings(
+                ElementKind::Text,
+                &[
+                    ("textDecoration", text("underline")),
+                    ("font-size", number(12.0))
+                ]
+            ),
+            [
+                "<Text> style.font-size isn't supported; write it as fontSize",
+                "<Text> style.textDecoration isn't supported, so it has no effect",
+            ]
+        );
+    }
+
+    #[test]
+    fn properties_on_the_wrong_element_are_warnings() {
+        assert_eq!(
+            warnings(ElementKind::Fill, &[("fontSize", number(12.0))]),
+            [
+                "<Fill> style.fontSize has no effect: set it on the <Text>; text properties aren't inherited from boxes"
+            ]
+        );
+        assert_eq!(
+            warnings(ElementKind::Text, &[("gap", number(12.0))]),
+            ["<Text> style.gap has no effect: a <Text> has no child boxes to arrange"]
+        );
+        assert_eq!(
+            warnings(
+                ElementKind::Span,
+                &[("padding", number(1.0)), ("textAlign", text("center"))]
+            ),
+            [
+                "<Span> style.padding has no effect: a <Span> only takes text properties",
+                "<Span> style.textAlign has no effect: set it on the <Text> around the <Span>",
+            ]
+        );
+    }
+
+    #[test]
+    fn invalid_values_are_warnings_and_change_nothing() {
+        for (name, value, problem) in [
+            (
+                "padding",
+                text("12px 2x"),
+                "expected a length such as 12px or 50%, found \"2x\" (character 6)",
+            ),
+            ("width", number(-5.0), "a size can't be negative"),
+            (
+                "display",
+                text("grid"),
+                "expected flex or none, found \"grid\" (character 1)",
+            ),
+            (
+                "position",
+                text("fixed"),
+                "expected relative or absolute, found \"fixed\" (character 1)",
+            ),
+            (
+                "borderStyle",
+                text("dashed"),
+                "expected solid or none, found \"dashed\" (character 1)",
+            ),
+            (
+                "background",
+                number(5.0),
+                "expected a colour or a gradient, found \"5\" (character 1)",
+            ),
+            (
+                "opacity",
+                text("half"),
+                "expected a number, found \"half\" (character 1)",
+            ),
+        ] {
+            assert_eq!(
+                warnings(ElementKind::Box, &[(name, value)]),
+                [format!("<Box> style.{name}: {problem}")]
+            );
+        }
+        let mut ignored = Vec::new();
+        let style = StyleResolver::default().resolve(
+            &node(ElementKind::Box, &[("padding", text("12px 2x"))]),
+            TextStyle::default(),
+            &mut ignored,
+        );
+        assert_eq!(style.layout.padding.top, LengthPercentage::length(0.0));
+    }
+
+    #[test]
+    fn a_full_cache_is_emptied() {
+        let mut cache = StringCache::default();
+        for i in 0..CACHE_CAPACITY + 1 {
+            cache
+                .parse(&format!("scale({i})"), crate::css::transform_list)
+                .unwrap();
+        }
+        assert_eq!(cache.0.len(), 1);
+        assert!(cache.parse("nope", crate::css::transform_list).is_err());
+        assert_eq!(cache.0.len(), 2);
+    }
+}

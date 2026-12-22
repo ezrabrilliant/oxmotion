@@ -2,6 +2,7 @@
 //! It draws nothing and reads no files.
 
 // Most of the crate has no users until the display list is built.
-#![allow(dead_code, unused_imports)]
+#![allow(dead_code)]
 
 mod css;
+mod style;

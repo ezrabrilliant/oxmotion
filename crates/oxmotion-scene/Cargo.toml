@@ -10,6 +10,7 @@ repository.workspace = true
 [dependencies]
 oxmotion-core.workspace = true
 color.workspace = true
+taffy.workspace = true
 thiserror.workspace = true
 
 [lints]
