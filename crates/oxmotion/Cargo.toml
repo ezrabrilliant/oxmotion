@@ -1,0 +1,20 @@
+[package]
+name = "oxmotion"
+description = "Programmatic video in TSX, rendered natively: no browser, no Node.js"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+clap.workspace = true
+oxmotion-render.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+png.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true
