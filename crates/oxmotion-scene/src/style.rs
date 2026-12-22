@@ -5,7 +5,9 @@ mod properties;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use oxmotion_core::{BlendMode, Color, ElementKind, ElementTree, Filter, FontSlant, Node, Warning};
+use oxmotion_core::{
+    BlendMode, Color, ElementKind, ElementTree, Filter, FontSlant, Node, StyleValue, Warning,
+};
 use taffy::prelude::{auto, length, percent};
 
 use crate::css::{
@@ -215,11 +217,21 @@ impl StyleResolver {
             let property = &PROPERTIES[index];
             if let Some(problem) = misplaced(property.applies_to, node.kind) {
                 warn(property.name, format!(" has no effect: {problem}"));
+            } else if let Some(number) = too_large(value) {
+                warn(property.name, format!(": {number} is too large"));
             } else if let Err(error) = (property.set)(&mut style, value, &mut self.caches) {
                 warn(property.name, format!(": {error}"));
             }
         }
         style
+    }
+}
+
+/// A bare number that would become infinity in the style, which stores `f32`s.
+fn too_large(value: &StyleValue) -> Option<f64> {
+    match value {
+        StyleValue::Number(n) if !(*n as f32).is_finite() => Some(*n),
+        _ => None,
     }
 }
 
@@ -267,7 +279,6 @@ fn misplaced(applies_to: AppliesTo, kind: ElementKind) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use oxmotion_core::StyleValue;
     use taffy::prelude::{LengthPercentage, LengthPercentageAuto};
 
     fn node(kind: ElementKind, style: &[(&str, StyleValue)]) -> Node {
@@ -700,6 +711,28 @@ mod tests {
         for (name, value) in [("padding", "1px 2px -3px"), ("border", "2px solid nope")] {
             assert!(set(&mut style, name, value).is_err(), "{name}");
             assert_eq!(format!("{style:?}"), before, "{name}");
+        }
+    }
+
+    #[test]
+    fn numbers_too_large_for_f32_are_warnings_and_change_nothing() {
+        for (kind, name, value) in [
+            (ElementKind::Box, "padding", 1e39),
+            (ElementKind::Text, "fontSize", -1e39),
+        ] {
+            let mut warnings = Vec::new();
+            let style = StyleResolver::default().resolve(
+                &node(kind, &[(name, number(value))]),
+                TextStyle::default(),
+                &mut warnings,
+            );
+            let messages: Vec<String> = warnings.into_iter().map(|w| w.message).collect();
+            assert_eq!(
+                messages,
+                [format!("<{kind:?}> style.{name}: {value} is too large")]
+            );
+            let initial = Style::initial(kind, TextStyle::default());
+            assert_eq!(format!("{style:?}"), format!("{initial:?}"), "{name}");
         }
     }
 
