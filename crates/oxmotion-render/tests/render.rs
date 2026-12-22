@@ -136,3 +136,78 @@ fn js_errors_pass_through() {
         "{error}"
     );
 }
+
+#[test]
+fn the_types_the_api_returns_can_be_named() {
+    let _: Option<(
+        oxmotion_render::CompositionInfo,
+        oxmotion_render::ElementTree,
+        oxmotion_render::FrameBuffer,
+        oxmotion_render::Warning,
+        oxmotion_render::SourceLocation,
+    )> = None;
+    let _: Option<(
+        oxmotion_render::Scene,
+        oxmotion_render::SceneError,
+        oxmotion_render::RasterError,
+        oxmotion_render::AssetError,
+    )> = None;
+}
+
+#[test]
+fn an_unknown_composition_prop_is_a_load_warning() {
+    let dir = project("export const Main = () => null;\n");
+    std::fs::write(
+        dir.path().join("src/index.tsx"),
+        "import { Composition } from \"oxmotion\";\n\
+         import { Main } from \"./Main\";\n\
+         export default <Composition id=\"Main\" component={Main} width={40} height={30} fps={30} durationInFrames={30} bogus={1} />;\n",
+    )
+    .unwrap();
+    on_render_thread(|| {
+        let renderer = load(dir.path()).unwrap();
+        let warnings: &[oxmotion_render::Warning] = renderer.load_warnings();
+        assert_eq!(warnings.len(), 1);
+        assert_eq!(
+            warnings[0].message,
+            "<Composition id=\"Main\"> doesn't support the prop \"bogus\", so it has no effect"
+        );
+        let source = warnings[0].source.as_ref().unwrap();
+        assert!(
+            source.to_string().starts_with("src/index.tsx:3:"),
+            "{source}"
+        );
+    });
+}
+
+#[test]
+fn scene_returns_the_element_tree_and_the_display_list() {
+    let dir = project(
+        "import { Fill, Box } from \"oxmotion\";\n\
+         export const Main = () => (\n\
+           <Fill style={{ background: \"white\" }}>\n\
+             <Box style={{ width: 10, height: 10, background: \"#f00\" }} />\n\
+           </Fill>\n\
+         );\n",
+    );
+    on_render_thread(|| {
+        let mut renderer = load(dir.path()).unwrap();
+        let (tree, scene): (oxmotion_render::ElementTree, oxmotion_render::Scene) =
+            renderer.scene("Main", 0).unwrap();
+        let tree_text = tree.to_text();
+        assert!(
+            tree_text
+                .lines()
+                .any(|line| line.trim_start().starts_with("Box {") && line.contains("width: 10")),
+            "{tree_text}"
+        );
+        let list_text = scene.display_list.to_text();
+        assert!(list_text.starts_with("frame 40x30\n"), "{list_text}");
+        assert!(
+            list_text
+                .lines()
+                .any(|line| line == "fill 0 0 10x10  #ff0000"),
+            "{list_text}"
+        );
+    });
+}
