@@ -3,10 +3,14 @@
 
 use std::path::Path;
 use std::process::Command;
+use std::sync::atomic::AtomicBool;
 
 use oxmotion_encode::{EncodeError, Ffmpeg, VideoEncoder, VideoSettings};
 
 const SIZE: usize = 64;
+
+/// A cancel flag that is never set.
+static CONTINUE: AtomicBool = AtomicBool::new(false);
 
 fn settings() -> VideoSettings {
     VideoSettings {
@@ -62,7 +66,7 @@ fn colours_survive_and_transparency_becomes_black() {
     }
     // Half transparent red, premultiplied.
     encoder.write(&frame([128, 0, 0, 128])).unwrap();
-    encoder.finish().unwrap();
+    encoder.finish(&CONTINUE).unwrap();
     assert_eq!(files(output.parent().unwrap()), ["video.mp4"]);
 
     let expected = opaque.into_iter().chain([[128, 0, 0]]);
@@ -89,7 +93,7 @@ fn an_unfinished_video_leaves_the_old_one_alone() {
 
     let mut encoder = start(&output).unwrap();
     encoder.write(&frame([255; 4])).unwrap();
-    encoder.finish().unwrap();
+    encoder.finish(&CONTINUE).unwrap();
     assert_eq!(files(dir.path()), ["video.mp4"]);
     assert_eq!(colors(&output).len(), 1);
 }
@@ -106,11 +110,14 @@ fn a_failure_shows_what_ffmpeg_printed() {
     let mut encoder = VideoEncoder::start(&Ffmpeg::find().unwrap(), &wrong, &output).unwrap();
     // FFmpeg may stop before or after it has read the first frames.
     let error = match (0..50).try_for_each(|_| encoder.write(&frame([255; 4]))) {
-        Ok(()) => encoder.finish().unwrap_err(),
+        Ok(()) => encoder.finish(&CONTINUE).unwrap_err(),
         Err(error) => {
             // After a failed write, neither another frame nor the end of the video is accepted.
-            assert!(encoder.write(&frame([255; 4])).is_err());
-            assert!(encoder.finish().is_err());
+            assert!(matches!(
+                encoder.write(&frame([255; 4])),
+                Err(EncodeError::Pipe(_))
+            ));
+            assert!(encoder.finish(&CONTINUE).is_err());
             error
         }
     };
@@ -169,4 +176,24 @@ fn an_output_that_cannot_be_replaced_fails_before_anything_is_written() {
         assert_eq!(files(dir.path()), ["folder.mp4", "held.mp4"]);
         assert_eq!(std::fs::read_to_string(&output).unwrap(), "the old video");
     }
+}
+
+#[test]
+#[ignore = "needs FFmpeg"]
+fn a_cancelled_finish_leaves_the_old_video_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = dir.path().join("video.mp4");
+    std::fs::write(&output, "the old video").unwrap();
+    let mut encoder = start(&output).unwrap();
+    for _ in 0..10 {
+        encoder.write(&frame([255; 4])).unwrap();
+    }
+    // Ctrl+C reached oxmotion but not FFmpeg, so FFmpeg is still finishing the video.
+    let cancelled = AtomicBool::new(true);
+    assert!(matches!(
+        encoder.finish(&cancelled),
+        Err(EncodeError::Cancelled)
+    ));
+    assert_eq!(files(dir.path()), ["video.mp4"]);
+    assert_eq!(std::fs::read_to_string(&output).unwrap(), "the old video");
 }

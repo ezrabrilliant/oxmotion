@@ -4,7 +4,9 @@ use std::fs;
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
+use std::time::Duration;
 
 use crate::Ffmpeg;
 
@@ -50,6 +52,9 @@ fn check_output(output: &Path) -> Result<(), EncodeError> {
 /// How many lines of FFmpeg's messages an error shows.
 const LAST_LINES: usize = 20;
 
+/// How often `finish` checks whether FFmpeg has stopped, and whether it was cancelled.
+const POLL: Duration = Duration::from_millis(5);
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct VideoSettings {
     pub width: u32,
@@ -68,8 +73,16 @@ pub enum EncodeError {
     #[error("can't write {}: {error}", path.display())]
     Output { path: PathBuf, error: io::Error },
 
+    /// FFmpeg couldn't be started.
     #[error("can't run ffmpeg: {0}")]
     Start(io::Error),
+
+    /// FFmpeg stopped accepting frames, or can't be waited for.
+    #[error("can't send frames to ffmpeg: {0}")]
+    Pipe(io::Error),
+
+    #[error("cancelled")]
+    Cancelled,
 
     #[error("ffmpeg stopped with {status}. The last lines it printed:\n{messages}")]
     Failed {
@@ -164,19 +177,25 @@ impl VideoEncoder {
         };
         let written = frames.write_all(pixels);
         // FFmpeg only closes its end when it stops, and then it says why.
-        written.map_err(|error| match self.wait() {
-            Ok(()) => EncodeError::Start(error),
+        written.map_err(|error| match self.wait(None) {
+            Ok(()) => EncodeError::Pipe(error),
             Err(error) => error,
         })
     }
 
-    /// Waits until FFmpeg has written the file, and gives it its name.
-    pub fn finish(mut self) -> Result<(), EncodeError> {
+    /// Waits until FFmpeg has written the file, and gives it its name. If `cancelled` is set
+    /// first, the video is dropped and the old one stays.
+    pub fn finish(mut self, cancelled: &AtomicBool) -> Result<(), EncodeError> {
         // A failed write has ended the frames already: the video would be too short.
         if self.frames.is_none() {
             return Err(broken_pipe());
         }
-        self.wait()?;
+        self.wait(Some(cancelled))?;
+        // FFmpeg may have finished just as the cancel came in. The video is complete, but
+        // the render was cancelled, so it must not replace the old one.
+        if cancelled.load(Ordering::Relaxed) {
+            return Err(EncodeError::Cancelled);
+        }
         fs::rename(&self.part, &self.output).map_err(|error| EncodeError::Output {
             path: self.output.clone(),
             error,
@@ -185,10 +204,19 @@ impl VideoEncoder {
         Ok(())
     }
 
-    /// Ends the video and waits for FFmpeg.
-    fn wait(&mut self) -> Result<(), EncodeError> {
+    /// Ends the video and waits for FFmpeg. With `cancelled`, it stops waiting as soon as
+    /// the flag is set.
+    fn wait(&mut self, cancelled: Option<&AtomicBool>) -> Result<(), EncodeError> {
         self.frames = None;
-        let status = self.child.wait().map_err(EncodeError::Start)?;
+        let status = loop {
+            if let Some(status) = self.child.try_wait().map_err(EncodeError::Pipe)? {
+                break status;
+            }
+            if cancelled.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+                return Err(EncodeError::Cancelled);
+            }
+            std::thread::sleep(POLL);
+        };
         if status.success() {
             return Ok(());
         }
@@ -214,7 +242,7 @@ impl Drop for VideoEncoder {
 
 /// The error for frames that can't be written any more.
 fn broken_pipe() -> EncodeError {
-    EncodeError::Start(io::ErrorKind::BrokenPipe.into())
+    EncodeError::Pipe(io::ErrorKind::BrokenPipe.into())
 }
 
 /// Everything but the program and the output file.

@@ -2,7 +2,7 @@ use std::io::{IsTerminal, Write};
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
 use clap::Args;
@@ -10,6 +10,7 @@ use oxmotion_render::{Ffmpeg, LoadOptions, Progress, Project, RenderOptions, Vid
 
 use crate::CliError;
 use crate::project::{ENTRY, find_project, read_props};
+use crate::signals;
 
 #[derive(Args)]
 pub struct RenderArgs {
@@ -83,8 +84,7 @@ pub fn run(args: RenderArgs) -> Result<(), CliError> {
     let ffmpeg = Ffmpeg::find().map_err(|e| CliError::Usage(e.to_string()))?;
 
     let cancelled = Arc::new(AtomicBool::new(false));
-    let handler = cancelled.clone();
-    ctrlc::set_handler(move || handler.store(true, Ordering::Relaxed))
+    signals::cancel_on_signal(&cancelled)
         .map_err(|e| CliError::Usage(format!("can't listen for Ctrl+C: {e}")))?;
 
     let project = Project::load(&root, ENTRY, options)?;

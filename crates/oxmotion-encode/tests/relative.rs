@@ -2,6 +2,7 @@
 //! test binary. FFmpeg needed: `cargo test --workspace -- --ignored`
 
 use std::path::Path;
+use std::sync::atomic::AtomicBool;
 
 use oxmotion_encode::{Ffmpeg, VideoEncoder, VideoSettings};
 
@@ -30,7 +31,7 @@ fn relative_names_are_written_as_given() {
         let result =
             VideoEncoder::start(&ffmpeg, &settings, Path::new(name)).and_then(|mut encoder| {
                 encoder.write(&[255; 64 * 64 * 4])?;
-                encoder.finish()
+                encoder.finish(&AtomicBool::new(false))
             });
         results.push((*name, result.map_err(|error| error.to_string())));
     }

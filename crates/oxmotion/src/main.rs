@@ -2,6 +2,7 @@
 
 mod project;
 mod render;
+mod signals;
 mod still;
 
 use std::process::ExitCode;
@@ -45,7 +46,10 @@ impl From<RenderError> for CliError {
                 | JsError::FrameOutOfRange { .. }
                 | JsError::InvalidInputProps { .. },
             )
-            | RenderError::Encode(EncodeError::Output { .. }) => CliError::Usage(message),
+            // The output, FFmpeg and the threads are on this machine, so the user changes
+            // them and not the project.
+            | RenderError::Encode(EncodeError::Output { .. } | EncodeError::Start(_))
+            | RenderError::Threads(_) => CliError::Usage(message),
             RenderError::Cancelled => CliError::Cancelled,
             _ => CliError::Render(message),
         }
@@ -65,4 +69,20 @@ fn main() -> ExitCode {
     };
     eprintln!("error: {message}");
     ExitCode::from(code)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io;
+
+    use super::*;
+
+    #[test]
+    fn ffmpeg_that_cannot_start_and_missing_threads_are_environment_errors() {
+        let start = RenderError::Encode(EncodeError::Start(io::Error::other("no such file")));
+        let threads = RenderError::Threads(io::Error::other("out of threads"));
+        for error in [start, threads] {
+            assert!(matches!(CliError::from(error), CliError::Usage(_)));
+        }
+    }
 }

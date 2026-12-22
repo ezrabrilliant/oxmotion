@@ -241,6 +241,59 @@ fn ctrl_c_stops_the_render_and_cleans_up() {
     assert_eq!(files(&dir.path().join("out")), [""; 0]);
 }
 
+/// `nohup` makes the program ignore the hang-up that a closed terminal sends. The render
+/// must go on then, and still stop when it's told to.
+#[cfg(unix)]
+#[test]
+#[ignore = "needs FFmpeg"]
+fn a_hang_up_under_nohup_is_ignored_and_a_terminate_stops_the_render() {
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+
+    let long = BARCODE.replace("durationInFrames={90}", "durationInFrames={100000}");
+    let dir = write_project(&long);
+    // nohup runs the program in its own place, so the process id stays the same.
+    let mut render = Command::new("nohup")
+        .arg(env!("CARGO_BIN_EXE_oxmotion"))
+        .args(["render", "Barcode"])
+        .current_dir(dir.path())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let part = dir.path().join("out/Barcode.mp4.part");
+    let start = Instant::now();
+    while !part.exists() {
+        assert!(
+            start.elapsed() < Duration::from_secs(20),
+            "it never started"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let id = render.id().to_string();
+    assert!(
+        Command::new("kill")
+            .args(["-HUP", &id])
+            .status()
+            .unwrap()
+            .success()
+    );
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(
+        render.try_wait().unwrap().is_none(),
+        "the hang-up stopped the render"
+    );
+    assert!(
+        Command::new("kill")
+            .args(["-TERM", &id])
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert_eq!(render.wait().unwrap().code(), Some(130));
+    assert_eq!(files(&dir.path().join("out")), [""; 0]);
+}
+
 #[test]
 fn wrong_arguments_exit_with_2() {
     let dir = write_project(BARCODE);
