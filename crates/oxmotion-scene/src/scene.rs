@@ -131,6 +131,18 @@ fill ring(0 0 100x50 r=8 minus 2 2 96x46 r=6)  #000000
     }
 
     #[test]
+    fn inner_radii_shrink_to_fit_inside_the_border() {
+        // 100 minus the border is 96, in a padding box only 92 wide and high.
+        let text = list(
+            r#"[{"kind":"Box","parent":null,"style":{"alignSelf":"flex-start","width":100,"height":100,
+                "border":"4px solid red","borderRadius":"100px 0 0 0","overflow":"hidden"}}]"#,
+        );
+        let inner = "4 4 92x92 r=[92/92 0/0 0/0 0/0]";
+        assert!(text.contains(&format!("minus {inner})")), "{text}");
+        assert!(text.contains(&format!("push clip {inner}")), "{text}");
+    }
+
+    #[test]
     fn borders_of_one_colour_are_a_single_ring() {
         assert_eq!(
             single(r#""borderBottom":"3px solid red""#),
@@ -143,10 +155,10 @@ fill ring(0 0 100x50 r=8 minus 2 2 96x46 r=6)  #000000
         assert_eq!(
             single(r#""borderTop":"10px solid red","borderLeft":"10px solid blue""#),
             "\
-push clip polygon(0 0, 100 0, 100 10, 10 10)
+push clip polygon(0 0, 100 0, 100 50, 0 50, 10 50, 55 30, 10 10)
   fill ring(0 0 100x50 minus 10 10 90x40)  #ff0000
 pop
-push clip polygon(0 50, 0 0, 10 10, 10 50)
+push clip polygon(0 50, 0 0, 10 10, 55 30, 10 50)
   fill ring(0 0 100x50 minus 10 10 90x40)  #0000ff
 pop
 "
@@ -170,7 +182,8 @@ pop
             );
         }
         assert!(!shadow("0").contains(" r="), "{}", shadow("0"));
-        assert!(shadow("0.01").contains(" r=0.0"), "{}", shadow("0.01"));
+        let nearly_sharp = shadow("0.01");
+        assert!(nearly_sharp.contains("140x90 r=0.04 "), "{nearly_sharp}");
     }
 
     #[test]
@@ -203,19 +216,20 @@ pop
                 .map(str::to_string)
                 .collect()
         };
+        // The sides without a border go to the top, which comes before them.
         assert_eq!(
             clips(sides),
             [
-                "push clip polygon(0 0, 100 0, 100 2, 20 2)",
-                "push clip polygon(0 50, 0 0, 20 2, 20 50)",
+                "push clip polygon(0 0, 100 0, 100 50, 0 50, 20 50, 60 26, 20 2)",
+                "push clip polygon(0 50, 0 0, 20 2, 60 26, 20 50)",
             ]
         );
         // The whole top-right arc belongs to the top.
         assert_eq!(
             clips(&format!(r#"{sides},"borderRadius":25"#)),
             [
-                "push clip polygon(0 0, 100 0, 100 25, 25 2.5)",
-                "push clip polygon(0 50, 0 0, 25 2.5, 25 50)",
+                "push clip polygon(0 0, 100 0, 100 50, 0 50, 25 50, 60 26, 25 2.5)",
+                "push clip polygon(0 50, 0 0, 25 2.5, 60 26, 25 50)",
             ]
         );
         // A transparent side keeps its part of the ring empty.
@@ -224,8 +238,8 @@ pop
                 r#"{sides},"borderRight":"10px solid transparent""#
             )),
             [
-                "push clip polygon(0 0, 100 0, 90 2, 20 2)",
-                "push clip polygon(0 50, 0 0, 20 2, 20 50)",
+                "push clip polygon(0 0, 100 0, 90 2, 55 26, 20 2)",
+                "push clip polygon(0 50, 0 0, 20 2, 55 26, 20 50)",
             ]
         );
     }

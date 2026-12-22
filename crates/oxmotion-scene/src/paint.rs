@@ -219,17 +219,12 @@ impl Painter {
     }
 }
 
-/// The part of the box that belongs to the border on `side`.
+/// The part of the box that belongs to the border on `side`, which must have a width.
 ///
-/// A dividing line leaves each outer corner towards the inner corner. It stops at the
-/// edge of that corner's own area, which is as large as the border width or the corner
-/// radius, whichever is larger on each axis. The rest of the ring is straight and
-/// belongs to one side.
-///
-/// Large radii in opposite corners can make two such areas reach past each other, so
-/// they are made smaller. Between the ends of the four lines a middle part is left.
-/// It is normally inside the inner edge of the ring; if it isn't, the first border
-/// takes it too, along with the edges of the sides that have no border.
+/// A dividing line leaves each outer corner in the direction of the two border widths
+/// there. It goes as far as the larger of width and corner radius on either axis, but
+/// never past the middle of the padding box. A side lies between its own line, the line
+/// at its far end and that middle. It also takes the sides of no width that follow it.
 fn border_side(
     layout: &LayoutBox,
     outer: &RoundedRect,
@@ -238,122 +233,39 @@ fn border_side(
 ) -> Vec<Point> {
     let rect = outer.rect;
     let [top, right, bottom, left] = layout.border;
-    let [tl, tr, br, bl] = outer.radii;
-    // Clockwise from the top left: the corner, the way inwards, the widths of the two
-    // borders that meet there, the widths of the borders opposite, and the radius.
-    let corners = [
-        (rect.x, rect.y, [1.0, 1.0], [left, top], [right, bottom], tl),
-        (
-            rect.right(),
-            rect.y,
-            [-1.0, 1.0],
-            [right, top],
-            [left, bottom],
-            tr,
-        ),
-        (
-            rect.right(),
-            rect.bottom(),
-            [-1.0, -1.0],
-            [right, bottom],
-            [left, top],
-            br,
-        ),
-        (
-            rect.x,
-            rect.bottom(),
-            [1.0, -1.0],
-            [left, bottom],
-            [right, top],
-            bl,
-        ),
-    ];
-    // The area never reaches into the border on the far side.
-    let mut areas = corners.map(|(.., [width, height], [across, down], radius)| {
-        [
-            radius.x.min(rect.width - across).max(width),
-            radius.y.min(rect.height - down).max(height),
-        ]
-    });
-    // Opposite areas that reach past each other could make the sides overlap.
-    for (a, b) in [(0, 2), (1, 3)] {
-        for (axis, size) in [rect.width, rect.height].into_iter().enumerate() {
-            let excess = areas[a][axis] + areas[b][axis] - size;
-            let (width_a, width_b) = (corners[a].3[axis], corners[b].3[axis]);
-            let beyond = areas[a][axis] - width_a + (areas[b][axis] - width_b);
-            if excess > 0.0 && beyond > 0.0 {
-                // The areas stay at least as large as the borders.
-                let keep = (1.0 - excess / beyond).max(0.0);
-                areas[a][axis] = width_a + (areas[a][axis] - width_a) * keep;
-                areas[b][axis] = width_b + (areas[b][axis] - width_b) * keep;
-            }
-        }
-    }
-    // How far a line goes, in multiples of the border widths.
-    let steps = |size: f64, widths: f64| {
-        if widths > 0.0 {
-            size / widths
-        } else {
-            f64::INFINITY
-        }
+    let middle = Point::new(
+        inner.rect.x + inner.rect.width / 2.0,
+        inner.rect.y + inner.rect.height / 2.0,
+    );
+    // Corners count clockwise from the top left, like the sides that start at them.
+    let corner = |index: usize| {
+        let x = [rect.x, rect.right(), rect.right(), rect.x][index];
+        let y = [rect.y, rect.y, rect.bottom(), rect.bottom()][index];
+        Point::new(x, y)
     };
-    let end = |index: usize| {
-        let (x, y, [dx, dy], [width, height], ..) = corners[index];
-        let [across, down] = areas[index];
-        let t = steps(across, width).min(steps(down, height));
-        // Two borders of no width give no direction; the far side of the area will do.
-        if t.is_finite() {
-            Point::new(x + dx * width * t, y + dy * height * t)
-        } else {
-            Point::new(x + dx * across, y + dy * down)
-        }
+    let line_end = |index: usize| {
+        let start = corner(index);
+        let radius = outer.radii[index];
+        let width = [left, right, right, left][index];
+        let height = [top, top, bottom, bottom][index];
+        let (across, down) = (middle.x - start.x, middle.y - start.y);
+        // In multiples of the widths. A width of 0 sets no limit.
+        let steps = (width.max(radius.x).min(across.abs()) / width)
+            .min(height.max(radius.y).min(down.abs()) / height);
+        Point::new(
+            start.x + across.signum() * width * steps,
+            start.y + down.signum() * height * steps,
+        )
     };
-    let corner = |index: usize| Point::new(corners[index].0, corners[index].1);
-    let next = (side + 1) % 4;
-    let mut area = vec![corner(side), corner(next), end(next)];
-    // The inner edge is convex: if it holds all four ends, it holds what is between.
-    let takes_middle = layout.border.iter().position(|width| *width > 0.0) == Some(side)
-        && !(0..4).all(|index| contains(inner, end(index)));
-    if takes_middle {
-        for other in (1..4).map(|step| (side + step) % 4) {
-            let after = (other + 1) % 4;
-            if layout.border[other] <= 0.0 {
-                area.extend([corner(other), corner(after)]);
-            }
-            area.push(end(after));
-        }
-        // The last of these is this side's own end, which follows anyway.
-        area.pop();
-    }
-    area.push(end(side));
-    area
-}
 
-/// Whether the point is inside the rounded rectangle or on its edge.
-fn contains(shape: &RoundedRect, point: Point) -> bool {
-    // Allows for rounding errors in a point that was computed to lie on the edge.
-    const SLACK: f64 = 1e-6;
-    let rect = shape.rect;
-    if point.x < rect.x - SLACK
-        || point.x > rect.right() + SLACK
-        || point.y < rect.y - SLACK
-        || point.y > rect.bottom() + SLACK
-    {
-        return false;
+    let mut last = (side + 1) % 4;
+    let mut area = vec![corner(side), corner(last)];
+    while layout.border[last] <= 0.0 {
+        last = (last + 1) % 4;
+        area.push(corner(last));
     }
-    let [tl, tr, br, bl] = shape.radii;
-    [
-        (tl, rect.x + tl.x, rect.y + tl.y, -1.0, -1.0),
-        (tr, rect.right() - tr.x, rect.y + tr.y, 1.0, -1.0),
-        (br, rect.right() - br.x, rect.bottom() - br.y, 1.0, 1.0),
-        (bl, rect.x + bl.x, rect.bottom() - bl.y, -1.0, 1.0),
-    ]
-    .into_iter()
-    .all(|(r, cx, cy, sx, sy)| {
-        // How far the point is past the corner's centre, towards the corner.
-        let (dx, dy) = ((point.x - cx) * sx, (point.y - cy) * sy);
-        dx <= 0.0 || dy <= 0.0 || (dx / r.x).powi(2) + (dy / r.y).powi(2) <= 1.0 + SLACK
-    })
+    area.extend([line_end(last), middle, line_end(side)]);
+    area
 }
 
 /// The corner radii in pixels. Radii that don't fit are all scaled down by the same
@@ -363,6 +275,12 @@ fn corner_radii(style: &Style, rect: Rect) -> [Radius; 4] {
         x: x.resolve(rect.width),
         y: y.resolve(rect.height),
     });
+    fit_radii(radii, rect)
+}
+
+/// Scales down radii that don't fit the rectangle, all by the same factor, and makes
+/// corners with only one radius sharp.
+fn fit_radii(radii: [Radius; 4], rect: Rect) -> [Radius; 4] {
     let [tl, tr, br, bl] = radii;
     let scale = [
         (rect.width, tl.x + tr.x),
@@ -396,14 +314,16 @@ fn shrink(outer: &RoundedRect, border: [f64; 4]) -> RoundedRect {
         x: (r.x - x).max(0.0),
         y: (r.y - y).max(0.0),
     };
+    let rect = outer.rect.inset(border);
+    let radii = [
+        radius(tl, left, top),
+        radius(tr, right, top),
+        radius(br, right, bottom),
+        radius(bl, left, bottom),
+    ];
     RoundedRect {
-        rect: outer.rect.inset(border),
-        radii: [
-            radius(tl, left, top),
-            radius(tr, right, top),
-            radius(br, right, bottom),
-            radius(bl, left, bottom),
-        ],
+        rect,
+        radii: fit_radii(radii, rect),
     }
 }
 
@@ -443,6 +363,28 @@ mod tests {
             .count()
             % 2
             == 1
+    }
+
+    /// Whether the point is inside the rounded rectangle or on its edge.
+    fn contains(shape: &RoundedRect, point: Point) -> bool {
+        let rect = shape.rect;
+        if point.x < rect.x || point.x > rect.right() || point.y < rect.y || point.y > rect.bottom()
+        {
+            return false;
+        }
+        let [tl, tr, br, bl] = shape.radii;
+        [
+            (tl, rect.x + tl.x, rect.y + tl.y, -1.0, -1.0),
+            (tr, rect.right() - tr.x, rect.y + tr.y, 1.0, -1.0),
+            (br, rect.right() - br.x, rect.bottom() - br.y, 1.0, 1.0),
+            (bl, rect.x + bl.x, rect.bottom() - bl.y, -1.0, 1.0),
+        ]
+        .into_iter()
+        .all(|(r, cx, cy, sx, sy)| {
+            // How far the point is past the corner's centre, towards the corner.
+            let (dx, dy) = ((point.x - cx) * sx, (point.y - cy) * sy);
+            dx <= 0.0 || dy <= 0.0 || (dx / r.x).powi(2) + (dy / r.y).powi(2) <= 1.0
+        })
     }
 
     #[test]
