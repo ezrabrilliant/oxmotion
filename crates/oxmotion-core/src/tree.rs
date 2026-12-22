@@ -16,6 +16,13 @@ pub enum ElementKind {
     Run,
 }
 
+impl ElementKind {
+    /// Whether the element is part of a `Text` instead of having a box of its own.
+    pub fn is_inline(self) -> bool {
+        matches!(self, ElementKind::Span | ElementKind::Run)
+    }
+}
+
 /// A raw style value exactly as JS produced it. CSS strings are parsed later, in
 /// `oxmotion-scene`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
