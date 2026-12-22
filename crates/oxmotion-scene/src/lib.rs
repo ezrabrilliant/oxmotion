@@ -7,6 +7,7 @@
 mod css;
 mod error;
 mod fonts;
+mod layout;
 mod style;
 #[cfg(test)]
 mod testing;
