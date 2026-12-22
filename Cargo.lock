@@ -1418,6 +1418,7 @@ name = "oxmotion-scene"
 version = "0.0.0"
 dependencies = [
  "color",
+ "fontique",
  "oxmotion-core",
  "parley",
  "serde_json",

@@ -27,6 +27,10 @@ color = "0.3.3"
 # Layout, text and drawing. All of them still change their APIs between minor versions.
 taffy = { version = "=0.17.0", default-features = false, features = ["std", "taffy_tree", "flexbox"] }
 parley = "=0.14.0"
+# parley's font library, named only to turn on fontconfig-dlopen. On Linux, fontconfig is
+# then loaded at run time: without it, building needs the fontconfig development package.
+# A machine without the library has no system fonts.
+fontique = { version = "=0.14.0", default-features = false, features = ["fontconfig-dlopen"] }
 vello_cpu = { version = "=0.5.0", default-features = false, features = ["std", "text", "png", "u8_pipeline", "multithreading"] }
 # vello_cpu's glyph renderer, for the one type vello_cpu doesn't re-export (FontEmbolden).
 glifo = { version = "=0.6.0", default-features = false }
