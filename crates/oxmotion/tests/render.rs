@@ -4,7 +4,7 @@
 mod common;
 
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use common::{command, oxmotion, run, write_project};
 
@@ -83,6 +83,16 @@ fn files(folder: &Path) -> Vec<String> {
     names
 }
 
+/// Whether a render is writing a video in `folder`, which may not exist yet.
+#[cfg(unix)]
+fn has_part_file(folder: &Path) -> bool {
+    std::fs::read_dir(folder).is_ok_and(|entries| {
+        entries
+            .flatten()
+            .any(|entry| entry.path().extension().is_some_and(|end| end == "part"))
+    })
+}
+
 #[test]
 #[ignore = "needs FFmpeg"]
 fn every_frame_is_in_the_video_once_and_in_order() {
@@ -112,6 +122,30 @@ duration=3.000000
 nb_frames=90
 "
     );
+}
+
+#[test]
+#[ignore = "needs FFmpeg"]
+fn two_renders_to_one_output_do_not_damage_each_other() {
+    let dir = write_project(BARCODE);
+    let start = |frames: &str| {
+        command(dir.path(), &["render", "Barcode", "--frames", frames])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+    for render in [start("0-59"), start("30-89")] {
+        let output = render.wait_with_output().unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(0), "{stderr}");
+    }
+    assert_eq!(files(&dir.path().join("out")), ["Barcode.mp4"]);
+    // The last one to finish wins, and its video is whole.
+    let shown = barcodes(&dir.path().join("out/Barcode.mp4"));
+    let first: Vec<usize> = (0..60).collect();
+    let second: Vec<usize> = (30..90).collect();
+    assert!(shown == first || shown == second, "{shown:?}");
 }
 
 #[test]
@@ -320,7 +354,6 @@ fn odd_sizes_are_errors() {
 #[test]
 #[ignore = "needs FFmpeg"]
 fn ctrl_c_stops_the_render_and_cleans_up() {
-    use std::process::Stdio;
     use std::time::{Duration, Instant};
 
     let long = BARCODE.replace("durationInFrames={90}", "durationInFrames={100000}");
@@ -329,9 +362,9 @@ fn ctrl_c_stops_the_render_and_cleans_up() {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    let part = dir.path().join("out/Barcode.mp4.part");
+    let out = dir.path().join("out");
     let start = Instant::now();
-    while !part.exists() {
+    while !has_part_file(&out) {
         assert!(
             start.elapsed() < Duration::from_secs(20),
             "it never started"
@@ -356,7 +389,6 @@ fn ctrl_c_stops_the_render_and_cleans_up() {
 #[test]
 #[ignore = "needs FFmpeg"]
 fn a_hang_up_under_nohup_is_ignored_and_a_terminate_stops_the_render() {
-    use std::process::Stdio;
     use std::time::{Duration, Instant};
 
     let long = BARCODE.replace("durationInFrames={90}", "durationInFrames={100000}");
@@ -370,9 +402,9 @@ fn a_hang_up_under_nohup_is_ignored_and_a_terminate_stops_the_render() {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    let part = dir.path().join("out/Barcode.mp4.part");
+    let out = dir.path().join("out");
     let start = Instant::now();
-    while !part.exists() {
+    while !has_part_file(&out) {
         assert!(
             start.elapsed() < Duration::from_secs(20),
             "it never started"

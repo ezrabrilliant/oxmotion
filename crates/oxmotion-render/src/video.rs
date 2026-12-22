@@ -10,7 +10,8 @@ use crate::{Project, RenderError, WarningLog};
 #[derive(Debug, Clone)]
 pub struct Video {
     pub composition: String,
-    /// The MP4 file. While it isn't complete, the video is in `<output>.part`.
+    /// The MP4 file. While it isn't complete, the video is in
+    /// `<output>.<process id>.part`.
     pub output: PathBuf,
     /// The frames to render; `None` means all of them.
     pub frames: Option<RangeInclusive<u32>>,

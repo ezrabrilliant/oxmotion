@@ -10,8 +10,8 @@ use std::time::Duration;
 
 use crate::Ffmpeg;
 
-/// Refuses an output that the finished video couldn't take its name, so that the problem
-/// shows before the first frame and not after a whole render.
+/// Refuses an output that the finished video couldn't replace, so that the problem shows
+/// before the first frame and not after a whole render.
 fn check_output(output: &Path) -> Result<(), EncodeError> {
     let refuse = |error: io::Error| EncodeError::Output {
         path: output.to_path_buf(),
@@ -35,6 +35,13 @@ fn check_output(output: &Path) -> Result<(), EncodeError> {
             return Err(refuse(io::Error::new(
                 io::ErrorKind::InvalidFilename,
                 "a file name can't contain \":\" on Windows",
+            )));
+        }
+        // The rename at the end can't replace a read-only file.
+        if fs::metadata(output).is_ok_and(|old| old.permissions().readonly()) {
+            return Err(refuse(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "the old file is read-only",
             )));
         }
         // DELETE access: the rename at the end needs it, and a player that holds the old
@@ -93,9 +100,9 @@ pub enum EncodeError {
 
 /// Writes an H.264 MP4 file, one frame after the other.
 ///
-/// The video goes to `<output>.part`, which gets its real name in `finish`. Dropping an
-/// encoder without finishing it stops FFmpeg and deletes that file, so a failed render
-/// leaves nothing behind and never damages an older video.
+/// The video goes to `<output>.<process id>.part`, which gets its real name in `finish`.
+/// Dropping an encoder without finishing it stops FFmpeg and deletes that file, so a failed
+/// render leaves nothing behind and never damages an older video.
 pub struct VideoEncoder {
     child: Child,
     /// `None` once all frames are written.
@@ -119,8 +126,10 @@ impl VideoEncoder {
             return Err(EncodeError::OddSize { width, height });
         }
         check_output(output)?;
+        // With the process id in the name, two renders to one output don't write to the same
+        // file. The last one to finish wins.
         let mut part = OsString::from(output);
-        part.push(".part");
+        part.push(format!(".{}.part", std::process::id()));
         let part = PathBuf::from(part);
         // A `file:` prefix stops FFmpeg from reading a relative name as an option or as a
         // protocol such as `take:`.
@@ -358,6 +367,32 @@ mod tests {
         let error = check_output(&colon).unwrap_err();
         assert!(
             matches!(&error, EncodeError::Output { error, .. } if error.kind() == io::ErrorKind::InvalidFilename),
+            "{error}"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    // On Windows this only clears the read-only attribute.
+    #[allow(clippy::permissions_set_readonly_false)]
+    fn a_read_only_video_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let output = dir.path().join("video.mp4");
+        fs::write(&output, "the old video").unwrap();
+        let mut permissions = fs::metadata(&output).unwrap().permissions();
+        permissions.set_readonly(true);
+        fs::set_permissions(&output, permissions.clone()).unwrap();
+        let checked = check_output(&output);
+        // Writable again, or the temporary folder can't be deleted.
+        permissions.set_readonly(false);
+        fs::set_permissions(&output, permissions).unwrap();
+        let error = checked.unwrap_err();
+        assert!(
+            matches!(&error, EncodeError::Output { error, .. } if error.kind() == io::ErrorKind::PermissionDenied),
+            "{error}"
+        );
+        assert!(
+            error.to_string().ends_with("the old file is read-only"),
             "{error}"
         );
     }

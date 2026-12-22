@@ -86,7 +86,9 @@ fn an_unfinished_video_leaves_the_old_one_alone() {
     std::fs::write(&output, "the old video").unwrap();
     let mut encoder = start(&output).unwrap();
     encoder.write(&frame([255; 4])).unwrap();
-    assert_eq!(files(dir.path()), ["video.mp4", "video.mp4.part"]);
+    // The name has the process id, so that two renders don't write to one file.
+    let part = format!("video.mp4.{}.part", std::process::id());
+    assert_eq!(files(dir.path()), ["video.mp4", part.as_str()]);
     drop(encoder);
     assert_eq!(files(dir.path()), ["video.mp4"]);
     assert_eq!(std::fs::read_to_string(&output).unwrap(), "the old video");
