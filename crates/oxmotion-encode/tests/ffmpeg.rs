@@ -105,8 +105,15 @@ fn a_failure_shows_what_ffmpeg_printed() {
     };
     let mut encoder = VideoEncoder::start(&Ffmpeg::find().unwrap(), &wrong, &output).unwrap();
     // FFmpeg may stop before or after it has read the first frames.
-    let result = (0..50).try_for_each(|_| encoder.write(&frame([255; 4])));
-    let error = result.and_then(|()| encoder.finish()).unwrap_err();
+    let error = match (0..50).try_for_each(|_| encoder.write(&frame([255; 4]))) {
+        Ok(()) => encoder.finish().unwrap_err(),
+        Err(error) => {
+            // After a failed write, neither another frame nor the end of the video is accepted.
+            assert!(encoder.write(&frame([255; 4])).is_err());
+            assert!(encoder.finish().is_err());
+            error
+        }
+    };
     let EncodeError::Failed { status, messages } = &error else {
         panic!("{error}");
     };
@@ -132,4 +139,34 @@ fn bad_sizes_and_paths_fail_before_the_first_frame() {
     let error = start(&dir.path().join("file/a.mp4")).err().unwrap();
     assert!(matches!(error, EncodeError::Output { .. }), "{error}");
     assert_eq!(files(dir.path()), ["file"]);
+}
+
+#[test]
+#[ignore = "needs FFmpeg"]
+fn an_output_that_cannot_be_replaced_fails_before_anything_is_written() {
+    let dir = tempfile::tempdir().unwrap();
+    // A folder can't be a video.
+    std::fs::create_dir(dir.path().join("folder.mp4")).unwrap();
+    let error = start(&dir.path().join("folder.mp4")).err().unwrap();
+    assert!(matches!(error, EncodeError::Output { .. }), "{error}");
+    assert_eq!(files(dir.path()), ["folder.mp4"]);
+
+    // On Windows, a video that another program holds can't be replaced at the end.
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let output = dir.path().join("held.mp4");
+        std::fs::write(&output, "the old video").unwrap();
+        let holder = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(&output)
+            .unwrap();
+        let error = start(&output).err().unwrap();
+        assert!(matches!(error, EncodeError::Output { .. }), "{error}");
+        drop(holder);
+        assert_eq!(files(dir.path()), ["folder.mp4", "held.mp4"]);
+        assert_eq!(std::fs::read_to_string(&output).unwrap(), "the old video");
+    }
 }

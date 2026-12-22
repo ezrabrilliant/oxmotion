@@ -8,6 +8,45 @@ use std::thread::JoinHandle;
 
 use crate::Ffmpeg;
 
+/// Refuses an output that the finished video couldn't take its name, so that the problem
+/// shows before the first frame and not after a whole render.
+fn check_output(output: &Path) -> Result<(), EncodeError> {
+    let refuse = |error: io::Error| EncodeError::Output {
+        path: output.to_path_buf(),
+        error,
+    };
+    if output.is_dir() {
+        return Err(refuse(io::Error::new(
+            io::ErrorKind::IsADirectory,
+            "it is a folder",
+        )));
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        // A colon would make `a:b.mp4` a stream inside a hidden file, not a video.
+        if output
+            .file_name()
+            .is_some_and(|name| name.to_string_lossy().contains(':'))
+        {
+            return Err(refuse(io::Error::new(
+                io::ErrorKind::InvalidFilename,
+                "a file name can't contain \":\" on Windows",
+            )));
+        }
+        // DELETE access: the rename at the end needs it, and a player that holds the old
+        // video without allowing deletes would make the rename fail after the render.
+        match fs::OpenOptions::new().access_mode(0x0001_0000).open(output) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => {
+                return Err(refuse(error));
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 /// How many lines of FFmpeg's messages an error shows.
 const LAST_LINES: usize = 20;
 
@@ -66,9 +105,14 @@ impl VideoEncoder {
         if width % 2 != 0 || height % 2 != 0 {
             return Err(EncodeError::OddSize { width, height });
         }
+        check_output(output)?;
         let mut part = OsString::from(output);
         part.push(".part");
         let part = PathBuf::from(part);
+        // A `file:` prefix stops FFmpeg from reading a relative name as an option or as a
+        // protocol such as `take:`.
+        let mut target = OsString::from("file:");
+        target.push(part.as_os_str());
         let folder = output.parent().unwrap_or(Path::new(""));
         // Creating the file here gives a clear error when the path can't be written.
         fs::create_dir_all(folder)
@@ -80,7 +124,7 @@ impl VideoEncoder {
         let mut child = ffmpeg
             .command()
             .args(arguments(settings))
-            .arg(&part)
+            .arg(&target)
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
@@ -115,10 +159,10 @@ impl VideoEncoder {
     /// Adds a frame: premultiplied RGBA, 8 bits per channel, as large as the settings
     /// say. Transparent areas become black.
     pub fn write(&mut self, pixels: &[u8]) -> Result<(), EncodeError> {
-        let written = match &mut self.frames {
-            Some(frames) => frames.write_all(pixels),
-            None => Ok(()),
+        let Some(frames) = &mut self.frames else {
+            return Err(broken_pipe());
         };
+        let written = frames.write_all(pixels);
         // FFmpeg only closes its end when it stops, and then it says why.
         written.map_err(|error| match self.wait() {
             Ok(()) => EncodeError::Start(error),
@@ -128,6 +172,10 @@ impl VideoEncoder {
 
     /// Waits until FFmpeg has written the file, and gives it its name.
     pub fn finish(mut self) -> Result<(), EncodeError> {
+        // A failed write has ended the frames already: the video would be too short.
+        if self.frames.is_none() {
+            return Err(broken_pipe());
+        }
         self.wait()?;
         fs::rename(&self.part, &self.output).map_err(|error| EncodeError::Output {
             path: self.output.clone(),
@@ -162,6 +210,11 @@ impl Drop for VideoEncoder {
             let _ = fs::remove_file(&self.part);
         }
     }
+}
+
+/// The error for frames that can't be written any more.
+fn broken_pipe() -> EncodeError {
+    EncodeError::Start(io::ErrorKind::BrokenPipe.into())
 }
 
 /// Everything but the program and the output file.
@@ -248,5 +301,56 @@ mod tests {
         assert!(arguments.contains(
             "out_color_matrix=bt709:out_range=tv,format=yuv420p,setparams=colorspace=bt709"
         ));
+    }
+
+    #[test]
+    fn a_folder_is_not_an_output() {
+        let dir = tempfile::tempdir().unwrap();
+        let error = check_output(dir.path()).unwrap_err();
+        assert!(
+            matches!(&error, EncodeError::Output { error, .. } if error.kind() == io::ErrorKind::IsADirectory),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn an_ordinary_name_is_an_output() {
+        let dir = tempfile::tempdir().unwrap();
+        check_output(&dir.path().join("video.mp4")).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_colon_in_the_name_is_refused_but_not_in_the_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        // The temporary folder has a colon in its path, from the drive letter.
+        check_output(&dir.path().join("video.mp4")).unwrap();
+        // `join` would read `a:` as a drive, so the name is put on as text.
+        let colon = PathBuf::from(format!("{}\\a:b.mp4", dir.path().display()));
+        let error = check_output(&colon).unwrap_err();
+        assert!(
+            matches!(&error, EncodeError::Output { error, .. } if error.kind() == io::ErrorKind::InvalidFilename),
+            "{error}"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_video_that_another_program_holds_is_refused_until_it_is_let_go() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let output = dir.path().join("video.mp4");
+        fs::write(&output, "the old video").unwrap();
+        // FILE_SHARE_READ only: others may read the file but not delete or replace it.
+        let holder = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(&output)
+            .unwrap();
+        assert!(check_output(&output).is_err());
+        drop(holder);
+        check_output(&output).unwrap();
+        assert_eq!(fs::read_to_string(&output).unwrap(), "the old video");
     }
 }
