@@ -56,6 +56,7 @@ oxmotion render Intro --concurrency 8
 - Closing the terminal ends a render without cleaning up, so its `.part` file stays. A failed or cancelled render can leave an empty `out/` folder.
 - If another program locks the old video *during* a render, the finished video can't replace it and is deleted.
 - An emoji that is also a plain character, such as ❤️ or ☀️, is drawn by Inter in the text's colour, without a warning.
+- Thai, Lao, Khmer and Burmese text doesn't wrap, because parley's dictionaries for these scripts are off.
 
 ## Changes made while executing this plan
 
@@ -70,9 +71,9 @@ The reviews found problems in this plan's code, and the fixes are on `main`. The
 | 5 | There are never more threads than frames in the window. A thread that can't start is an error, not a panic. | 319 |
 | 6 | A render can be cancelled while FFmpeg finishes the video. On Unix, `signal-hook` replaces ctrlc: it handles Ctrl+C and SIGTERM, and `nohup` keeps working. `render_video` returns the number of frames. | 333 |
 | 7 | The README lists what works today. The spec's sections 3.1, 5, 7, 11, 12 and 13.3 match the code. | 333 |
-| Final review | The video goes to `<output>.<process id>.part`, because two renders to one output gave a broken video and exit code 0. A closed stderr doesn't fail a render. Warnings print Hindi and joined emoji as they are, and no longer claim that no installed font has a character. | 338 |
+| Final review | The video goes to `<output>.<process id>.part`, with a counter if that file exists, because two renders to one output gave a broken video and exit code 0. A closed stderr doesn't fail a render. Warnings print Hindi and joined emoji as they are, and no longer claim that no installed font has a character. | 339 |
 
-The counts are for Windows and include the 17 tests that need FFmpeg. Linux and macOS have two more of those, for signals, and lack the few that are about Windows.
+The counts are for Windows and include the 18 tests that need FFmpeg. Linux and macOS have two more of those, for signals, and lack the few that are about Windows.
 
 ## File map
 
