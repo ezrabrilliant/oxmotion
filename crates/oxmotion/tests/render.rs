@@ -127,6 +127,115 @@ fn a_part_of_the_video_can_be_rendered() {
     assert_eq!(barcodes(&video), (60..75).collect::<Vec<usize>>());
 }
 
+#[test]
+#[ignore = "needs FFmpeg"]
+fn one_frame_is_counted_in_the_singular() {
+    let dir = write_project(BARCODE);
+    let output = oxmotion(dir.path(), &["render", "Barcode", "--frames", "5-5"]);
+    assert_eq!(output.stdout, "out/Barcode.mp4 (320x48, 1 frame, 0.03 s)\n");
+    assert_eq!(output.code, 0);
+    assert_eq!(barcodes(&dir.path().join("out/Barcode.mp4")), [5]);
+}
+
+/// The same barcode, but each frame shows the frame number plus the `offset` prop.
+const OFFSET: &str = r#"import { Box, Composition, Fill, useCurrentFrame } from "oxmotion";
+
+function Offset({ offset }: { offset: number }) {
+  const value = useCurrentFrame() + offset;
+  return (
+    <Fill style={{ flexDirection: "row" }}>
+      {Array.from({ length: 16 }, (_, bit) => (
+        <Box style={{ width: 20, height: 48, background: (value >> bit) & 1 ? "white" : "black" }} />
+      ))}
+    </Fill>
+  );
+}
+
+export default (
+  <Composition id="Offset" component={Offset} width={320} height={48} fps={30} durationInFrames={90}
+    defaultProps={{ offset: 0 }} />
+);
+"#;
+
+#[test]
+#[ignore = "needs FFmpeg"]
+fn props_come_from_a_file_or_from_json() {
+    let dir = write_project(OFFSET);
+    std::fs::write(dir.path().join("props.json"), r#"{ "offset": 5 }"#).unwrap();
+    let file = oxmotion(
+        dir.path(),
+        &[
+            "render",
+            "Offset",
+            "--frames",
+            "0-9",
+            "--props",
+            "props.json",
+        ],
+    );
+    assert_eq!(file.code, 0, "{}", file.stderr);
+    let video = dir.path().join("out/Offset.mp4");
+    assert_eq!(barcodes(&video), (5..15).collect::<Vec<usize>>());
+
+    let json = oxmotion(
+        dir.path(),
+        &[
+            "render",
+            "Offset",
+            "--frames",
+            "0-9",
+            "-o",
+            "json.mp4",
+            "--props",
+            r#"{ "offset": 20 }"#,
+        ],
+    );
+    assert_eq!(json.code, 0, "{}", json.stderr);
+    assert_eq!(
+        barcodes(&dir.path().join("json.mp4")),
+        (20..30).collect::<Vec<usize>>()
+    );
+}
+
+/// Every column has its own colour, so the picture has much detail for the encoder to lose.
+const TEXTURE: &str = r#"import { Box, Composition, Fill, useCurrentFrame } from "oxmotion";
+
+function Texture() {
+  const frame = useCurrentFrame();
+  return (
+    <Fill style={{ flexDirection: "row" }}>
+      {Array.from({ length: 320 }, (_, column) => (
+        <Box style={{ width: 1, height: 48, background: `rgb(${(column * 97 + frame * 31) % 256}, ${(column * 53 + frame * 7) % 256}, ${(column * 151) % 256})` }} />
+      ))}
+    </Fill>
+  );
+}
+
+export default (
+  <Composition id="Texture" component={Texture} width={320} height={48} fps={30} durationInFrames={90} />
+);
+"#;
+
+#[test]
+#[ignore = "needs FFmpeg"]
+fn crf_sets_the_quality() {
+    let dir = write_project(TEXTURE);
+    let size = |crf: &str, name: &str| {
+        let args = [
+            "render", "Texture", "--frames", "0-29", "--crf", crf, "-o", name,
+        ];
+        let output = oxmotion(dir.path(), &args);
+        assert_eq!((output.code, output.stderr.as_str()), (0, ""));
+        std::fs::metadata(dir.path().join(name)).unwrap().len()
+    };
+    let lossless = size("0", "lossless.mp4");
+    let smallest = size("51", "smallest.mp4");
+    assert!(
+        lossless > 4 * smallest,
+        "crf 0 gave {lossless} bytes and crf 51 gave {smallest} bytes"
+    );
+}
+
 /// A project that warns on every frame, and fails at frame 20.
 fn warning_project() -> tempfile::TempDir {
     write_project(

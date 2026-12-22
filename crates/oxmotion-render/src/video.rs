@@ -53,7 +53,8 @@ impl Project {
     /// Renders a video and encodes it as H.264. `progress` is called after every frame.
     ///
     /// What is worth telling the user is added to `warnings`, also when the render fails.
-    /// If it fails or is cancelled, `video.output` stays as it was.
+    /// If it fails or is cancelled, `video.output` stays as it was. Returns the number of
+    /// frames written.
     pub fn render_video(
         &self,
         video: &Video,
@@ -61,7 +62,7 @@ impl Project {
         cancelled: &AtomicBool,
         warnings: &mut WarningLog,
         mut progress: impl FnMut(Progress),
-    ) -> Result<(), RenderError> {
+    ) -> Result<u32, RenderError> {
         let info = self.composition(&video.composition)?;
         warnings.add(self.warnings().iter().cloned());
         let check = |warnings: &WarningLog| match warnings.problems() {
@@ -101,7 +102,7 @@ impl Project {
             },
         );
         rendered
-            .and_then(|()| Ok(encoder.finish()?))
+            .and_then(|()| Ok(encoder.finish(cancelled)?))
             .map_err(|error| {
                 // Ctrl+C reaches FFmpeg too, which then fails first.
                 if cancelled.load(Ordering::Relaxed) {
@@ -109,6 +110,7 @@ impl Project {
                 } else {
                     error
                 }
-            })
+            })?;
+        Ok(written)
     }
 }

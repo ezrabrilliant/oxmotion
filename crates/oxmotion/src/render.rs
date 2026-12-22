@@ -93,17 +93,20 @@ pub fn run(args: RenderArgs) -> Result<(), CliError> {
     let rendered = project.render_video(&video, &ffmpeg, &cancelled, &mut warnings, |progress| {
         line.show(progress);
     });
-    line.clear();
+    match rendered {
+        Ok(_) => line.end(),
+        Err(_) => line.clear(),
+    }
     // The warnings come out even when the render fails, since they explain it.
     eprint!("{warnings}");
-    rendered?;
+    let frames = rendered?;
 
     let info = project.composition(&video.composition)?;
-    let frames = line.last.written;
+    let noun = if frames == 1 { "frame" } else { "frames" };
     // The video is written already, so a stdout that has been closed isn't an error.
     let _ = writeln!(
         std::io::stdout(),
-        "{} ({}x{}, {frames} frames, {:.2} s)",
+        "{} ({}x{}, {frames} {noun}, {:.2} s)",
         video.output.display(),
         info.width,
         info.height,
@@ -117,7 +120,6 @@ pub fn run(args: RenderArgs) -> Result<(), CliError> {
 struct ProgressLine {
     start: Instant,
     shown: Option<Instant>,
-    last: Progress,
 }
 
 impl ProgressLine {
@@ -125,23 +127,27 @@ impl ProgressLine {
         ProgressLine {
             start: Instant::now(),
             shown: None,
-            last: Progress {
-                written: 0,
-                total: 0,
-            },
         }
     }
 
     fn show(&mut self, progress: Progress) {
-        self.last = progress;
         let recent = self.shown.is_some_and(|at| at.elapsed().as_millis() < 100);
-        if recent || !std::io::stderr().is_terminal() {
+        // The last frame is always drawn, so the line doesn't stop short of the end.
+        let last = progress.written == progress.total;
+        if !std::io::stderr().is_terminal() || (recent && !last) {
             return;
         }
         self.shown = Some(Instant::now());
         let Progress { written, total } = progress;
         let speed = f64::from(written) / self.start.elapsed().as_secs_f64();
         eprint!("\rframe {written} of {total}  {speed:.0} frames/s   ");
+    }
+
+    /// Keeps the last line on the screen, and moves below it.
+    fn end(&self) {
+        if self.shown.is_some() {
+            eprintln!();
+        }
     }
 
     fn clear(&self) {
