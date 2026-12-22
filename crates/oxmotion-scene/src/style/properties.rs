@@ -8,7 +8,7 @@ use taffy::prelude::{Dimension, LengthPercentage, LengthPercentageAuto, auto};
 
 use super::{Caches, LineHeight, Style, TextAlign, WhiteSpace};
 use crate::css::{
-    Length, Parser, ValueError, background, box_shadows, filters, parse, transform_list,
+    Length, Parser, Position, ValueError, background, box_shadows, filters, parse, transform_list,
 };
 
 /// Which elements a property has an effect on.
@@ -115,11 +115,11 @@ pub(super) static PROPERTIES: &[Property] = &[
         Ok(())
     }),
     property("maxWidth", Boxes, |s, v, _| {
-        s.layout.max_size.width = one(v, limit)?;
+        s.layout.max_size.width = max_size(v)?;
         Ok(())
     }),
     property("maxHeight", Boxes, |s, v, _| {
-        s.layout.max_size.height = one(v, limit)?;
+        s.layout.max_size.height = max_size(v)?;
         Ok(())
     }),
     property("aspectRatio", Boxes, |s, v, _| {
@@ -129,9 +129,10 @@ pub(super) static PROPERTIES: &[Property] = &[
             }
             let width = p.number()?;
             let height = if p.eat('/') { p.number()? } else { 1.0 };
-            let ratio = width / height;
-            if ratio.is_finite() && ratio > 0.0 {
-                Ok(Some(ratio as f32))
+            // Extreme terms can leave a quotient that is 0 or infinite as an `f32`.
+            let ratio = (width / height) as f32;
+            if width > 0.0 && height > 0.0 && ratio > 0.0 && ratio.is_finite() {
+                Ok(Some(ratio))
             } else {
                 Err(ValueError::new("an aspect ratio must be greater than 0"))
             }
@@ -288,7 +289,7 @@ pub(super) static PROPERTIES: &[Property] = &[
         Ok(())
     }),
     property("border", Boxes, |s, v, _| {
-        let (width, color) = value(v, border)?;
+        let (width, color) = border_value(v)?;
         s.layout.border = rect([width; 4]);
         s.border_colors = [color; 4];
         Ok(())
@@ -302,26 +303,28 @@ pub(super) static PROPERTIES: &[Property] = &[
         Ok(())
     }),
     property("borderStyle", Boxes, |s, v, _| {
-        // Borders are always solid here, so `solid` changes nothing.
+        // Borders are always solid here, so `solid` changes nothing. `none` removes the
+        // widths set by `border` and `borderWidth`; a per-side longhand such as
+        // `borderTop` is applied later and wins, as everywhere.
         if keyword(v, &[("solid", false), ("none", true)])? {
             s.layout.border = rect([LengthPercentage::length(0.0); 4]);
         }
         Ok(())
     }),
     property("borderTop", Boxes, |s, v, _| {
-        (s.layout.border.top, s.border_colors[0]) = value(v, border)?;
+        (s.layout.border.top, s.border_colors[0]) = border_value(v)?;
         Ok(())
     }),
     property("borderRight", Boxes, |s, v, _| {
-        (s.layout.border.right, s.border_colors[1]) = value(v, border)?;
+        (s.layout.border.right, s.border_colors[1]) = border_value(v)?;
         Ok(())
     }),
     property("borderBottom", Boxes, |s, v, _| {
-        (s.layout.border.bottom, s.border_colors[2]) = value(v, border)?;
+        (s.layout.border.bottom, s.border_colors[2]) = border_value(v)?;
         Ok(())
     }),
     property("borderLeft", Boxes, |s, v, _| {
-        (s.layout.border.left, s.border_colors[3]) = value(v, border)?;
+        (s.layout.border.left, s.border_colors[3]) = border_value(v)?;
         Ok(())
     }),
     property("borderTopWidth", Boxes, |s, v, _| {
@@ -396,7 +399,13 @@ pub(super) static PROPERTIES: &[Property] = &[
         Ok(())
     }),
     property("transformOrigin", Boxes, |s, v, _| {
-        s.transform_origin = value(v, |p| p.position())?;
+        s.transform_origin = match v {
+            StyleValue::Number(n) => Position {
+                x: Length::Px(*n as f32),
+                ..Position::CENTER
+            },
+            StyleValue::Text(text) => parse(text, |p| p.position())?,
+        };
         Ok(())
     }),
     property("filter", Boxes, |s, v, caches| {
@@ -692,12 +701,31 @@ fn dimension(length: LengthOrAuto) -> Result<Dimension, ValueError> {
     }
 }
 
-/// A minimum or maximum size; `auto` means no limit.
+/// A minimum or maximum size; `None` is taffy's `auto`.
 fn limit(length: LengthOrAuto) -> Result<LengthPercentageAuto, ValueError> {
     if length.is_some_and(is_negative) {
         return Err(ValueError::new("a size can't be negative"));
     }
     length_or_auto(length)
+}
+
+/// A maximum size. CSS writes "no limit" as `none` and has no `auto` here.
+fn max_size(v: &StyleValue) -> Result<LengthPercentageAuto, ValueError> {
+    let length = match v {
+        StyleValue::Number(n) => px(*n),
+        StyleValue::Text(text) => parse(text, |p| {
+            if p.eat_keyword("none") {
+                Ok(None)
+            } else if p.eat_keyword("auto") {
+                Err(ValueError::new(
+                    "auto isn't possible here; use none for no limit",
+                ))
+            } else {
+                p.length().map(Some)
+            }
+        })?,
+    };
+    limit(length)
 }
 
 fn border_width(length: LengthOrAuto) -> Result<LengthPercentage, ValueError> {
@@ -717,6 +745,14 @@ fn radius(length: LengthOrAuto) -> Result<Length, ValueError> {
 fn corner(p: &mut Parser<'_>) -> Result<Length, ValueError> {
     let length = p.length()?;
     radius(Some(length))
+}
+
+/// A border shorthand; a bare number is a solid black border of that width.
+fn border_value(v: &StyleValue) -> Result<(LengthPercentage, Color), ValueError> {
+    match v {
+        StyleValue::Number(n) => Ok((border_width(px(*n))?, Color::BLACK)),
+        StyleValue::Text(text) => parse(text, border),
+    }
 }
 
 /// `none`, or a width, `solid` and a colour, in any order.
@@ -747,10 +783,19 @@ fn border(p: &mut Parser<'_>) -> Result<(LengthPercentage, Color), ValueError> {
 
 fn flex_factor(p: &mut Parser<'_>) -> Result<f32, ValueError> {
     let factor = p.number()?;
+    non_negative_factor(factor)
+}
+
+fn non_negative_factor(factor: f64) -> Result<f32, ValueError> {
     if factor < 0.0 {
         return Err(ValueError::new("a flex factor can't be negative"));
     }
     Ok(factor as f32)
+}
+
+/// A flex factor if a plain number is next. Anything else is left for the basis.
+fn optional_flex_factor(p: &mut Parser<'_>) -> Result<Option<f32>, ValueError> {
+    p.number().ok().map(non_negative_factor).transpose()
 }
 
 /// `none`, `auto`, or grow, shrink and basis, with the defaults CSS gives them.
@@ -758,8 +803,11 @@ fn flex(p: &mut Parser<'_>) -> Result<(f32, f32, Dimension), ValueError> {
     if p.eat_keyword("none") {
         return Ok((0.0, 0.0, auto()));
     }
-    let grow = flex_factor(p).ok();
-    let shrink = grow.and_then(|_| flex_factor(p).ok());
+    let grow = optional_flex_factor(p)?;
+    let shrink = match grow {
+        Some(_) => optional_flex_factor(p)?,
+        None => None,
+    };
     let basis = if p.is_at_end() && grow.is_some() {
         Dimension::length(0.0)
     } else {

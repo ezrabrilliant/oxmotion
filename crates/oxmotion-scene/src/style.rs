@@ -511,6 +511,199 @@ mod tests {
     }
 
     #[test]
+    fn negative_flex_factors_are_warnings() {
+        for value in [
+            number(-1.0),
+            text("-1"),
+            text("-1 200px"),
+            text("1 -1 200px"),
+            text("1 -2"),
+        ] {
+            assert_eq!(
+                warnings(ElementKind::Box, &[("flex", value.clone())]),
+                ["<Box> style.flex: a flex factor can't be negative"],
+                "{value:?}"
+            );
+        }
+        let flex = |value: &str| {
+            let layout = resolve(ElementKind::Box, &[("flex", text(value))]).layout;
+            (layout.flex_grow, layout.flex_shrink, layout.flex_basis)
+        };
+        assert_eq!(flex("200px"), (1.0, 1.0, length(200.0)));
+        assert_eq!(flex("1 1 0"), (1.0, 1.0, length(0.0)));
+    }
+
+    #[test]
+    fn bare_numbers_are_pixels_in_borders() {
+        for name in [
+            "border",
+            "borderTop",
+            "borderRight",
+            "borderBottom",
+            "borderLeft",
+        ] {
+            let number_style = resolve(ElementKind::Box, &[(name, number(5.0))]);
+            let text_style = resolve(ElementKind::Box, &[(name, text("5px solid black"))]);
+            assert_eq!(
+                format!("{number_style:?}"),
+                format!("{text_style:?}"),
+                "{name}"
+            );
+            assert_eq!(
+                warnings(ElementKind::Box, &[(name, number(-5.0))]),
+                [format!("<Box> style.{name}: a size can't be negative")]
+            );
+        }
+    }
+
+    #[test]
+    fn a_bare_number_is_pixels_in_transform_origin() {
+        let style = resolve(ElementKind::Box, &[("transformOrigin", number(10.0))]);
+        assert_eq!(
+            style.transform_origin,
+            Position {
+                x: Length::Px(10.0),
+                y: Length::Percent(0.5),
+            }
+        );
+    }
+
+    #[test]
+    fn maximum_sizes_take_none_and_minimum_sizes_take_auto() {
+        for name in ["maxWidth", "maxHeight"] {
+            let style = resolve(ElementKind::Box, &[(name, text("none"))]);
+            assert_eq!(style.layout.max_size.width, auto(), "{name}");
+            assert_eq!(style.layout.max_size.height, auto(), "{name}");
+            assert_eq!(
+                warnings(ElementKind::Box, &[(name, text("auto"))]),
+                [format!(
+                    "<Box> style.{name}: auto isn't possible here; use none for no limit"
+                )]
+            );
+        }
+        for name in ["minWidth", "minHeight"] {
+            resolve(ElementKind::Box, &[(name, text("auto"))]);
+            assert_eq!(
+                warnings(ElementKind::Box, &[(name, text("none"))]),
+                [format!(
+                    "<Box> style.{name}: expected a length such as 12px or 50%, found \"none\" (character 1)"
+                )]
+            );
+        }
+    }
+
+    #[test]
+    fn aspect_ratio_terms_must_be_positive() {
+        for value in ["-16 / -9", "-1", "0", "0 / 1", "1 / 0", "16 / -9"] {
+            assert_eq!(
+                warnings(ElementKind::Box, &[("aspectRatio", text(value))]),
+                ["<Box> style.aspectRatio: an aspect ratio must be greater than 0"],
+                "{value}"
+            );
+        }
+        let style = resolve(ElementKind::Box, &[("aspectRatio", text("16 / 8"))]);
+        assert_eq!(style.layout.aspect_ratio, Some(2.0));
+    }
+
+    #[test]
+    fn a_border_longhand_wins_over_border_style_none() {
+        let style = resolve(
+            ElementKind::Box,
+            &[
+                ("borderStyle", text("none")),
+                ("borderTop", text("2px solid red")),
+            ],
+        );
+        assert_eq!(style.layout.border.top, LengthPercentage::length(2.0));
+        assert_eq!(style.layout.border.left, LengthPercentage::length(0.0));
+    }
+
+    #[test]
+    fn longhands_write_to_their_own_field() {
+        type Expect = fn(&mut Style);
+        const RED: Color = Color::rgba(255, 0, 0, 255);
+        fn px(n: f32) -> LengthPercentage {
+            LengthPercentage::length(n)
+        }
+        fn auto_px(n: f32) -> LengthPercentageAuto {
+            LengthPercentageAuto::length(n)
+        }
+        fn corner() -> [Length; 2] {
+            [Length::Px(3.0), Length::Px(4.0)]
+        }
+        let cases: &[(&str, &str, Expect)] = &[
+            ("paddingTop", "3px", |s| s.layout.padding.top = px(3.0)),
+            ("paddingRight", "3px", |s| s.layout.padding.right = px(3.0)),
+            ("paddingBottom", "3px", |s| {
+                s.layout.padding.bottom = px(3.0)
+            }),
+            ("paddingLeft", "3px", |s| s.layout.padding.left = px(3.0)),
+            ("marginTop", "3px", |s| s.layout.margin.top = auto_px(3.0)),
+            ("marginRight", "3px", |s| {
+                s.layout.margin.right = auto_px(3.0)
+            }),
+            ("marginBottom", "3px", |s| {
+                s.layout.margin.bottom = auto_px(3.0)
+            }),
+            ("marginLeft", "3px", |s| s.layout.margin.left = auto_px(3.0)),
+            ("top", "3px", |s| s.layout.inset.top = auto_px(3.0)),
+            ("right", "3px", |s| s.layout.inset.right = auto_px(3.0)),
+            ("bottom", "3px", |s| s.layout.inset.bottom = auto_px(3.0)),
+            ("left", "3px", |s| s.layout.inset.left = auto_px(3.0)),
+            ("borderTopWidth", "3px", |s| s.layout.border.top = px(3.0)),
+            ("borderRightWidth", "3px", |s| {
+                s.layout.border.right = px(3.0)
+            }),
+            ("borderBottomWidth", "3px", |s| {
+                s.layout.border.bottom = px(3.0)
+            }),
+            ("borderLeftWidth", "3px", |s| s.layout.border.left = px(3.0)),
+            ("borderTopColor", "red", |s| s.border_colors[0] = RED),
+            ("borderRightColor", "red", |s| s.border_colors[1] = RED),
+            ("borderBottomColor", "red", |s| s.border_colors[2] = RED),
+            ("borderLeftColor", "red", |s| s.border_colors[3] = RED),
+            ("borderTopLeftRadius", "3px 4px", |s| s.radii[0] = corner()),
+            ("borderTopRightRadius", "3px 4px", |s| s.radii[1] = corner()),
+            ("borderBottomRightRadius", "3px 4px", |s| {
+                s.radii[2] = corner()
+            }),
+            ("borderBottomLeftRadius", "3px 4px", |s| {
+                s.radii[3] = corner()
+            }),
+            // Row, then column; taffy's height is the gap between rows.
+            ("gap", "3px 4px", |s| {
+                s.layout.gap.height = px(3.0);
+                s.layout.gap.width = px(4.0);
+            }),
+            ("rowGap", "3px", |s| s.layout.gap.height = px(3.0)),
+            ("columnGap", "3px", |s| s.layout.gap.width = px(3.0)),
+        ];
+        for (name, value, expect) in cases {
+            let style = resolve(ElementKind::Box, &[(name, text(value))]);
+            let mut expected = Style::initial(ElementKind::Box, TextStyle::default());
+            expect(&mut expected);
+            assert_eq!(format!("{style:?}"), format!("{expected:?}"), "{name}");
+        }
+    }
+
+    #[test]
+    fn an_invalid_part_leaves_the_whole_style_as_it_was() {
+        let mut caches = Caches::default();
+        let mut set = |style: &mut Style, name: &str, value: &str| {
+            let index = properties::find(name).unwrap();
+            (PROPERTIES[index].set)(style, &text(value), &mut caches)
+        };
+        let mut style = Style::initial(ElementKind::Box, TextStyle::default());
+        set(&mut style, "padding", "9px").unwrap();
+        set(&mut style, "border", "4px solid blue").unwrap();
+        let before = format!("{style:?}");
+        for (name, value) in [("padding", "1px 2px -3px"), ("border", "2px solid nope")] {
+            assert!(set(&mut style, name, value).is_err(), "{name}");
+            assert_eq!(format!("{style:?}"), before, "{name}");
+        }
+    }
+
+    #[test]
     fn a_full_cache_is_emptied() {
         let mut cache = StringCache::default();
         for i in 0..CACHE_CAPACITY + 1 {
