@@ -133,8 +133,9 @@ Frames must be pure functions of `(frame, props)`, because workers render frames
 order and each worker has its own JS runtime.
 
 - `Math.random()` is re-seeded from the frame number at the start of every frame. It returns
-  the same values on every worker and every run, and the preview shows a one-time hint to use
-  `random(seed)` instead.
+  the same values on every worker and every run. Each frame that calls it comes with a hint
+  to use `random(seed)` instead, so a frame's output never depends on which frames the same
+  worker rendered before. The hint is shown once, and `--strict` ignores it.
 - Module-level mutable state is not shared between workers. The docs say so plainly; v0.1
   doesn't try to detect it.
 
@@ -280,10 +281,16 @@ Remotion's source code, which isn't OSI-licensed.
 - **Layout:** `taffy` provides flexbox and absolute positioning. Every native element is a
   taffy node, and `<Text>` nodes are measured by parley during layout.
 - **Text:** `parley` handles shaping, line breaking, bidi and mixed `<Span>` styles. Fonts
-  come from `loadFont()` and from installed system fonts. **A `fontFamily` that matches
-  neither is an error**, never a silent fallback, because a silent fallback makes a video look
-  different on another machine. This includes every name in a list such as
-  `"Inter, sans-serif"`. A `<Text>` without a `fontFamily` uses `sans-serif`.
+  come from `loadFont()`, from the built-in Inter and from installed system fonts. **A
+  `fontFamily` that matches none of them is an error**, never a silent fallback, because a
+  silent fallback makes a video look different on another machine. This includes every name
+  in a list such as `"Brand, sans-serif"`.
+  - A `<Text>` without a `fontFamily` uses **Inter**, which is part of the program (0.9 MB,
+    SIL Open Font License), so it looks the same everywhere. `sans-serif` and `system-ui`
+    also mean Inter on a machine that has no fonts of its own.
+  - A character that the named fonts don't have, such as an emoji, can still come from an
+    installed font. That is a warning that names both fonts.
+  - Fonts with an optical size axis get the size of the text, as in browsers.
 - **Display list:** layout produces a flat list of draw operations (fill/stroke a path, draw
   glyphs, draw an image) plus layer pushes and pops (opacity, clip, blur, drop shadow, blend
   mode). It doesn't depend on which backend draws it, and it contains no time.
@@ -327,7 +334,8 @@ Remotion's source code, which isn't OSI-licensed.
 - **Work distribution:** a shared counter hands out single frames to whichever worker is
   free. Frames are not split into fixed chunks.
 - **Window rule:** a worker may only start frame *i* while *i* < (frames already written +
-  window). The window is 2 × workers frames, capped at 512 MB of frame data. At 1080p
+  window). The window is 2 × workers frames, capped at 512 MB of frame data, but always at
+  least one frame. At 1080p
   (8.3 MB per frame) with 8 workers, that's 16 frames, about 133 MB. If FFmpeg is the slow
   stage, workers wait instead of filling memory.
 - **`--concurrency N`** (the same flag name as Remotion) sets the number of workers. The
@@ -459,7 +467,10 @@ clip.mp4 ─▶ ffmpeg: -ss start · fps=<comp fps> · scale ≤ comp size · rg
   frame 0 and prints an install hint for the user's OS if FFmpeg is missing.
 - Video input: `-f rawvideo -pix_fmt rgba -s WxH -r FPS -i -` on stdin.
 - Video output: H.264 (`libx264`) in MP4, `yuv420p`, CRF 18 by default (`--crf`) and the
-  `medium` preset.
+  `medium` preset. An odd width or height is an error, because `yuv420p` can't store it.
+- **Colours are converted to BT.709 and tagged as BT.709.** FFmpeg's default is an untagged
+  BT.601, which players show with shifted colours in HD: pure green became (0, 215, 0).
+- 29.97, 23.976 and 59.94 fps are passed on as 30000/1001, 24000/1001 and 60000/1001.
 - Audio is added by the mux step in 8.3.
 - If FFmpeg exits with an error, oxmotion shows the last 20 lines of its stderr.
 
@@ -523,7 +534,7 @@ oxmotion still <composition> [--frame <n>] [-o <file.png>] [--gpu] [--props …]
 ```
 
 Exit codes: `0` success, `1` render error, `2` usage or environment error (bad flag, FFmpeg
-missing, no GPU for `--gpu`).
+missing, no GPU for `--gpu`, output that can't be written), `130` cancelled with Ctrl+C.
 
 ---
 
@@ -547,7 +558,8 @@ missing, no GPU for `--gpu`).
 | FFmpeg missing or too old | Checked before frame 0, with an install hint for the user's OS |
 | FFmpeg crashes | Its exit code and the last 20 lines of its stderr |
 | `--gpu` with no usable GPU | Error (exit code 2), not a silent fallback, because a hidden 5× slowdown is worse than an error. The preview falls back to the CPU and shows a banner |
-| `Math.random()` used | Works deterministically (3.5), plus a one-time hint to use `random(seed)` |
+| A character from a font that wasn't named | A warning with the character, the named fonts and the font that draws it |
+| `Math.random()` used | Works deterministically (3.5), plus a hint to use `random(seed)`, shown once |
 
 When a render fails, oxmotion runs the cancellation in 7.3.
 

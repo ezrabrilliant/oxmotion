@@ -5,7 +5,7 @@
 oxmotion isn't fast because your code becomes Rust.
 It's fast because there's no browser in the way.
 
-> **Status: early development.** Single frames render today, on the CPU. Video export, the GPU path and the preview window come next. Star or watch the repo to follow along.
+> **Status: early development.** Silent videos made of shapes and text render today, on the CPU. The GPU path, the preview window, images and audio come next. Star or watch the repo to follow along.
 
 ## The idea
 
@@ -33,7 +33,7 @@ export function Intro() {
 
 ## Try it
 
-You need [Rust](https://rustup.rs) and a C compiler, which builds the JavaScript engine. In a clone of this repo:
+You need [Rust](https://rustup.rs), a C compiler, which builds the JavaScript engine, and [FFmpeg](https://ffmpeg.org) 6 or newer. In a clone of this repo:
 
 ```sh
 cargo install --locked --path crates/oxmotion
@@ -59,15 +59,17 @@ export default (
 );
 ```
 
-and render a frame of it from that folder:
+and render it from that folder:
 
 ```sh
-oxmotion still Intro --frame 12 --props '{ "title": "Hi" }'
+oxmotion render Intro
 ```
 
-Windows shells treat the quotes in inline JSON differently, so there, put the props in a file and pass its name: `--props props.json`.
+The video is `out/Intro.mp4`. For a single frame as a PNG image, use `oxmotion still Intro --frame 12`.
 
-The image is `out/Intro.png`. `<Text>` uses this machine's sans-serif font unless you name another. (On Linux, installed fonts are found through the fontconfig library. A server without it needs a font of your own.) Fonts of your own go in `public/`: `loadFont({ family: "Inter", src: staticFile("Inter.ttf") })`, then `fontFamily: "Inter"`.
+Both commands take `--props`, so one composition makes many videos: `--props '{ "title": "Hi" }'`. Windows shells treat the quotes in inline JSON differently, so there, put the props in a file and pass its name: `--props props.json`.
+
+`<Text>` uses the built-in font Inter unless you name another, so it looks the same on every machine. Fonts of your own go in `public/`: `loadFont({ family: "Brand", src: staticFile("Brand.ttf") })`, then `fontFamily: "Brand"`. Installed fonts work by their name too. oxmotion warns when a character comes from a font you didn't name.
 
 ## How it works
 
