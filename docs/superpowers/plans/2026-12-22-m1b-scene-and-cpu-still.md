@@ -64,9 +64,30 @@ The spec leaves these open. They were settled while the code below was built and
 **Known limits**
 
 - vello_cpu 0.5 panics when it filters on several threads, so frames with a blur or a blurred shadow are drawn on one thread.
+- Blurs are capped at a standard deviation of 600 frame pixels, or 424 if the blur is turned by 45°. Zooming in by a large factor reaches that. Without a cap, vello needs gigabytes or panics.
+- Drop shadows that are very far away are drawn in the wrong place or not at all. At 1920×1080 the limit is about 7,000 px sideways and 4,000 px vertically. Sharp shadows reach further: 22,000 px to the right and 12,000 px down.
+- A `drop-shadow()` under different x and y scales is blurred by the average of the two. `blur()` and `boxShadow` are right.
+- With a translucent border, CSS repeats a gradient background under the border. oxmotion continues its end colours.
+- Tab stops in `whiteSpace: "pre"` count characters, so they only line up exactly in monospace fonts.
 - On Windows, Chrome draws small light text on a dark background slightly bolder than oxmotion does, because it adjusts text contrast. Glyph positions match.
 - Errors from layout name the frame and the TSX location, but not the component path, because display nodes don't carry it.
-- A blur with a standard deviation of thousands of pixels takes seconds.
+- The warnings of a frame that itself fails to render aren't shown. Plan 1c changes how warnings are reported.
+
+## Changes made while executing this plan
+
+The task reviews found problems in this plan's code, and the fixes are on `main`. The code blocks of Tasks 2 to 10 below are the starting point, not the final code. Don't apply them again. What changed:
+
+| Task | Change |
+|---|---|
+| 2 | `loadFont` rejects unknown options and odd weights. `staticFile` rejects every `..`. |
+| 3 | Invalid radial gradients are errors, and stops before the centre follow CSS. Numbers must be finite. |
+| 4 | Negative `flex` factors warn. Bare numbers are pixels in `border` and `transformOrigin` too. Maximum sizes take `none`. |
+| 5 | Tabs in preformatted text advance to tab stops. Empty text has no size. |
+| 6 | Text with padding and a set width wraps inside the padding. |
+| 7 | Shadow corners, thin borders and borders of several colours follow CSS. `ElementTree::validate` rejects trees that aren't in pre-order. |
+| 8 | Drop shadows are right at the frame edge. Extreme blurs are capped instead of panicking. Emoji fonts without outlines work. |
+| 9 | Folders that can't be read are reported as such, not as missing files. |
+| 10 | Warnings are shown when a render fails. Props files from PowerShell work. A failed write exits with 2. |
 
 ## File map
 
@@ -9079,7 +9100,7 @@ e86b777059ba1ca230a987e7cb247a6b19bea0581659d87b79ec4988cf39dbf3  tests/snapshot
 aade70be76a9515c2401098e1f8365b4cd48cbfc5203ae66341d97d8fbaeaaac  tests/snapshots/blend-0.png
 a1d10216d9398ba8a48e64b6ca232b90d3177b7ff41a9c28f5d6e57297fc2198  tests/snapshots/blend-0.snap
 c690a62299be5c079fb0d22d25fca5971e38a3ce5b35ed119b595e25c4308003  tests/snapshots/borders-0.png
-d567bf480bf99fc1acd96609c248dab3d0ed00578ddb38da7d997acea2eb926f  tests/snapshots/borders-0.snap
+6663d2de0f5dd0eea470e244c6994a2df10c8ba4219706e2b0f8701e828dfcb5  tests/snapshots/borders-0.snap
 dc29836284a17b86b5866383dedabae4a4caefaf4484ba230eeda88394c3b520  tests/snapshots/effects-0.png
 648c0d8dc09f75ec39b99a54988406a0e1c7e257c03c1b9080b958c1a61872b1  tests/snapshots/effects-0.snap
 f9ea20a5f59d412b8ee0020077186ac7f561b94e01658ab9d9dd02d955f508d9  tests/snapshots/layout-0.png
@@ -9232,7 +9253,7 @@ Expected: `out/Intro.png (1920x1080, frame 12)`, and the image shows "Hi" on a d
 - [ ] **Step 8: Run everything CI checks**
 
 Run: `cargo fmt --all --check && cargo clippy --workspace --all-targets --locked -- -D warnings && cargo test --workspace --locked`
-Expected: clean, and 205 tests pass.
+Expected: clean, and 265 tests pass.
 
 - [ ] **Step 9: Commit**
 
@@ -9245,7 +9266,7 @@ git commit -m "test: compare scenes with committed display lists and pixels"
 
 ## Done when
 
-- [ ] `cargo test --workspace --locked` passes 205 tests on Windows.
+- [ ] `cargo test --workspace --locked` passes 265 tests on Windows.
 - [ ] `cargo fmt --all --check` and `cargo clippy --workspace --all-targets --locked -- -D warnings` are clean.
 - [ ] `oxmotion still Intro` writes a PNG in a project folder, and its exit codes are 0, 1 and 2 as the spec says.
 - [ ] The work is on `main` and pushed to GitHub.
