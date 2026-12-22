@@ -2,7 +2,8 @@ use std::sync::Arc;
 
 use oxmotion_core::{ElementKind, FontRegistration, FontSlant, SourceLocation};
 use parley::fontique::{
-    Blob, Collection, CollectionOptions, FontInfoOverride, GenericFamily, SourceCache,
+    Blob, Collection, CollectionOptions, FamilyId, FontInfoOverride, FontWidth, GenericFamily,
+    SourceCache,
 };
 use parley::{FontContext, FontFamilyName, FontStyle, FontWeight};
 
@@ -16,13 +17,25 @@ pub(crate) const DEFAULT_FAMILY: &str = "Inter";
 static INTER: &[u8] = include_bytes!("../assets/Inter.ttf");
 
 /// The fonts a project can use: the built-in Inter, files registered with `loadFont()`
-/// and, if wanted, the fonts installed on this machine. Clones share the font files'
-/// bytes, so each render thread can have its own.
+/// and, if wanted, the fonts installed on this machine. A project's own font named
+/// "Inter" replaces the built-in one, as `@font-face` does in CSS. Clones share the font
+/// files' bytes, so each render thread can have its own.
 #[derive(Clone)]
 pub struct FontLibrary {
     pub(crate) context: FontContext,
     /// Names from `loadFont()`, in call order.
     loaded: Vec<String>,
+    /// The built-in faces, until a project registers its own "Inter".
+    builtin: Option<Vec<BuiltinFace>>,
+}
+
+/// One face of the built-in Inter, as the collection stores it.
+#[derive(Clone)]
+struct BuiltinFace {
+    family: FamilyId,
+    width: FontWidth,
+    style: FontStyle,
+    weight: FontWeight,
 }
 
 impl FontLibrary {
@@ -42,16 +55,12 @@ impl FontLibrary {
             shared: false,
             system_fonts,
         });
-        let inter = FontInfoOverride {
-            family_name: Some(DEFAULT_FAMILY),
-            ..FontInfoOverride::default()
-        };
-        let added = collection.register_fonts(Blob::new(Arc::new(INTER)), Some(inter));
+        let builtin = register_builtin(&mut collection);
         // A server often has no fonts at all. `sans-serif` is Inter there, so that a list
         // such as "Brand, sans-serif" works on it.
         for generic in [GenericFamily::SansSerif, GenericFamily::SystemUi] {
             if collection.generic_families(generic).next().is_none() {
-                collection.set_generic_families(generic, added.iter().map(|(id, _)| *id));
+                collection.set_generic_families(generic, builtin.iter().map(|face| face.family));
             }
         }
         FontLibrary {
@@ -60,11 +69,13 @@ impl FontLibrary {
                 source_cache: SourceCache::new_shared(),
             },
             loaded: Vec::new(),
+            builtin: Some(builtin),
         }
     }
 
     /// Adds a font file under the family name the user chose. `bytes` is the content of
-    /// `font.src`.
+    /// `font.src`. A first font named "Inter" replaces the built-in faces. If `bytes`
+    /// isn't a font, the built-in faces stay.
     pub fn register(&mut self, font: &FontRegistration, bytes: Vec<u8>) -> Result<(), SceneError> {
         let overrides = FontInfoOverride {
             family_name: Some(&font.family),
@@ -72,11 +83,24 @@ impl FontLibrary {
             style: font.style.map(font_style),
             ..FontInfoOverride::default()
         };
+        // The built-in faces must go before the new ones are added: removal matches faces
+        // by their attributes, and the new font may have the same ones.
+        let replaced = if same_family(&font.family, DEFAULT_FAMILY) {
+            self.builtin.take()
+        } else {
+            None
+        };
+        if let Some(faces) = &replaced {
+            remove_faces(&mut self.context.collection, faces);
+        }
         let added = self
             .context
             .collection
             .register_fonts(Blob::from(bytes), Some(overrides));
         if added.is_empty() {
+            if replaced.is_some() {
+                self.builtin = Some(register_builtin(&mut self.context.collection));
+            }
             return Err(SceneError::InvalidFont {
                 family: font.family.clone(),
                 src: font.src.clone(),
@@ -147,6 +171,32 @@ impl FontLibrary {
         installed.dedup();
         names.extend(installed);
         names
+    }
+}
+
+/// Adds the built-in Inter and returns its faces.
+fn register_builtin(collection: &mut Collection) -> Vec<BuiltinFace> {
+    let inter = FontInfoOverride {
+        family_name: Some(DEFAULT_FAMILY),
+        ..FontInfoOverride::default()
+    };
+    collection
+        .register_fonts(Blob::new(Arc::new(INTER)), Some(inter))
+        .into_iter()
+        .flat_map(|(family, fonts)| {
+            fonts.into_iter().map(move |font| BuiltinFace {
+                family,
+                width: font.width(),
+                style: font.style(),
+                weight: font.weight(),
+            })
+        })
+        .collect()
+}
+
+fn remove_faces(collection: &mut Collection, faces: &[BuiltinFace]) {
+    for face in faces {
+        collection.unregister_font(face.family, face.width, face.style, face.weight);
     }
 }
 
@@ -232,6 +282,32 @@ mod tests {
     fn inter_is_always_there_and_stands_in_for_sans_serif() {
         for list in ["Inter", "sans-serif", "Test, sans-serif", "system-ui"] {
             assert_eq!(check(list), Ok(()), "{list}");
+        }
+    }
+
+    #[test]
+    fn a_project_font_named_inter_still_leaves_sans_serif_working() {
+        let mut fonts = FontLibrary::without_system_fonts();
+        let inter = FontRegistration {
+            weight: Some(700.0),
+            ..test_font("inter")
+        };
+        fonts.register(&inter, test_font_bytes()).unwrap();
+        for list in ["inter", "sans-serif", "system-ui"] {
+            assert_eq!(fonts.check(list, ElementKind::Text, None), Ok(()), "{list}");
+        }
+    }
+
+    #[test]
+    fn a_failed_font_named_inter_keeps_the_built_in_one() {
+        let mut fonts = FontLibrary::without_system_fonts();
+        assert!(
+            fonts
+                .register(&test_font("Inter"), b"not a font".to_vec())
+                .is_err()
+        );
+        for list in ["Inter", "sans-serif"] {
+            assert_eq!(fonts.check(list, ElementKind::Text, None), Ok(()), "{list}");
         }
     }
 

@@ -312,7 +312,9 @@ impl Paragraph {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::{styles, test_fonts, tree};
+    use crate::FontLibrary;
+    use crate::testing::{styles, test_font, test_font_bytes, test_fonts, tree};
+    use oxmotion_core::FontRegistration;
     use taffy::prelude::{TaffyMaxContent, TaffyMinContent};
 
     /// The paragraph of a `<Text>` given as the JSON nodes JS would produce.
@@ -462,6 +464,49 @@ mod tests {
         let bold = run(r#"{"fontWeight":900}"#);
         assert!(!bold.synthetic_bold);
         assert_ne!(bold.variations, run("{}").variations);
+    }
+
+    /// The length of the font file that draws the text of a `<Text>` with `style`.
+    fn drawn_file_len(fonts: FontLibrary, style: &str) -> usize {
+        let tree = tree(&format!(
+            r#"[{{"kind":"Text","parent":null,"style":{style}}},{{"kind":"Run","parent":0,"text":"x"}}]"#
+        ));
+        let mut p = TextEngine::new(fonts)
+            .paragraph(&tree, 0, &styles(&tree))
+            .unwrap();
+        p.break_lines(100.0);
+        (*p.glyph_runs(Point::default()).0.remove(0).font.bytes)
+            .as_ref()
+            .len()
+    }
+
+    #[test]
+    fn a_project_font_named_inter_replaces_the_built_in_one_at_every_weight() {
+        let test_font_len = test_font_bytes().len();
+        for name in ["Inter", "inter"] {
+            let mut fonts = FontLibrary::without_system_fonts();
+            let registration = FontRegistration {
+                weight: Some(700.0),
+                ..test_font(name)
+            };
+            fonts.register(&registration, test_font_bytes()).unwrap();
+            for weight in [300, 400, 700] {
+                let style = format!(r#"{{"fontWeight":{weight}}}"#);
+                assert_eq!(
+                    drawn_file_len(fonts.clone(), &style),
+                    test_font_len,
+                    "{name} at weight {weight}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_failed_font_named_inter_leaves_the_built_in_one() {
+        let mut fonts = FontLibrary::without_system_fonts();
+        assert!(fonts.register(&test_font("Inter"), b"x".to_vec()).is_err());
+        let inter_len = include_bytes!("../assets/Inter.ttf").len();
+        assert_eq!(drawn_file_len(fonts, "{}"), inter_len);
     }
 
     #[test]

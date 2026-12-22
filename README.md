@@ -102,4 +102,6 @@ Licensed under either of
 
 at your option.
 
+The built-in font Inter (`crates/oxmotion-scene/assets/Inter.ttf`) is licensed under the [SIL Open Font License 1.1](crates/oxmotion-scene/assets/Inter-OFL.txt).
+
 Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in oxmotion by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.
