@@ -1365,6 +1365,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxmotion-encode"
+version = "0.0.0"
+dependencies = [
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
 name = "oxmotion-js"
 version = "0.0.0"
 dependencies = [

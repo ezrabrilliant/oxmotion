@@ -11,6 +11,7 @@ repository = "https://github.com/ezrabrilliant/oxmotion"
 
 [workspace.dependencies]
 oxmotion-core = { path = "crates/oxmotion-core" }
+oxmotion-encode = { path = "crates/oxmotion-encode" }
 oxmotion-js = { path = "crates/oxmotion-js" }
 oxmotion-media = { path = "crates/oxmotion-media" }
 oxmotion-raster = { path = "crates/oxmotion-raster" }
