@@ -1,0 +1,20 @@
+---
+source: crates/oxmotion-render/tests/scenes.rs
+---
+Fill {background: "white", flexDirection: "row", flexWrap: "wrap", gap: 13, padding: 12}  @scenes/backgrounds.tsx:9:3
+  Box {background: "linear-gradient(135deg, #0f172a, #7c5cff)", height: 70, width: 90}  @scenes/backgrounds.tsx:5:3
+  Box {background: "linear-gradient(to top right, red 20%, gold 20% 60%, teal)", height: 70, width: 90}  @scenes/backgrounds.tsx:5:3
+  Box {background: "radial-gradient(circle at 30% 30%, white, hsl(210, 80%, 40%) 70%, black)", height: 70, width: 90}  @scenes/backgrounds.tsx:5:3
+  Box {background: "radial-gradient(closest-side, #ff0000, #ff000000)", height: 70, width: 90}  @scenes/backgrounds.tsx:5:3
+  Box {background: "radial-gradient(circle 20px at top left, black 50%, transparent 50%), linear-gradient(90deg, #7c5cff80 -20%, #22c55e 120%)", height: 70, width: 90}  @scenes/backgrounds.tsx:5:3
+  Box {background: "rgba(124, 92, 255, 0.4)", height: 70, width: 90}  @scenes/backgrounds.tsx:5:3
+
+frame 320x180
+fill 0 0 320x180  #ffffff
+fill 12 12 90x70  linear(17 7 to 97 87, #0f172a 0, #7c5cff 1)
+fill 115 12 90x70  linear(126.08 90.62 to 193.92 3.38, #ff0000 0.2, #ffd700 0.2, #ffd700 0.6, #008080 1)
+fill 218 12 90x70  radial(79.81x79.81 at 245 33, #ffffff 0, #1466b8 0.7, #000000 1)
+fill 12 97 90x70  radial(45x35 at 57 132, #ff0000 0, #ff000000 1)
+fill 115 97 90x70  linear(97 132 to 223 132, #7c5cff80 0, #22c55e 1)
+fill 115 97 90x70  radial(20x20 at 115 97, #000000 0.5, #00000000 0.5)
+fill 218 97 90x70  #7c5cff66

@@ -1,0 +1,76 @@
+---
+source: crates/oxmotion-render/tests/scenes.rs
+---
+Fill {background: "linear-gradient(90deg, #1e3a8a, #f97316, #fef9c3)", flexDirection: "row", flexWrap: "wrap", gap: 8, padding: 8}  @scenes/blend.tsx:10:3
+  Box {background: "linear-gradient(#22c55e, #a21caf)", height: 78, mixBlendMode: "normal", width: 31}  @scenes/blend.tsx:12:7
+  Box {background: "linear-gradient(#22c55e, #a21caf)", height: 78, mixBlendMode: "multiply", width: 31}  @scenes/blend.tsx:12:7
+  Box {background: "linear-gradient(#22c55e, #a21caf)", height: 78, mixBlendMode: "screen", width: 31}  @scenes/blend.tsx:12:7
+  Box {background: "linear-gradient(#22c55e, #a21caf)", height: 78, mixBlendMode: "overlay", width: 31}  @scenes/blend.tsx:12:7
+  Box {background: "linear-gradient(#22c55e, #a21caf)", height: 78, mixBlendMode: "darken", width: 31}  @scenes/blend.tsx:12:7
+  Box {background: "linear-gradient(#22c55e, #a21caf)", height: 78, mixBlendMode: "lighten", width: 31}  @scenes/blend.tsx:12:7
+  Box {background: "linear-gradient(#22c55e, #a21caf)", height: 78, mixBlendMode: "color-dodge", width: 31}  @scenes/blend.tsx:12:7
+  Box {background: "linear-gradient(#22c55e, #a21caf)", height: 78, mixBlendMode: "color-burn", width: 31}  @scenes/blend.tsx:12:7
+  Box {background: "linear-gradient(#22c55e, #a21caf)", height: 78, mixBlendMode: "hard-light", width: 31}  @scenes/blend.tsx:12:7
+  Box {background: "linear-gradient(#22c55e, #a21caf)", height: 78, mixBlendMode: "soft-light", width: 31}  @scenes/blend.tsx:12:7
+  Box {background: "linear-gradient(#22c55e, #a21caf)", height: 78, mixBlendMode: "difference", width: 31}  @scenes/blend.tsx:12:7
+  Box {background: "linear-gradient(#22c55e, #a21caf)", height: 78, mixBlendMode: "exclusion", width: 31}  @scenes/blend.tsx:12:7
+  Box {background: "linear-gradient(#22c55e, #a21caf)", height: 78, mixBlendMode: "hue", width: 31}  @scenes/blend.tsx:12:7
+  Box {background: "linear-gradient(#22c55e, #a21caf)", height: 78, mixBlendMode: "saturation", width: 31}  @scenes/blend.tsx:12:7
+  Box {background: "linear-gradient(#22c55e, #a21caf)", height: 78, mixBlendMode: "color", width: 31}  @scenes/blend.tsx:12:7
+  Box {background: "linear-gradient(#22c55e, #a21caf)", height: 78, mixBlendMode: "luminosity", width: 31}  @scenes/blend.tsx:12:7
+  Box {left: 140, position: "absolute", top: 70, transform: "rotate(10deg)"}  @scenes/blend.tsx:15:5
+    Box {background: "white", height: 40, mixBlendMode: "difference", width: 40}  @scenes/blend.tsx:16:7
+
+frame 320x180
+fill 0 0 320x180  linear(0 90 to 320 90, #1e3a8a 0, #f97316 0.5, #fef9c3 1)
+fill 8 8 31x78  linear(23.5 8 to 23.5 86, #22c55e 0, #a21caf 1)
+push group blend=Multiply
+  fill 47 8 31x78  linear(62.5 8 to 62.5 86, #22c55e 0, #a21caf 1)
+pop
+push group blend=Screen
+  fill 86 8 31x78  linear(101.5 8 to 101.5 86, #22c55e 0, #a21caf 1)
+pop
+push group blend=Overlay
+  fill 125 8 31x78  linear(140.5 8 to 140.5 86, #22c55e 0, #a21caf 1)
+pop
+push group blend=Darken
+  fill 164 8 31x78  linear(179.5 8 to 179.5 86, #22c55e 0, #a21caf 1)
+pop
+push group blend=Lighten
+  fill 203 8 31x78  linear(218.5 8 to 218.5 86, #22c55e 0, #a21caf 1)
+pop
+push group blend=ColorDodge
+  fill 242 8 31x78  linear(257.5 8 to 257.5 86, #22c55e 0, #a21caf 1)
+pop
+push group blend=ColorBurn
+  fill 281 8 31x78  linear(296.5 8 to 296.5 86, #22c55e 0, #a21caf 1)
+pop
+push group blend=HardLight
+  fill 8 94 31x78  linear(23.5 94 to 23.5 172, #22c55e 0, #a21caf 1)
+pop
+push group blend=SoftLight
+  fill 47 94 31x78  linear(62.5 94 to 62.5 172, #22c55e 0, #a21caf 1)
+pop
+push group blend=Difference
+  fill 86 94 31x78  linear(101.5 94 to 101.5 172, #22c55e 0, #a21caf 1)
+pop
+push group blend=Exclusion
+  fill 125 94 31x78  linear(140.5 94 to 140.5 172, #22c55e 0, #a21caf 1)
+pop
+push group blend=Hue
+  fill 164 94 31x78  linear(179.5 94 to 179.5 172, #22c55e 0, #a21caf 1)
+pop
+push group blend=Saturation
+  fill 203 94 31x78  linear(218.5 94 to 218.5 172, #22c55e 0, #a21caf 1)
+pop
+push group blend=Color
+  fill 242 94 31x78  linear(257.5 94 to 257.5 172, #22c55e 0, #a21caf 1)
+pop
+push group blend=Luminosity
+  fill 281 94 31x78  linear(296.5 94 to 296.5 172, #22c55e 0, #a21caf 1)
+pop
+push group  matrix(0.98 0.17 -0.17 0.98 18.06 -26.42)
+  push group blend=Difference  matrix(0.98 0.17 -0.17 0.98 18.06 -26.42)
+    fill 140 70 40x40  #ffffff  matrix(0.98 0.17 -0.17 0.98 18.06 -26.42)
+  pop
+pop

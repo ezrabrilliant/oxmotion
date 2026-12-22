@@ -5,7 +5,7 @@
 oxmotion isn't fast because your code becomes Rust.
 It's fast because there's no browser in the way.
 
-> **Status: design phase.** There is nothing to install yet. Star or watch the repo to follow along.
+> **Status: early development.** Single frames render today, on the CPU. Video export, the GPU path and the preview window come next. Star or watch the repo to follow along.
 
 ## The idea
 
@@ -30,6 +30,42 @@ export function Intro() {
   );
 }
 ```
+
+## Try it
+
+You need [Rust](https://rustup.rs) and a C compiler, which builds the JavaScript engine. In a clone of this repo:
+
+```sh
+cargo install --path crates/oxmotion
+```
+
+Then make a folder with one file, `src/index.tsx`:
+
+```tsx
+import { Composition, Fill, Text, spring, useCurrentFrame, useVideoConfig } from "oxmotion";
+
+function Intro({ title }: { title: string }) {
+  const pop = spring({ frame: useCurrentFrame(), fps: useVideoConfig().fps });
+  return (
+    <Fill style={{ background: "linear-gradient(135deg, #0f172a, #312e81)", alignItems: "center", justifyContent: "center" }}>
+      <Text style={{ fontSize: 160, fontWeight: 700, color: "white", transform: `scale(${pop})` }}>{title}</Text>
+    </Fill>
+  );
+}
+
+export default (
+  <Composition id="Intro" component={Intro} width={1920} height={1080} fps={30} durationInFrames={90}
+    defaultProps={{ title: "Hello" }} />
+);
+```
+
+and render a frame of it from that folder:
+
+```sh
+oxmotion still Intro --frame 12 --props '{ "title": "Hi" }'
+```
+
+The image is `out/Intro.png`. `<Text>` uses this machine's sans-serif font unless you name another. Fonts of your own go in `public/`: `loadFont({ family: "Inter", src: staticFile("Inter.ttf") })`, then `fontFamily: "Inter"`.
 
 ## How it works
 

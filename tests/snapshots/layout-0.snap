@@ -1,0 +1,58 @@
+---
+source: crates/oxmotion-render/tests/scenes.rs
+---
+Fill {background: "white", flexDirection: "row", flexWrap: "wrap", gap: 12, padding: 10}  @scenes/layout.tsx:12:3
+  Box {alignItems: "center", background: "#e0e7ff", gap: 4, height: 74, justifyContent: "space-between", padding: 6, width: 92}  @scenes/layout.tsx:8:3
+    Box {background: "#4338ca", minHeight: 14, minWidth: 14}  @scenes/layout.tsx:5:3
+    Box {background: "#4338ca", height: 40, minHeight: 14, minWidth: 14}  @scenes/layout.tsx:5:3
+    Box {background: "#4338ca", minHeight: 14, minWidth: 14}  @scenes/layout.tsx:5:3
+  Box {background: "#e0e7ff", flexDirection: "column", gap: 4, height: 74, padding: 6, width: 92}  @scenes/layout.tsx:8:3
+    Box {background: "#4338ca", flex: 1, minHeight: 14, minWidth: 14}  @scenes/layout.tsx:5:3
+    Box {alignSelf: "flex-end", background: "#4338ca", flex: 2, minHeight: 14, minWidth: 14}  @scenes/layout.tsx:5:3
+    Box {background: "#4338ca", minHeight: 14, minWidth: 14, width: "50%"}  @scenes/layout.tsx:5:3
+  Box {alignContent: "center", background: "#e0e7ff", flexWrap: "wrap", gap: 4, height: 74, justifyContent: "center", padding: 6, width: 92}  @scenes/layout.tsx:8:3
+    Box {background: "#4338ca", minHeight: 14, minWidth: 14, width: 20}  @scenes/layout.tsx:5:3
+    Box {background: "#4338ca", minHeight: 14, minWidth: 14, width: 20}  @scenes/layout.tsx:5:3
+    Box {background: "#4338ca", minHeight: 14, minWidth: 14, width: 20}  @scenes/layout.tsx:5:3
+    Box {background: "#4338ca", minHeight: 14, minWidth: 14, width: 20}  @scenes/layout.tsx:5:3
+    Box {background: "#4338ca", minHeight: 14, minWidth: 14, width: 20}  @scenes/layout.tsx:5:3
+    Box {background: "#4338ca", minHeight: 14, minWidth: 14, width: 20}  @scenes/layout.tsx:5:3
+  Box {background: "#e0e7ff", gap: 4, height: 74, padding: 6, width: 92}  @scenes/layout.tsx:8:3
+    Box {background: "#4338ca", bottom: "10%", minHeight: 14, minWidth: 14, position: "absolute", right: 6}  @scenes/layout.tsx:5:3
+    Box {aspectRatio: "3 / 2", background: "#4338ca", margin: "auto", minHeight: 14, minWidth: 14, width: 30}  @scenes/layout.tsx:5:3
+  Box {alignItems: "flex-end", background: "#e0e7ff", flexDirection: "row-reverse", gap: 4, height: 74, padding: 6, width: 92}  @scenes/layout.tsx:8:3
+    Box {background: "#4338ca", minHeight: 14, minWidth: 14}  @scenes/layout.tsx:5:3
+    Box {background: "#4338ca", flexGrow: 1, maxWidth: 30, minHeight: 14, minWidth: 14}  @scenes/layout.tsx:5:3
+    Box {background: "#4338ca", marginRight: 10, minHeight: 14, minWidth: 14}  @scenes/layout.tsx:5:3
+  Box {background: "#e0e7ff", gap: 4, height: 74, padding: "10% 20px", width: 92}  @scenes/layout.tsx:8:3
+    Box {background: "#4338ca", flexShrink: 1, minHeight: 14, minWidth: 14, width: 200}  @scenes/layout.tsx:5:3
+    Box {background: "#4338ca", flexShrink: 0, minHeight: 14, minWidth: 14, width: 30}  @scenes/layout.tsx:5:3
+    Box {background: "#4338ca", display: "none", minHeight: 14, minWidth: 14, width: 50}  @scenes/layout.tsx:5:3
+
+frame 320x180
+fill 0 0 320x180  #ffffff
+fill 10 10 92x74  #e0e7ff
+fill 16 40 14x14  #4338ca
+fill 49 27 14x40  #4338ca
+fill 82 40 14x14  #4338ca
+fill 114 10 92x74  #e0e7ff
+fill 120 16 80x14  #4338ca
+fill 186 34 14x26  #4338ca
+fill 120 64 40x14  #4338ca
+fill 218 10 92x74  #e0e7ff
+fill 230 31 20x14  #4338ca
+fill 254 31 20x14  #4338ca
+fill 278 31 20x14  #4338ca
+fill 230 49 20x14  #4338ca
+fill 254 49 20x14  #4338ca
+fill 278 49 20x14  #4338ca
+fill 10 96 92x74  #e0e7ff
+fill 82 149 14x14  #4338ca
+fill 41 123 30x20  #4338ca
+fill 114 96 92x74  #e0e7ff
+fill 186 150 14x14  #4338ca
+fill 152 150 30x14  #4338ca
+fill 124 150 14x14  #4338ca
+fill 218 96 92x74  #e0e7ff
+fill 238 126 18x14  #4338ca
+fill 260 126 30x14  #4338ca

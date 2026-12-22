@@ -1,0 +1,31 @@
+---
+source: crates/oxmotion-render/tests/scenes.rs
+---
+Fill {background: "white", flexDirection: "row", flexWrap: "wrap", padding: 8}  @scenes/transforms.tsx:11:3
+  Box {background: "#c7d2fe", height: 40, margin: 14, width: 60}  @scenes/transforms.tsx:5:3
+    Box {background: "linear-gradient(90deg, #4338ca, #f472b6)", height: 40, transform: "rotate(20deg)", transformOrigin: "center", width: 60}  @scenes/transforms.tsx:6:5
+  Box {background: "#c7d2fe", height: 40, margin: 14, width: 60}  @scenes/transforms.tsx:5:3
+    Box {background: "linear-gradient(90deg, #4338ca, #f472b6)", height: 40, transform: "rotate(20deg)", transformOrigin: "top left", width: 60}  @scenes/transforms.tsx:6:5
+  Box {background: "#c7d2fe", height: 40, margin: 14, width: 60}  @scenes/transforms.tsx:5:3
+    Box {background: "linear-gradient(90deg, #4338ca, #f472b6)", height: 40, transform: "scale(0.5, 1.3)", transformOrigin: "center", width: 60}  @scenes/transforms.tsx:6:5
+  Box {background: "#c7d2fe", height: 40, margin: 14, width: 60}  @scenes/transforms.tsx:5:3
+    Box {background: "linear-gradient(90deg, #4338ca, #f472b6)", height: 40, transform: "translate(25%, -10px) skewX(-20deg)", transformOrigin: "center", width: 60}  @scenes/transforms.tsx:6:5
+  Box {background: "#c7d2fe", height: 40, margin: 14, width: 60}  @scenes/transforms.tsx:5:3
+    Box {background: "linear-gradient(90deg, #4338ca, #f472b6)", height: 40, transform: "skew(10deg, 5deg)", transformOrigin: "0 100%", width: 60}  @scenes/transforms.tsx:6:5
+  Box {background: "#c7d2fe", height: 40, margin: 14, width: 60}  @scenes/transforms.tsx:5:3
+    Box {background: "linear-gradient(90deg, #4338ca, #f472b6)", height: 40, transform: "matrix(0.8, 0.2, -0.3, 0.9, 5, 0)", transformOrigin: "center", width: 60}  @scenes/transforms.tsx:6:5
+
+frame 320x180
+fill 0 0 320x180  #ffffff
+fill 22 22 60x40  #c7d2fe
+fill 22 22 60x40  linear(22 42 to 82 42, #4338ca 0, #f472b6 1)  matrix(0.94 0.34 -0.34 0.94 17.5 -15.25)
+fill 110 22 60x40  #c7d2fe
+fill 110 22 60x40  linear(110 42 to 170 42, #4338ca 0, #f472b6 1)  matrix(0.94 0.34 -0.34 0.94 14.16 -36.3)
+fill 198 22 60x40  #c7d2fe
+fill 198 22 60x40  linear(198 42 to 258 42, #4338ca 0, #f472b6 1)  matrix(0.5 0 0 1.3 114 -12.6)
+fill 22 104 60x40  #c7d2fe
+fill 22 104 60x40  linear(22 124 to 82 124, #4338ca 0, #f472b6 1)  matrix(1 0 -0.36 1 60.13 -10)
+fill 110 104 60x40  #c7d2fe
+fill 110 104 60x40  linear(110 124 to 170 124, #4338ca 0, #f472b6 1)  matrix(1 0.09 0.18 1 -25.39 -9.62)
+fill 198 104 60x40  #c7d2fe
+fill 198 104 60x40  linear(198 124 to 258 124, #4338ca 0, #f472b6 1)  matrix(0.8 0.2 -0.3 0.9 87.8 -33.2)

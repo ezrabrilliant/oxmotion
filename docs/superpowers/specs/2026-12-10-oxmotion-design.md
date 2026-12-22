@@ -244,6 +244,11 @@ Remotion's source code, which isn't OSI-licensed.
   `` `scale(${pop})` ``. Rust parses these strings, with a cache keyed by the string, so a
   value that repeats across frames is parsed once.
 - A bare number means pixels. Strings accept `px`, and `%` wherever flexbox accepts it.
+- `<Fill>` is a column and `<Box>` is a row, like `AbsoluteFill` and a flex container in
+  CSS. Sizes include padding and border (`box-sizing: border-box`). Every element is
+  `position: relative` unless it is `absolute`, so absolute children refer to their parent.
+- A longhand such as `paddingTop` wins over its shorthand, in whatever order they are
+  written.
 - Colours can be hex (3/4/6/8 digits), `rgb()`/`rgba()`, `hsl()`/`hsla()` or CSS colour
   names.
 
@@ -275,7 +280,8 @@ Remotion's source code, which isn't OSI-licensed.
 - **Text:** `parley` handles shaping, line breaking, bidi and mixed `<Span>` styles. Fonts
   come from `loadFont()` and from installed system fonts. **A `fontFamily` that matches
   neither is an error**, never a silent fallback, because a silent fallback makes a video look
-  different on another machine.
+  different on another machine. This includes every name in a list such as
+  `"Inter, sans-serif"`. A `<Text>` without a `fontFamily` uses `sans-serif`.
 - **Display list:** layout produces a flat list of draw operations (fill/stroke a path, draw
   glyphs, draw an image) plus layer pushes and pops (opacity, clip, blur, drop shadow, blend
   mode). It doesn't depend on which backend draws it, and it contains no time.
@@ -288,7 +294,8 @@ Remotion's source code, which isn't OSI-licensed.
   - **CPU: `vello_cpu` 0.5.** During export, each worker draws its frame single-threaded,
     because parallelism comes from rendering many frames at once. `oxmotion still` and the
     CPU preview fallback enable vello_cpu's `multithreading` feature so one frame uses every
-    core.
+    core. vello_cpu 0.5 can't filter on several threads, so frames with a blur or a blurred
+    shadow use one.
   - **GPU: `vello_gpu` 0.5** on native wgpu 30: DirectX 12 or Vulkan on Windows, Metal on
     macOS, Vulkan on Linux. **The `webgl` feature stays off.**
 - Layers that vello provides: clip, blend modes, opacity, Gaussian blur, drop shadow.
@@ -296,6 +303,7 @@ Remotion's source code, which isn't OSI-licensed.
   (`brightness`, `grayscale`, `hue-rotate`, …).
 - Output is premultiplied RGBA8. Before encoding to H.264, frames are composited over opaque
   black.
+- **Limits of vello_cpu 0.5:** blurs are capped at a standard deviation of 600 frame pixels, and drop shadows thousands of pixels away aren't drawn in the right place. Plan 1b lists the details.
 
 ---
 
@@ -580,8 +588,9 @@ pixel blob.
   scene lists the frames to check.
 - **CPU is the reference.** vello_cpu output is compared with committed PNGs in
   `tests/snapshots/`.
-  - The comparison is exact on Linux x86-64 (CI). On Windows and macOS (ARM) it allows ±1
-    per channel, because different SIMD paths may round differently.
+  - The comparison is exact on x86-64 (Linux and Windows). On other processors, such as
+    macOS on ARM, it allows ±1 per channel, because their SIMD instructions may round
+    differently.
   - If vello_cpu turns out to produce identical pixels on every platform, the tolerance is
     removed.
 - Tests use only the fonts bundled in `tests/fonts/` (OFL-licensed), with system fonts
@@ -766,8 +775,10 @@ Each milestone gets its own implementation plan. The first plan covers milestone
 | `rquickjs` | 0.15.0 | `Runtime` is `Send` only with `parallel`; memory limit doesn't work with custom allocators |
 | `oxc` | 0.162.0 | automatic JSX runtime with `importSource`, source maps |
 | `oxc_resolver` | 11.25.0 | Node-style resolution for npm imports |
-| `taffy` | 0.16.1 | flexbox layout |
+| `taffy` | 0.17.0 | flexbox layout |
 | `parley` | 0.14.0 | text layout and shaping |
+| `color` | 0.3.3 | CSS colour parsing; vello and parley use it too |
+| `png` | 0.18 | writes stills |
 | `usvg` | 0.51.0 | SVG parsing |
 | `image` | 0.25.10 | PNG, JPEG, WebP decoding |
 | `notify`, `notify-debouncer-full` | 9.0.0, 0.8.0 | file watching |

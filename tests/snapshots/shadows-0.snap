@@ -1,0 +1,27 @@
+---
+source: crates/oxmotion-render/tests/scenes.rs
+---
+Fill {alignContent: "space-between", background: "#cbd5e1", flexDirection: "row", flexWrap: "wrap", gap: 35, padding: 20}  @scenes/shadows.tsx:9:3
+  Box {background: "white", boxShadow: "0 8px 24px #7c5cff", height: 50, width: 70}  @scenes/shadows.tsx:5:3
+  Box {background: "white", borderRadius: 12, boxShadow: "6px 6px 0 black", height: 50, width: 70}  @scenes/shadows.tsx:5:3
+  Box {background: "white", borderRadius: 10, boxShadow: "0 0 0 6px #7c5cff, 0 0 12px 10px gold", height: 50, width: 70}  @scenes/shadows.tsx:5:3
+  Box {background: "#ffffff80", borderRadius: "25px 0 25px 0", boxShadow: "0 0 16px black", height: 50, width: 70}  @scenes/shadows.tsx:5:3
+  Box {background: "white", boxShadow: "0 14px 10px -8px black", height: 50, width: 70}  @scenes/shadows.tsx:5:3
+  Box {background: "white", borderRadius: "50%", boxShadow: "4px 4px 8px red, -4px -4px 8px blue", height: 50, width: 70}  @scenes/shadows.tsx:5:3
+
+frame 320x180
+fill 0 0 320x180  #cbd5e1
+shadow 20 28 70x50  blur=12  #7c5cff  outside 20 20 70x50
+fill 20 20 70x50  #ffffff
+shadow 131 26 70x50 r=12  blur=0  #000000  outside 125 20 70x50 r=12
+fill 125 20 70x50 r=12  #ffffff
+shadow 220 10 90x70 r=20  blur=6  #ffd700  outside 230 20 70x50 r=10
+shadow 224 14 82x62 r=16  blur=0  #7c5cff  outside 230 20 70x50 r=10
+fill 230 20 70x50 r=10  #ffffff
+shadow 20 110 70x50 r=[25/25 0/0 25/25 0/0]  blur=8  #000000  outside 20 110 70x50 r=[25/25 0/0 25/25 0/0]
+fill 20 110 70x50 r=[25/25 0/0 25/25 0/0]  #ffffff80
+shadow 133 132 54x34  blur=5  #000000  outside 125 110 70x50
+fill 125 110 70x50  #ffffff
+shadow 226 106 70x50 r=[35/25 35/25 35/25 35/25]  blur=4  #0000ff  outside 230 110 70x50 r=[35/25 35/25 35/25 35/25]
+shadow 234 114 70x50 r=[35/25 35/25 35/25 35/25]  blur=4  #ff0000  outside 230 110 70x50 r=[35/25 35/25 35/25 35/25]
+fill 230 110 70x50 r=[35/25 35/25 35/25 35/25]  #ffffff

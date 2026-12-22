@@ -1,0 +1,17 @@
+---
+source: crates/oxmotion-render/tests/scenes.rs
+---
+Fill {alignItems: "center", background: "#0f172a", gap: 14, justifyContent: "center"}  @scenes/animation.tsx:22:5
+  Text {color: "white", fontFamily: "Quicksand", fontSize: 48, fontWeight: 700, opacity: 1, transform: "scale(1.000)"}  @scenes/animation.tsx:23:7
+    "frame "
+    "40"
+  Box {background: "#f472b6", borderRadius: 999, padding: "6px 14px", transform: "translateX(0.00px)"}  @scenes/animation.tsx:11:5
+    Text {color: "white", fontFamily: "Quicksand", fontSize: 16}  @scenes/animation.tsx:12:7
+      "local frame "
+      "30"
+
+frame 320x180
+fill 0 0 320x180  #0f172a
+text "frame 40"  x=52 y=85  size=48  #ffffff
+fill 93 111 134x32 r=16  #f472b6
+text "local frame 30"  x=107 y=133  size=16  #ffffff

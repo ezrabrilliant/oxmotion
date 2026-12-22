@@ -1,0 +1,62 @@
+---
+source: crates/oxmotion-render/tests/scenes.rs
+---
+Fill {background: "white", flexDirection: "row", flexWrap: "wrap", gap: "12px 24px", padding: 12}  @scenes/effects.tsx:18:3
+  Box {background: "#fde68a", height: 72, opacity: 0.5, width: 72}  @scenes/effects.tsx:12:3
+    Box {background: "#ef4444", height: 40, left: 8, position: "absolute", top: 8, width: 40}  @scenes/effects.tsx:6:5
+    Box {background: "#3b82f6", height: 40, left: 24, position: "absolute", top: 24, width: 40}  @scenes/effects.tsx:7:5
+  Box {background: "#fde68a", filter: "blur(4px)", height: 72, width: 72}  @scenes/effects.tsx:12:3
+    Box {background: "#ef4444", height: 40, left: 8, position: "absolute", top: 8, width: 40}  @scenes/effects.tsx:6:5
+    Box {background: "#3b82f6", height: 40, left: 24, position: "absolute", top: 24, width: 40}  @scenes/effects.tsx:7:5
+  Box {background: "none", filter: "drop-shadow(4px 6px 6px black)", height: 72, width: 72}  @scenes/effects.tsx:12:3
+    Box {background: "#ef4444", height: 40, left: 8, position: "absolute", top: 8, width: 40}  @scenes/effects.tsx:6:5
+    Box {background: "#3b82f6", height: 40, left: 24, position: "absolute", top: 24, width: 40}  @scenes/effects.tsx:7:5
+  Box {background: "#fde68a", border: "3px solid black", borderRadius: 24, height: 72, overflow: "hidden", width: 72}  @scenes/effects.tsx:12:3
+    Box {background: "#ef4444", height: 40, left: 8, position: "absolute", top: 8, width: 40}  @scenes/effects.tsx:6:5
+    Box {background: "#3b82f6", height: 40, left: 24, position: "absolute", top: 24, width: 40}  @scenes/effects.tsx:7:5
+  Box {background: "#fde68a", borderRadius: 36, height: 72, overflow: "hidden", width: 72}  @scenes/effects.tsx:23:5
+    Box {filter: "blur(6px)", inset: -10, position: "absolute"}  @scenes/effects.tsx:24:7
+      Box {background: "#ef4444", height: 40, left: 8, position: "absolute", top: 8, width: 40}  @scenes/effects.tsx:6:5
+      Box {background: "#3b82f6", height: 40, left: 24, position: "absolute", top: 24, width: 40}  @scenes/effects.tsx:7:5
+  Box {background: "#fde68a", filter: "blur(1px) drop-shadow(0 0 4px red)", height: 72, opacity: 0.8, transform: "scale(0.8)", width: 72}  @scenes/effects.tsx:12:3
+    Box {background: "#ef4444", height: 40, left: 8, position: "absolute", top: 8, width: 40}  @scenes/effects.tsx:6:5
+    Box {background: "#3b82f6", height: 40, left: 24, position: "absolute", top: 24, width: 40}  @scenes/effects.tsx:7:5
+
+frame 320x180
+fill 0 0 320x180  #ffffff
+push group opacity=0.5
+  fill 12 12 72x72  #fde68a
+  fill 20 20 40x40  #ef4444
+  fill 36 36 40x40  #3b82f6
+pop
+push blur 4
+  fill 108 12 72x72  #fde68a
+  fill 116 20 40x40  #ef4444
+  fill 132 36 40x40  #3b82f6
+pop
+push drop-shadow 4 6  blur=6  #000000
+  fill 212 20 40x40  #ef4444
+  fill 228 36 40x40  #3b82f6
+pop
+fill 12 96 72x72 r=24  #fde68a
+fill ring(12 96 72x72 r=24 minus 15 99 66x66 r=21)  #000000
+push clip 15 99 66x66 r=21
+  fill 23 107 40x40  #ef4444
+  fill 39 123 40x40  #3b82f6
+pop
+fill 108 96 72x72 r=36  #fde68a
+push clip 108 96 72x72 r=36
+  push blur 6
+    fill 106 94 40x40  #ef4444
+    fill 122 110 40x40  #3b82f6
+  pop
+pop
+push group opacity=0.8  matrix(0.8 0 0 0.8 48 26.4)
+  push drop-shadow 0 0  blur=4  #ff0000  matrix(0.8 0 0 0.8 48 26.4)
+    push blur 1  matrix(0.8 0 0 0.8 48 26.4)
+      fill 204 96 72x72  #fde68a  matrix(0.8 0 0 0.8 48 26.4)
+      fill 212 104 40x40  #ef4444  matrix(0.8 0 0 0.8 48 26.4)
+      fill 228 120 40x40  #3b82f6  matrix(0.8 0 0 0.8 48 26.4)
+    pop
+  pop
+pop

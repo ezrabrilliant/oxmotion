@@ -1,0 +1,10 @@
+---
+source: crates/oxmotion-render/tests/scenes.rs
+---
+Fill {alignItems: "center", background: "#0f172a", gap: 14, justifyContent: "center"}  @scenes/animation.tsx:22:5
+  Text {color: "white", fontFamily: "Quicksand", fontSize: 48, fontWeight: 700, opacity: 0, transform: "scale(0.000)"}  @scenes/animation.tsx:23:7
+    "frame "
+    "0"
+
+frame 320x180
+fill 0 0 320x180  #0f172a

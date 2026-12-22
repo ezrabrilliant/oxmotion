@@ -1,0 +1,47 @@
+---
+source: crates/oxmotion-render/tests/scenes.rs
+---
+Fill {background: "white", flexDirection: "row", flexWrap: "wrap", gap: 14, padding: 14}  @scenes/borders.tsx:9:3
+  Box {background: "#e0e7ff", border: "4px solid #4338ca", borderRadius: 16, height: 68, width: 88}  @scenes/borders.tsx:5:3
+  Box {background: "#e0e7ff", border: "2px solid black", borderRadius: "50%", height: 68, width: 88}  @scenes/borders.tsx:5:3
+  Box {background: "#e0e7ff", borderLeft: "10px solid #f472b6", borderRadius: "30px 0 30px 10px / 20px", height: 68, width: 88}  @scenes/borders.tsx:5:3
+  Box {background: "#e0e7ff", borderColor: "red green blue orange", borderWidth: "12px 6px", height: 68, width: 88}  @scenes/borders.tsx:5:3
+  Box {background: "#e0e7ff", borderColor: "red green blue orange", borderRadius: 30, borderWidth: 10, height: 68, width: 88}  @scenes/borders.tsx:5:3
+  Box {background: "#e0e7ff", border: "6px solid #00000040", borderRadius: 999, height: 68, width: 88}  @scenes/borders.tsx:5:3
+
+frame 320x180
+fill 0 0 320x180  #ffffff
+fill 14 14 88x68 r=16  #e0e7ff
+fill ring(14 14 88x68 r=16 minus 18 18 80x60 r=12)  #4338ca
+fill 116 14 88x68 r=[44/34 44/34 44/34 44/34]  #e0e7ff
+fill ring(116 14 88x68 r=[44/34 44/34 44/34 44/34] minus 118 16 84x64 r=[42/32 42/32 42/32 42/32])  #000000
+fill 218 14 88x68 r=[30/20 0/0 30/20 10/20]  #e0e7ff
+fill ring(218 14 88x68 r=[30/20 0/0 30/20 10/20] minus 228 14 78x68 r=[20/20 0/0 30/20 0/0])  #f472b6
+fill 14 97 88x68  #e0e7ff
+push clip polygon(14 97, 102 97, 96 109, 58 131, 20 109)
+  fill ring(14 97 88x68 minus 20 109 76x44)  #ff0000
+pop
+push clip polygon(102 97, 102 165, 96 153, 58 131, 96 109)
+  fill ring(14 97 88x68 minus 20 109 76x44)  #008000
+pop
+push clip polygon(102 165, 14 165, 20 153, 58 131, 96 153)
+  fill ring(14 97 88x68 minus 20 109 76x44)  #0000ff
+pop
+push clip polygon(14 165, 14 97, 20 109, 58 131, 20 153)
+  fill ring(14 97 88x68 minus 20 109 76x44)  #ffa500
+pop
+fill 116 97 88x68 r=30  #e0e7ff
+push clip polygon(116 97, 204 97, 174 127, 160 131, 146 127)
+  fill ring(116 97 88x68 r=30 minus 126 107 68x48 r=20)  #ff0000
+pop
+push clip polygon(204 97, 204 165, 174 135, 160 131, 174 127)
+  fill ring(116 97 88x68 r=30 minus 126 107 68x48 r=20)  #008000
+pop
+push clip polygon(204 165, 116 165, 146 135, 160 131, 174 135)
+  fill ring(116 97 88x68 r=30 minus 126 107 68x48 r=20)  #0000ff
+pop
+push clip polygon(116 165, 116 97, 146 127, 160 131, 146 135)
+  fill ring(116 97 88x68 r=30 minus 126 107 68x48 r=20)  #ffa500
+pop
+fill 218 97 88x68 r=34  #e0e7ff
+fill ring(218 97 88x68 r=34 minus 224 103 76x56 r=28)  #00000040

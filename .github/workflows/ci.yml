@@ -32,3 +32,10 @@ jobs:
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace --locked
+      # What the scene tests drew when it differs from tests/snapshots/.
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: snapshots-${{ matrix.os }}
+          path: target/snapshots/
+          if-no-files-found: ignore

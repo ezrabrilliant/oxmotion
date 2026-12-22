@@ -1,0 +1,6 @@
+# Settings for one machine, such as build.target-dir, go in .cargo/local.toml, which git
+# ignores.
+include = [{ path = "local.toml", optional = true }]
+
+[alias]
+xtask = "run --package xtask --"
