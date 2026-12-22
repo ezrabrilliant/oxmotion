@@ -16,6 +16,11 @@ impl ValueError {
     }
 }
 
+/// The largest absolute value a number in a style can have. Styles are stored as `f32`,
+/// and text layout panics when its sums of them overflow to infinity, so the limit is far
+/// below what an `f32` holds, and far above any size in a video.
+pub(crate) const MAX_NUMBER: f64 = 1e9;
+
 /// A length in pixels, or a fraction of some size that layout decides.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Length {
@@ -203,15 +208,15 @@ impl<'a> Parser<'a> {
         end
     }
 
-    /// A number and its unit: `("12px")` is `(12.0, "px")`. The number must be finite as
-    /// an `f32`, and something must separate it from what follows. Consumes nothing on
+    /// A number and its unit: `("12px")` is `(12.0, "px")`. The number must be at most
+    /// [`MAX_NUMBER`] in either direction, and something must separate it from what follows. Consumes nothing on
     /// `None`.
     fn dimension(&mut self) -> Option<(f64, &'a str)> {
         let rest = self.rest();
         let end = Self::number_length(rest);
         let number: f64 = rest[..end].parse().ok()?;
-        // Too large a number parses as, or is later cast to, infinity.
-        if !(number as f32).is_finite() {
+        // Too large a number to parse is infinity here.
+        if number.abs() > MAX_NUMBER {
             return None;
         }
         let unit = &rest[end..];
@@ -439,7 +444,7 @@ mod tests {
     }
 
     #[test]
-    fn numbers_must_be_finite() {
+    fn numbers_that_overflow_are_rejected() {
         for text in ["1e999px", "1e39px", "-1e39px"] {
             assert_eq!(
                 error(parse(text, Parser::px)),
@@ -450,6 +455,18 @@ mod tests {
         assert!(parse("1e999", Parser::number).is_err());
         assert!(parse("1e39", Parser::number_or_percent).is_err());
         assert!(parse("1e999deg", Parser::angle).is_err());
+    }
+
+    #[test]
+    fn numbers_beyond_a_billion_are_rejected_with_any_unit() {
+        assert_eq!(parse("1e9px", Parser::px), Ok(1e9));
+        assert_eq!(parse("-1e9", Parser::number), Ok(-1e9));
+        assert!(parse("2e9px", Parser::px).is_err());
+        assert!(parse("-2e9px", Parser::length).is_err());
+        assert!(parse("2e9%", Parser::length).is_err());
+        assert!(parse("2e9", Parser::number).is_err());
+        assert!(parse("2e9%", Parser::number_or_percent).is_err());
+        assert!(parse("2e9deg", Parser::angle).is_err());
     }
 
     #[test]

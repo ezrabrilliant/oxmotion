@@ -21,11 +21,15 @@ pub trait Rasterizer {
 /// or higher than 65532 pixels, and a filter needs a larger one than the frame.
 const MAX_SIDE: u16 = 65_000;
 
+/// The most pixels a frame can have: 16384x16384, which takes 1 GiB.
+const MAX_AREA: u64 = 16_384 * 16_384;
+
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum RasterError {
     #[error(
-        "a frame of {width}x{height} pixels can't be drawn; each side must be from 1 to {}",
-        MAX_SIDE
+        "a frame of {width}x{height} pixels can't be drawn; each side must be from 1 to {}, and the area at most {} pixels (16384x16384)",
+        MAX_SIDE,
+        MAX_AREA
     )]
     FrameSize { width: u32, height: u32 },
 

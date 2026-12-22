@@ -9,6 +9,6 @@ mod transform;
 
 pub(crate) use background::{Background, background};
 pub(crate) use filter::filters;
-pub(crate) use parser::{Length, Parser, Position, ValueError, parse};
+pub(crate) use parser::{Length, MAX_NUMBER, Parser, Position, ValueError, parse};
 pub(crate) use shadow::{BoxShadow, box_shadows};
 pub(crate) use transform::{TransformList, transform_list};

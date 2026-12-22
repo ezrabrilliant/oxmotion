@@ -241,8 +241,9 @@ Remotion's source code, which isn't OSI-licensed.
 ### 4.6 Styles
 
 - `style` takes CSS syntax: `"0 8px 24px #7c5cff80"`, `"linear-gradient(135deg, …)"`,
-  `` `scale(${pop})` ``. Rust parses these strings, with a cache keyed by the string, so a
-  value that repeats across frames is parsed once.
+  `` `scale(${pop})` ``. Rust parses these strings. For `background`, `boxShadow`,
+  `transform` and `filter` it keeps a cache keyed by the string, so a value that repeats
+  across frames is parsed once. Short values are cheap to parse, so they aren't cached.
 - A bare number means pixels. Strings accept `px`, and `%` wherever flexbox accepts it.
 - `<Fill>` is a column and `<Box>` is a row, like `AbsoluteFill` and a flex container in
   CSS. Sizes include padding and border (`box-sizing: border-box`). Every element is
@@ -273,8 +274,9 @@ Remotion's source code, which isn't OSI-licensed.
 
 ## 5. Scene: styles, layout and text (`oxmotion-scene`)
 
-- **Style resolution:** CSS strings are parsed into typed values, using a per-worker
-  cache keyed by the string.
+- **Style resolution:** CSS strings are parsed into typed values. The strings that can be
+  long (`background`, `boxShadow`, `transform` and `filter`) have a per-worker cache keyed
+  by the string.
 - **Layout:** `taffy` provides flexbox and absolute positioning. Every native element is a
   taffy node, and `<Text>` nodes are measured by parley during layout.
 - **Text:** `parley` handles shaping, line breaking, bidi and mixed `<Span>` styles. Fonts

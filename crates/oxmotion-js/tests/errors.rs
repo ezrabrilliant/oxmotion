@@ -263,8 +263,8 @@ fn bad_style_values_and_unknown_props_become_warnings() {
     assert_eq!(
         messages,
         [
-            "style.opacity on <Box> is NaN, so it was skipped @src/Main.tsx:2:27",
-            "style.color on <Box> must be a string or a number, got true @src/Main.tsx:2:27",
+            "<Box> style.opacity: the value is NaN, so it was skipped @src/Main.tsx:2:27",
+            "<Box> style.color: must be a string or a number, got true @src/Main.tsx:2:27",
             "<Box> doesn't support the prop \"src\", so it has no effect @src/Main.tsx:2:27",
         ]
     );

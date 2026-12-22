@@ -1,4 +1,4 @@
-use oxmotion_core::{FontRegistration, FontSlant, SourceLocation};
+use oxmotion_core::{ElementKind, FontRegistration, FontSlant, SourceLocation};
 use parley::fontique::{Blob, Collection, CollectionOptions, FontInfoOverride, SourceCache};
 use parley::{FontContext, FontFamilyName, FontStyle, FontWeight};
 
@@ -71,6 +71,7 @@ impl FontLibrary {
     pub(crate) fn check(
         &mut self,
         list: &str,
+        element: ElementKind,
         source: Option<&SourceLocation>,
     ) -> Result<(), SceneError> {
         let names: Result<Vec<_>, _> = FontFamilyName::parse_css_list(list).collect();
@@ -79,6 +80,7 @@ impl FontLibrary {
             .filter(|names| !names.is_empty())
             .ok_or_else(|| SceneError::InvalidFontFamily {
                 list: list.to_string(),
+                element,
                 source_location: source.cloned(),
             })?;
         for name in names {
@@ -95,6 +97,7 @@ impl FontLibrary {
             if !found {
                 return Err(SceneError::FontNotFound {
                     family,
+                    element,
                     available: self.available(),
                     source_location: source.cloned(),
                 });
@@ -141,7 +144,9 @@ mod tests {
         fonts
             .register(&test_font("Other Font"), test_font_bytes())
             .unwrap();
-        fonts.check(list, None).map_err(|e| e.to_string())
+        fonts
+            .check(list, ElementKind::Text, None)
+            .map_err(|e| e.to_string())
     }
 
     #[test]
@@ -152,7 +157,9 @@ mod tests {
         // The name inside the file doesn't count.
         assert_eq!(
             check("Quicksand"),
-            Err("there is no font family \"Quicksand\"; available: Test, Other Font".into())
+            Err(
+                "<Text>: there is no font family \"Quicksand\"; available: Test, Other Font".into()
+            )
         );
     }
 
@@ -160,15 +167,18 @@ mod tests {
     fn every_family_in_a_list_must_exist() {
         assert_eq!(
             check("Test, Missing"),
-            Err("there is no font family \"Missing\"; available: Test, Other Font".into())
+            Err("<Text>: there is no font family \"Missing\"; available: Test, Other Font".into())
         );
         assert_eq!(
             check("sans-serif"),
-            Err("there is no font family \"sans-serif\"; available: Test, Other Font".into())
+            Err(
+                "<Text>: there is no font family \"sans-serif\"; available: Test, Other Font"
+                    .into()
+            )
         );
         assert_eq!(
             check("Test,,"),
-            Err("\"Test,,\" isn't a valid fontFamily; write names like \"Inter\" or \"Inter, sans-serif\"".into())
+            Err("<Text>: \"Test,,\" isn't a valid fontFamily; write names like \"Inter\" or \"Inter, sans-serif\"".into())
         );
     }
 
@@ -179,8 +189,10 @@ mod tests {
             .register(&test_font("test"), test_font_bytes())
             .unwrap();
         assert_eq!(
-            fonts.check("Missing", None).map_err(|e| e.to_string()),
-            Err("there is no font family \"Missing\"; available: Test".into())
+            fonts
+                .check("Missing", ElementKind::Text, None)
+                .map_err(|e| e.to_string()),
+            Err("<Text>: there is no font family \"Missing\"; available: Test".into())
         );
     }
 

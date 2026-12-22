@@ -11,7 +11,7 @@ use oxmotion_core::{
 use taffy::prelude::{auto, length, percent};
 
 use crate::css::{
-    Background, BoxShadow, Length, Parser, Position, TransformList, ValueError, parse,
+    Background, BoxShadow, Length, MAX_NUMBER, Parser, Position, TransformList, ValueError, parse,
 };
 use properties::{AppliesTo, PROPERTIES};
 
@@ -227,10 +227,10 @@ impl StyleResolver {
     }
 }
 
-/// A bare number that would become infinity in the style, which stores `f32`s.
+/// A bare number beyond [`MAX_NUMBER`].
 fn too_large(value: &StyleValue) -> Option<f64> {
     match value {
-        StyleValue::Number(n) if !(*n as f32).is_finite() => Some(*n),
+        StyleValue::Number(n) if n.abs() > MAX_NUMBER => Some(*n),
         _ => None,
     }
 }
@@ -736,9 +736,10 @@ mod tests {
     }
 
     #[test]
-    fn numbers_too_large_for_f32_are_warnings_and_change_nothing() {
+    fn numbers_beyond_a_billion_are_warnings_and_change_nothing() {
+        resolve(ElementKind::Box, &[("width", number(1e9))]);
         for (kind, name, value) in [
-            (ElementKind::Box, "padding", 1e39),
+            (ElementKind::Box, "padding", 2e9),
             (ElementKind::Text, "fontSize", -1e39),
         ] {
             let mut warnings = Vec::new();

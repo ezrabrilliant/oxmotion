@@ -9,7 +9,7 @@ use vello_cpu::{Glyph, PixmapMut, RenderContext, RenderSettings, Resources};
 use crate::convert::{
     affine, blend, color, filter, font, gradient, outline, rect, rounded, without,
 };
-use crate::{MAX_SIDE, RasterError, Rasterizer};
+use crate::{MAX_AREA, MAX_SIDE, RasterError, Rasterizer};
 
 /// Limits the area of vello's bitmap for a filter to that of the bitmap around it, with
 /// this many pixels added to both the width and the height.
@@ -23,7 +23,8 @@ use crate::{MAX_SIDE, RasterError, Rasterizer};
 ///
 /// In a frame of 1920x1080, a release build then takes up to 0.7 seconds for a blur or
 /// shadow that is zoomed in. The slowest filter is a far shadow that is only blurred by a
-/// pixel or two, with 1.2 seconds.
+/// pixel or two, with 1.2 seconds. These times are for a single filter; those of nested
+/// filters add up.
 const MAX_FILTER_REACH: f64 = 3600.0;
 
 /// The widest bitmap vello_cpu 0.5 can draw. It could be a little higher than wide.
@@ -68,16 +69,7 @@ impl CpuRasterizer {
 
 impl Rasterizer for CpuRasterizer {
     fn render(&mut self, list: &DisplayList) -> Result<FrameBuffer, RasterError> {
-        let side = |pixels: u32| {
-            let pixels = u16::try_from(pixels).ok()?;
-            (1..=MAX_SIDE).contains(&pixels).then_some(pixels)
-        };
-        let (Some(width), Some(height)) = (side(list.width), side(list.height)) else {
-            return Err(RasterError::FrameSize {
-                width: list.width,
-                height: list.height,
-            });
-        };
+        let (width, height) = frame_size(list.width, list.height)?;
         let threads = if list.items.iter().any(needs_filter) {
             0
         } else {
@@ -104,6 +96,19 @@ impl Rasterizer for CpuRasterizer {
         context.render(target, &mut self.resources);
         self.context = Some(context);
         Ok(frame)
+    }
+}
+
+/// The sides of a frame as vello takes them, if a frame of this size can be drawn.
+fn frame_size(width: u32, height: u32) -> Result<(u16, u16), RasterError> {
+    let side = |pixels: u32| {
+        let pixels = u16::try_from(pixels).ok()?;
+        (1..=MAX_SIDE).contains(&pixels).then_some(pixels)
+    };
+    let fits = u64::from(width) * u64::from(height) <= MAX_AREA;
+    match (side(width), side(height)) {
+        (Some(width), Some(height)) if fits => Ok((width, height)),
+        _ => Err(RasterError::FrameSize { width, height }),
     }
 }
 
@@ -452,7 +457,26 @@ mod tests {
             };
             let error = CpuRasterizer::new(0).render(&list).unwrap_err();
             assert_eq!(error, RasterError::FrameSize { width, height });
-            assert!(error.to_string().ends_with("from 1 to 65000"), "{error}");
+            assert_eq!(
+                error.to_string(),
+                format!(
+                    "a frame of {width}x{height} pixels can't be drawn; each side must be from 1 to 65000, and the area at most 268435456 pixels (16384x16384)"
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn the_area_of_a_frame_is_limited_too() {
+        // The check alone, because a frame this large takes a gigabyte.
+        for (width, height) in [(16_384, 16_384), (65_000, 1), (65_000, 4_129)] {
+            assert!(frame_size(width, height).is_ok(), "{width}x{height}");
+        }
+        for (width, height) in [(16_384, 16_385), (20_000, 20_000), (65_000, 65_000)] {
+            assert_eq!(
+                frame_size(width, height),
+                Err(RasterError::FrameSize { width, height })
+            );
         }
     }
 

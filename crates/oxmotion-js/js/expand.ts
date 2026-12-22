@@ -245,9 +245,9 @@ function normalizeStyle(style: unknown, kind: string, source: Source | null): Re
     } else if (typeof value === "number" && Number.isFinite(value)) {
       out[key] = value;
     } else if (typeof value === "number") {
-      warn(`style.${key} on <${kind}> is ${value}, so it was skipped`, source);
+      warn(`<${kind}> style.${key}: the value is ${value}, so it was skipped`, source);
     } else {
-      warn(`style.${key} on <${kind}> must be a string or a number, got ${describe(value)}`, source);
+      warn(`<${kind}> style.${key}: must be a string or a number, got ${describe(value)}`, source);
     }
   }
   return out;

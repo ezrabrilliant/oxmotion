@@ -94,6 +94,30 @@ fill ring(0 0 100x50 r=8 minus 2 2 96x46 r=6)  #000000
     }
 
     #[test]
+    fn huge_numbers_are_warnings_and_never_reach_text_layout() {
+        let scene = SceneBuilder::new(test_fonts())
+            .build(
+                &tree(
+                    r#"[
+                        {"kind":"Text","parent":null,"style":{"fontFamily":"Test","borderWidth":3e38,"paddingLeft":"2e9px"}},
+                        {"kind":"Run","parent":0,"text":"x"}
+                    ]"#,
+                ),
+                200,
+                100,
+            )
+            .unwrap();
+        let messages: Vec<&str> = scene.warnings.iter().map(|w| w.message.as_str()).collect();
+        assert_eq!(
+            messages,
+            [
+                "<Text> style.paddingLeft: expected a length such as 12px or 50%, found \"2e9px\" (character 1)",
+                "<Text> style.borderWidth: 300000000000000000000000000000000000000 is too large",
+            ]
+        );
+    }
+
+    #[test]
     fn invisible_parts_are_left_out() {
         assert_eq!(single(r#""borderRadius":4"#), "");
         assert_eq!(single(r#""background":"transparent""#), "");

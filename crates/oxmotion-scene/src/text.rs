@@ -79,7 +79,7 @@ impl TextEngine {
         for (_, (node, style)) in elements().skip(index) {
             let family = &style.text.family;
             if node.text.is_none() && !self.checked.contains(family) {
-                self.fonts.check(family, node.source.as_ref())?;
+                self.fonts.check(family, node.kind, node.source.as_ref())?;
                 self.checked.insert(family.clone());
             }
         }
@@ -463,7 +463,23 @@ mod tests {
         .unwrap();
         assert_eq!(
             error.to_string(),
-            "src/A.tsx:4:9: there is no font family \"Tset\"; available: Test"
+            "src/A.tsx:4:9: <Span>: there is no font family \"Tset\"; available: Test"
+        );
+    }
+
+    #[test]
+    fn an_invalid_family_list_names_the_element() {
+        let error = paragraph(
+            r#"[
+                {"kind":"Text","parent":null,"style":{"fontFamily":"Test,,"},
+                 "source":{"file":"src/A.tsx","line":4,"column":9}}
+            ]"#,
+        )
+        .err()
+        .unwrap();
+        assert_eq!(
+            error.to_string(),
+            "src/A.tsx:4:9: <Text>: \"Test,,\" isn't a valid fontFamily; write names like \"Inter\" or \"Inter, sans-serif\""
         );
     }
 

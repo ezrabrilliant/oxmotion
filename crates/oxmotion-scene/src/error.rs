@@ -1,4 +1,4 @@
-use oxmotion_core::{SourceLocation, TreeError};
+use oxmotion_core::{ElementKind, SourceLocation, TreeError};
 
 /// Why a frame can't be laid out. Problems that only change how a frame looks are
 /// warnings instead.
@@ -8,23 +8,25 @@ pub enum SceneError {
     InvalidTree(#[from] TreeError),
 
     #[error(
-        "{}there is no font family \"{family}\"; {}",
+        "{}<{element:?}>: there is no font family \"{family}\"; {}",
         prefix(source_location.as_ref()),
         list_families(available)
     )]
     FontNotFound {
         family: String,
+        element: ElementKind,
         /// Fonts from `loadFont()` first, then the installed ones.
         available: Vec<String>,
         source_location: Option<SourceLocation>,
     },
 
     #[error(
-        "{}\"{list}\" isn't a valid fontFamily; write names like \"Inter\" or \"Inter, sans-serif\"",
+        "{}<{element:?}>: \"{list}\" isn't a valid fontFamily; write names like \"Inter\" or \"Inter, sans-serif\"",
         prefix(source_location.as_ref())
     )]
     InvalidFontFamily {
         list: String,
+        element: ElementKind,
         source_location: Option<SourceLocation>,
     },
 
@@ -66,6 +68,7 @@ mod tests {
     fn not_found(available: &[&str]) -> String {
         SceneError::FontNotFound {
             family: "Intre".into(),
+            element: ElementKind::Text,
             available: available.iter().map(|s| (*s).to_string()).collect(),
             source_location: Some(SourceLocation {
                 file: "src/Intro.tsx".into(),
@@ -80,11 +83,11 @@ mod tests {
     fn missing_fonts_list_what_is_available() {
         assert_eq!(
             not_found(&["Inter", "Arial"]),
-            "src/Intro.tsx:12:7: there is no font family \"Intre\"; available: Inter, Arial"
+            "src/Intro.tsx:12:7: <Text>: there is no font family \"Intre\"; available: Inter, Arial"
         );
         assert_eq!(
             not_found(&[]),
-            "src/Intro.tsx:12:7: there is no font family \"Intre\"; no fonts are available, so load one with loadFont()"
+            "src/Intro.tsx:12:7: <Text>: there is no font family \"Intre\"; no fonts are available, so load one with loadFont()"
         );
         assert!(not_found(&["A"; 32]).ends_with("A, A and 2 more"));
     }

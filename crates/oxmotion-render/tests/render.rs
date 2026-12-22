@@ -124,7 +124,7 @@ fn an_unknown_family_names_the_frame_and_the_element() {
             "import { Text } from \"oxmotion\";\n\
              export const Main = () => (\n  <Text style={{ fontFamily: \"Intre\" }}>Hi</Text>\n);\n"
         ),
-        "frame 3: src/Main.tsx:3:3: there is no font family \"Intre\"; no fonts are available, so load one with loadFont()"
+        "frame 3: src/Main.tsx:3:3: <Text>: there is no font family \"Intre\"; no fonts are available, so load one with loadFont()"
     );
 }
 
