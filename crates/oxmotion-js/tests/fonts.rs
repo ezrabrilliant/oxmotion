@@ -65,6 +65,18 @@ fn a_project_without_fonts_has_none() {
 }
 
 #[test]
+fn numeric_and_normal_weights_are_recorded() {
+    let fonts = fonts_of(
+        "import { loadFont } from \"oxmotion\";\n\
+         loadFont({ family: \"Inter\", src: \"a.ttf\", weight: 300 });\n\
+         loadFont({ family: \"Inter\", src: \"b.ttf\", weight: \"normal\" });\n",
+    )
+    .unwrap();
+    let weights: Vec<_> = fonts.iter().map(|font| font.weight).collect();
+    assert_eq!(weights, [Some(300.0), Some(400.0)]);
+}
+
+#[test]
 fn bad_font_options_are_errors() {
     let cases = [
         (
@@ -94,6 +106,54 @@ fn bad_font_options_are_errors() {
         (
             "staticFile(undefined)",
             "staticFile() needs the name of a file in public/, got undefined",
+        ),
+        (
+            "loadFont()",
+            "loadFont() needs an object with family and src, got undefined",
+        ),
+        (
+            "loadFont({ family: \"Inter\", src: \"a.ttf\", wieght: 700 })",
+            "loadFont() doesn't support the option \"wieght\"; it takes family, src, weight and style",
+        ),
+        (
+            "loadFont({ family: \"Inter\", src: \"a.ttf\", weight: true })",
+            "loadFont() weight must be a number from 1 to 1000, \"normal\" or \"bold\", got true",
+        ),
+        (
+            "loadFont({ family: \"Inter\", src: \"a.ttf\", weight: \" \" })",
+            "loadFont() weight must be a number from 1 to 1000, \"normal\" or \"bold\", got \" \"",
+        ),
+        (
+            "loadFont({ family: \"Inter\", src: \"a.ttf\", weight: 0 })",
+            "loadFont() weight must be a number from 1 to 1000, \"normal\" or \"bold\", got 0",
+        ),
+        (
+            "loadFont({ family: \"  \", src: \"a.ttf\" })",
+            "loadFont() needs a family name, got \"  \"",
+        ),
+        (
+            "staticFile(\"/a.ttf\")",
+            "staticFile(\"/a.ttf\"): write the path relative to public/, with forward slashes, e.g. staticFile(\"fonts/Inter.ttf\")",
+        ),
+        (
+            "staticFile(\"../a.ttf\")",
+            "staticFile(\"../a.ttf\"): write the path relative to public/, with forward slashes, e.g. staticFile(\"fonts/Inter.ttf\")",
+        ),
+        (
+            "staticFile(\"fonts/../../a.ttf\")",
+            "staticFile(\"fonts/../../a.ttf\"): write the path relative to public/, with forward slashes, e.g. staticFile(\"fonts/Inter.ttf\")",
+        ),
+        (
+            "staticFile(\"..\")",
+            "staticFile(\"..\"): write the path relative to public/, with forward slashes, e.g. staticFile(\"fonts/Inter.ttf\")",
+        ),
+        (
+            "staticFile(\"fonts\\\\a.ttf\")",
+            "staticFile(\"fonts\\\\a.ttf\"): write the path relative to public/, with forward slashes, e.g. staticFile(\"fonts/Inter.ttf\")",
+        ),
+        (
+            "staticFile(\"\")",
+            "staticFile() needs the name of a file in public/, got \"\"",
         ),
     ];
     for (call, expected) in cases {

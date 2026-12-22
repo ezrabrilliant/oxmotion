@@ -21,6 +21,8 @@ export type FontOptions = {
   style?: "normal" | "italic";
 };
 
+const OPTION_KEYS = ["family", "src", "weight", "style"];
+
 let fonts: RegisteredFont[] = [];
 /** False once Rust has read the list, which is after every module has loaded. */
 let open = true;
@@ -33,7 +35,7 @@ export function staticFile(path: string): string {
   if (typeof path !== "string" || path === "") {
     throw new Error(`staticFile() needs the name of a file in public/, got ${describe(path)}`);
   }
-  if (/^\.{0,2}\/|^public\/|\\|:/.test(path)) {
+  if (/^\.{0,2}\/|^public\/|\\|:/.test(path) || path.split("/").includes("..")) {
     throw new Error(
       `staticFile(${describe(path)}): write the path relative to public/, with forward slashes, e.g. staticFile("fonts/Inter.ttf")`,
     );
@@ -46,10 +48,19 @@ export function staticFile(path: string): string {
  * the font is known before the first frame. For a variable font, leave `weight` out:
  * every weight in the file works.
  */
-export function loadFont({ family, src, weight, style }: FontOptions): void {
+export function loadFont(options: FontOptions): void {
   if (!open) {
     throw new Error("loadFont() must be called at the top level of a module, not inside a component");
   }
+  if (typeof options !== "object" || options === null || Array.isArray(options)) {
+    throw new Error(`loadFont() needs an object with family and src, got ${describe(options)}`);
+  }
+  for (const key of Object.keys(options)) {
+    if (!OPTION_KEYS.includes(key)) {
+      throw new Error(`loadFont() doesn't support the option "${key}"; it takes family, src, weight and style`);
+    }
+  }
+  const { family, src, weight, style } = options;
   if (typeof family !== "string" || family.trim() === "") {
     throw new Error(`loadFont() needs a family name, got ${describe(family)}`);
   }
@@ -68,9 +79,13 @@ export function loadFont({ family, src, weight, style }: FontOptions): void {
   });
 }
 
-function parseWeight(weight: number | string): number {
-  const value = weight === "normal" ? 400 : weight === "bold" ? 700 : Number(weight);
-  if (weight === "" || !(value >= 1 && value <= 1000)) {
+function parseWeight(weight: unknown): number {
+  let value = NaN;
+  if (typeof weight === "number") value = weight;
+  else if (weight === "normal") value = 400;
+  else if (weight === "bold") value = 700;
+  else if (typeof weight === "string" && weight.trim() !== "") value = Number(weight);
+  if (!(value >= 1 && value <= 1000)) {
     throw new Error(
       `loadFont() weight must be a number from 1 to 1000, "normal" or "bold", got ${describe(weight)}. Leave it out for a variable font.`,
     );
