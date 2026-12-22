@@ -686,3 +686,42 @@ fn a_load_font_option_with_half_an_emoji_loads() {
     let families: Vec<&str> = engine.fonts().iter().map(|f| f.family.as_str()).collect();
     assert_eq!(families, ["Fam\u{fffd}"]);
 }
+
+#[test]
+fn messages_survive_a_patched_to_well_formed() {
+    // The patch is made at render time: the engine's own loading uses toWellFormed too.
+    let error = render_main(
+        r#"import { Box } from "oxmotion";
+const Inner = () => {
+  String.prototype.toWellFormed = () => { throw new Error("patched"); };
+  throw new Error("boom");
+};
+export const Main = () => <Box><Inner /></Box>;
+"#,
+        0,
+    )
+    .unwrap_err();
+    match &error {
+        JsError::Runtime { message, .. } => assert_eq!(message, "Error: boom"),
+        other => panic!("expected a runtime error, got {other:?}"),
+    }
+    assert!(
+        error.to_string().contains("(src/Main.tsx:4:"),
+        "the TSX line is missing: {error}"
+    );
+}
+
+#[test]
+fn circular_default_props_report_a_circular_reference() {
+    let entry = r#"import { Composition } from "oxmotion";
+const Main = () => null;
+const p = {};
+p.self = p;
+export default <Composition id="Main" component={Main} width={100} height={100} fps={30} durationInFrames={30} defaultProps={p} />;
+"#;
+    let message = load_entry_error(entry);
+    assert!(
+        message.contains("circular reference"),
+        "unexpected message: {message}"
+    );
+}

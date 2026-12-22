@@ -60,7 +60,10 @@ export function warning(message: string, source: Source | null): Warning {
 export function wellFormedJson(value: unknown): string {
   return JSON.stringify(value, (_key, item: unknown) => {
     if (typeof item === "string") return item.toWellFormed();
+    // Only a copy with repaired keys replaces an object, so JSON.stringify still sees the
+    // original object, and a circular one still fails as a circular reference.
     if (typeof item === "object" && item !== null && !Array.isArray(item)) {
+      if (Object.keys(item).every((key) => key.isWellFormed())) return item;
       return Object.fromEntries(Object.entries(item).map(([key, child]) => [key.toWellFormed(), child]));
     }
     return item;

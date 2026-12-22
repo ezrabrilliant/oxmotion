@@ -403,12 +403,24 @@ fn failure_site<'js>(
 /// The most characters of a thrown value that an error message shows.
 const MAX_THROWN_TEXT: usize = 200;
 
-/// The text of a JS string. Invalid UTF-16, such as half an emoji, becomes U+FFFD, one
-/// per lone surrogate, as `String.prototype.toWellFormed` makes it. `None` if JS fails.
-fn well_formed_text<'js>(ctx: Ctx<'js>, string: rquickjs::String<'js>) -> Option<String> {
-    let to_well_formed: Function = ctx.eval("(text) => text.toWellFormed()").ok()?;
-    let text: rquickjs::String = to_well_formed.call((string,)).ok()?;
-    text.to_string().ok()
+/// The text of a JS string, for error messages. A valid string is read as it is. Invalid
+/// UTF-16, such as half an emoji, is repaired with `toWellFormed`, which makes one U+FFFD
+/// per lone surrogate. Only when JS can't repair it (near the memory limit, say) is it
+/// read lossily.
+fn well_formed_text<'js>(ctx: Ctx<'js>, string: rquickjs::String<'js>) -> String {
+    if let Ok(text) = string.to_string() {
+        return text;
+    }
+    let repaired = ctx
+        .eval::<Function, _>("(text) => text.toWellFormed()")
+        .ok()
+        .and_then(|to_well_formed| {
+            to_well_formed
+                .call::<_, rquickjs::String>((string.clone(),))
+                .ok()
+        })
+        .and_then(|text| text.to_string().ok());
+    repaired.unwrap_or_else(|| string.to_string_lossy().unwrap_or_default())
 }
 
 /// What JS prints for a thrown value that isn't an Error: `String(value)`, or the JSON
@@ -422,7 +434,7 @@ fn thrown_text(value: &Value<'_>) -> String {
     let string = || {
         let string: Function = ctx.globals().get("String").ok()?;
         let string: rquickjs::String = string.call((value.clone(),)).ok()?;
-        well_formed_text(ctx.clone(), string)
+        Some(well_formed_text(ctx.clone(), string))
     };
     let text = value
         .is_object()
@@ -474,7 +486,7 @@ fn convert(
                 .get::<_, Option<Coerced<rquickjs::String>>>("message")
                 .ok()
                 .flatten()
-                .and_then(|message| well_formed_text(exception.ctx().clone(), message.0))
+                .map(|message| well_formed_text(exception.ctx().clone(), message.0))
                 .unwrap_or_default();
             if message == "out of memory" {
                 return JsError::OutOfMemory {
@@ -486,12 +498,12 @@ fn convert(
                 .get::<_, Option<rquickjs::String>>("name")
                 .ok()
                 .flatten()
-                .and_then(|name| well_formed_text(exception.ctx().clone(), name));
+                .map(|name| well_formed_text(exception.ctx().clone(), name));
             let stack = exception
                 .get::<_, Option<Coerced<rquickjs::String>>>("stack")
                 .ok()
                 .flatten()
-                .and_then(|stack| well_formed_text(exception.ctx().clone(), stack.0))
+                .map(|stack| well_formed_text(exception.ctx().clone(), stack.0))
                 .map(|stack| map_stack(&registry.borrow(), &stack))
                 .unwrap_or_default();
             let message = match name {
