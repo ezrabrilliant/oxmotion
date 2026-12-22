@@ -195,23 +195,16 @@ fn parley_style(style: &TextStyle) -> parley::TextStyle<'_, 'static, TextBrush> 
 
 impl Paragraph {
     /// The size of the text for the constraints layout tries.
-    pub(crate) fn measure(
-        &mut self,
-        known: Size<Option<f32>>,
-        available: Size<AvailableSpace>,
-    ) -> Size<f32> {
+    pub(crate) fn measure(&mut self, available: Size<AvailableSpace>) -> Size<f32> {
         // An empty block has no size in CSS, though its layout still has one line.
         if self.text.is_empty() {
-            return Size {
-                width: known.width.unwrap_or(0.0),
-                height: known.height.unwrap_or(0.0),
-            };
+            return Size::ZERO;
         }
-        let width = known.width.or(match available.width {
+        let width = match available.width {
             AvailableSpace::Definite(width) => Some(width),
             AvailableSpace::MinContent => Some(self.layout.calculate_content_widths().min),
             AvailableSpace::MaxContent => None,
-        });
+        };
         self.layout.break_all_lines(width);
         Size {
             // Layout adds and subtracts paddings from this width. Rounding it up (to
@@ -346,18 +339,13 @@ mod tests {
         runs.iter().map(ToString::to_string).collect()
     }
 
-    const FREE: Size<Option<f32>> = Size {
-        width: None,
-        height: None,
-    };
-
     #[test]
     fn text_measured_without_a_limit_fits_on_one_line_in_that_width() {
         let mut p = simple(r#"{"fontFamily":"Test","fontSize":33}"#, "one two three");
-        let size = p.measure(FREE, Size::MAX_CONTENT);
+        let size = p.measure(Size::MAX_CONTENT);
         assert_eq!(lines(&mut p, size.width), ["one two three"]);
         assert_eq!(lines(&mut p, size.width - 1.0), ["one two", "three"]);
-        let narrow = p.measure(FREE, Size::MIN_CONTENT);
+        let narrow = p.measure(Size::MIN_CONTENT);
         assert_eq!(lines(&mut p, narrow.width), ["one", "two", "three"]);
         assert_eq!(narrow.height, 3.0 * size.height);
     }
@@ -380,7 +368,7 @@ mod tests {
                 &format!(r#"{{"fontFamily":"Test","fontSize":20{style}}}"#),
                 "x",
             )
-            .measure(FREE, Size::MAX_CONTENT)
+            .measure(Size::MAX_CONTENT)
             .height
         };
         assert_eq!(height(r#","lineHeight":1.5"#), 30.0);
@@ -520,18 +508,8 @@ mod tests {
         ];
         for mut p in empty {
             for available in [Size::MAX_CONTENT, Size::MIN_CONTENT] {
-                assert_eq!(p.measure(FREE, available), Size::ZERO);
+                assert_eq!(p.measure(available), Size::ZERO);
             }
-            let known = Size {
-                width: Some(50.0),
-                height: None,
-            };
-            assert_eq!(p.measure(known, Size::MAX_CONTENT).width, 50.0);
-            let known = Size {
-                width: None,
-                height: Some(20.0),
-            };
-            assert_eq!(p.measure(known, Size::MAX_CONTENT).height, 20.0);
         }
     }
 

@@ -82,7 +82,7 @@ pub(crate) fn layout(
                         // padding in it. `available` is what is left inside them.
                         paragraph
                             .as_mut()
-                            .map_or(Size::ZERO, |p| p.measure(Size::NONE, available))
+                            .map_or(Size::ZERO, |p| p.measure(available))
                     });
                 // For `alignItems: baseline`.
                 if let Some(baseline) = paragraph.and_then(|p| p.first_baseline()) {
@@ -301,13 +301,7 @@ mod tests {
             .paragraphs(&tree, &styles(&tree))
             .unwrap();
         let text = unbroken[1].as_mut().unwrap();
-        let natural = text.measure(
-            Size {
-                width: None,
-                height: None,
-            },
-            Size::MAX_CONTENT,
-        );
+        let natural = text.measure(Size::MAX_CONTENT);
         assert!(boxes[1].content_box().width < f64::from(natural.width) - 0.02);
     }
 
