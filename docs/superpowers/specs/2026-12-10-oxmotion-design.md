@@ -75,8 +75,8 @@ caching.
 ### 3.1 Compilation (oxc)
 
 - Each `.ts`/`.tsx`/`.js`/`.jsx` file is transformed with oxc: TypeScript types are stripped
-  and JSX is compiled. Files are transformed once when rendering starts, and again whenever
-  they change in the preview. Results are cached by content hash.
+  and JSX is compiled. Files are transformed when a runtime loads them: once to load the
+  project, once in each render worker, and again when they change in the preview.
 - JSX uses oxc's **automatic runtime** with `importSource: "oxmotion"`, in development
   mode. The output imports `jsxDEV` from `oxmotion/jsx-dev-runtime`, so every element
   carries the file and line where it was written. Error messages use this location
@@ -287,7 +287,9 @@ Remotion's source code, which isn't OSI-licensed.
   in a list such as `"Brand, sans-serif"`.
   - A `<Text>` without a `fontFamily` uses **Inter**, which is part of the program (0.9 MB,
     SIL Open Font License), so it looks the same everywhere. `sans-serif` and `system-ui`
-    also mean Inter on a machine that has no fonts of its own.
+    also mean Inter on a machine that has no font of its own for them.
+  - A project's own font registered as "Inter" replaces the built-in one, as `@font-face`
+    does in CSS.
   - A character that the named fonts don't have, such as an emoji, can still come from an
     installed font. That is a warning that names both fonts.
   - Fonts with an optical size axis get the size of the text, as in browsers.
@@ -328,7 +330,7 @@ Remotion's source code, which isn't OSI-licensed.
  reorder buffer   { 2: ▇  3: ▇ }  ← waiting for 1
                         │ sends strictly 0, 1, 2, 3 …
                         ▼
- FFmpeg stdin (raw RGBA) ─▶ x264 ─▶ out.mp4.part ─▶ renamed to out.mp4 on success
+ FFmpeg stdin (raw RGBA) ─▶ x264 ─▶ out.mp4.<process id>.part ─▶ out.mp4 on success
 ```
 
 - **Work distribution:** a shared counter hands out single frames to whichever worker is
@@ -338,6 +340,8 @@ Remotion's source code, which isn't OSI-licensed.
   least one frame. At 1080p
   (8.3 MB per frame) with 8 workers, that's 16 frames, about 133 MB. If FFmpeg is the slow
   stage, workers wait instead of filling memory.
+- There are never more workers than frames to render, or than frames that fit in the
+  window.
 - **`--concurrency N`** (the same flag name as Remotion) sets the number of workers. The
   default is logical cores − 1, minimum 1, and the milestone-1 benchmark tunes it.
 - **Shared between workers:** decoded images and font data (read-only), and one video
@@ -365,9 +369,15 @@ FFmpeg        encode N−1    encode N      encode N+1
 
 ### 7.3 Output and cancellation
 
-- Video is written to `<out>.part` and renamed only when the render succeeds.
-- On any error or Ctrl+C, oxmotion cancels the workers, kills FFmpeg, deletes the `.part`
-  file and exits with a non-zero code.
+- Video is written to `<out>.<process id>.part` and renamed only when the render succeeds,
+  so two renders to one output don't damage each other: the last one to finish wins.
+- An output that couldn't be replaced (a folder, or on Windows a read-only file or one that
+  another program holds) is refused before the first frame.
+- On any error, on Ctrl+C, and on Unix on SIGTERM, oxmotion stops the workers and FFmpeg,
+  deletes the `.part` file and exits with a non-zero code, also while FFmpeg is finishing
+  the video. Each worker finishes its current frame first.
+- SIGHUP isn't caught: `nohup` keeps a render going, and closing the terminal ends it, which
+  can leave the `.part` file behind.
 
 ---
 
@@ -534,7 +544,9 @@ oxmotion still <composition> [--frame <n>] [-o <file.png>] [--gpu] [--props …]
 ```
 
 Exit codes: `0` success, `1` render error, `2` usage or environment error (bad flag, FFmpeg
-missing, no GPU for `--gpu`, output that can't be written), `130` cancelled with Ctrl+C.
+missing, no GPU for `--gpu`, output that can't be written, unknown composition or frame,
+invalid props, missing `src/index.tsx`), `130` a `render` cancelled with Ctrl+C or, on
+Unix, SIGTERM.
 
 ---
 
@@ -551,7 +563,7 @@ missing, no GPU for `--gpu`, output that can't be written), `130` cancelled with
 | JS throws during a frame | The message, the stack mapped to TSX lines, and `frame 87 · <Intro> › <Sequence from={45}> › <Badge> (Badge.tsx:12)` |
 | Infinite loop or very slow JS | The interrupt handler stops it: "frame 87: JS ran longer than 10 s" (2 s in the preview) |
 | JS uses too much memory | "frame 87: JS exceeded the 512 MB memory limit" |
-| Unsupported CSS property or invalid value | A live warning in the preview. A render prints each unique warning once with a count; `--strict` turns it into an error |
+| Unsupported CSS property or invalid value | A live warning in the preview. A render prints each unique warning once with a count; `--strict` turns it into an error. Warnings about the same property at the same place count as one, and the first one is shown |
 | Missing asset | Names the element and the path. A case mismatch (`logo.PNG` vs `logo.png`) is reported even on Windows, where it would work, because it breaks on Linux |
 | Font family not found | Names the family and the element, and lists the families that are available |
 | CommonJS or Node built-in import | Names the package or module and says v0.1 supports ESM only |
@@ -559,7 +571,14 @@ missing, no GPU for `--gpu`, output that can't be written), `130` cancelled with
 | FFmpeg crashes | Its exit code and the last 20 lines of its stderr |
 | `--gpu` with no usable GPU | Error (exit code 2), not a silent fallback, because a hidden 5× slowdown is worse than an error. The preview falls back to the CPU and shows a banner |
 | A character from a font that wasn't named | A warning with the character, the named fonts and the font that draws it |
+| A character that no tried font has | A warning that names it |
+| Output that can't be replaced | Refused before the first frame (exit code 2) |
 | `Math.random()` used | Works deterministically (3.5), plus a hint to use `random(seed)`, shown once |
+
+The known exceptions to "Nothing fails or degrades silently":
+- Warnings about characters are lost when the same frame fails before it is painted.
+- A frame's JS warnings are lost if its JS threw.
+- The limits of the CPU rasterizer (section 6) are silent.
 
 When a render fails, oxmotion runs the cancellation in 7.3.
 
@@ -607,8 +626,9 @@ pixel blob.
     differently.
   - If vello_cpu turns out to produce identical pixels on every platform, the tolerance is
     removed.
-- Tests use only the fonts bundled in `tests/fonts/` (OFL-licensed), with system fonts
-  switched off. Otherwise snapshots would depend on which fonts the machine has.
+- Tests use only the fonts in `tests/fonts/` (OFL-licensed) and the built-in Inter, with
+  system fonts switched off, except where a test runs the program itself. Otherwise
+  snapshots would depend on which fonts the machine has.
 - When a test fails, it writes `actual.png` and `diff.png` (changed pixels in magenta) to
   `target/snapshots/`. `cargo xtask bless` accepts the new output.
 - **GPU:** the same scenes are rendered with vello_gpu and compared with the CPU PNGs. The

@@ -69,7 +69,7 @@ The video is `out/Intro.mp4`. For a single frame as a PNG image, use `oxmotion s
 
 Both commands take `--props`, so one composition makes many videos: `--props '{ "title": "Hi" }'`. Windows shells treat the quotes in inline JSON differently, so there, put the props in a file and pass its name: `--props props.json`.
 
-`<Text>` uses the built-in font Inter unless you name another, so it looks the same on every machine. Fonts of your own go in `public/`: `loadFont({ family: "Brand", src: staticFile("Brand.ttf") })`, then `fontFamily: "Brand"`. Installed fonts work by their name too. oxmotion warns when a character comes from a font you didn't name.
+`<Text>` uses the built-in font Inter unless you name another, so it looks the same on every machine. Fonts of your own go in `public/`: `loadFont({ family: "Brand", src: staticFile("Brand.ttf") })`, then `fontFamily: "Brand"`. Installed fonts work by their name too (on Linux, they're found through fontconfig). oxmotion warns when a character comes from a font you didn't name.
 
 ## How it works
 
@@ -82,17 +82,19 @@ Both commands take `--props`, so one composition makes many videos: `--props '{ 
 ```
 
 - Your TSX runs as JavaScript inside oxmotion. It only *describes* each frame and is never compiled to Rust.
-- Everything heavy (layout, text shaping, drawing and encoding) happens in Rust, on the GPU or the CPU.
-- On the GPU, oxmotion uses DirectX 12, Vulkan or Metal through wgpu. No WebGL and no browser are involved.
+- Everything heavy (layout, text shaping, drawing and encoding) happens in Rust, on the CPU today and later on the GPU too.
+- On the GPU, oxmotion will use DirectX 12, Vulkan or Metal through wgpu. No WebGL and no browser are involved.
 - Rendering needs one binary plus FFmpeg: no Chrome, and no Node.js.
 
 ## Planned for v0.1
 
-- TSX authoring with a familiar API: `useCurrentFrame`, `interpolate`, `spring`, `<Sequence>`, `<Series>`
-- Native elements: `<Fill>`, `<Box>`, `<Text>`, `<Img>`, `<Svg>`, `<Path>`, `<Audio>`, `<Video>`
-- CSS-syntax styles: flexbox, gradients, shadows, transforms, blur, blend modes and clip paths
+Today: `useCurrentFrame`, `interpolate`, `spring` and `<Sequence>`; `<Fill>`, `<Box>` and `<Text>`; flexbox, gradients, shadows, transforms, blur and blend modes; and MP4 export on the CPU.
+
+- `<Series>`
+- `<Img>`, `<Svg>`, `<Path>`, `<Audio>`, `<Video>`
+- Clip paths
 - A preview window that reloads instantly on save, drawn on the GPU
-- MP4 export on the CPU (deterministic) or the GPU (`--gpu`)
+- MP4 export on the GPU (`--gpu`)
 - A published benchmark, so the speed claim can be checked rather than taken on trust
 
 ## License
