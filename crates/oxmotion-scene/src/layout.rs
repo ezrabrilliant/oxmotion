@@ -77,10 +77,12 @@ pub(crate) fn layout(
                 let no_calc = |_, _| 0.0;
                 let mut paragraph = index.and_then(|index| paragraphs[*index].as_mut());
                 let mut output =
-                    taffy::compute_leaf_layout(inputs, style, no_calc, |known, available| {
+                    taffy::compute_leaf_layout(inputs, style, no_calc, |_, available| {
+                        // The known size taffy passes here still has the border and
+                        // padding in it. `available` is what is left inside them.
                         paragraph
                             .as_mut()
-                            .map_or(Size::ZERO, |p| p.measure(known, available))
+                            .map_or(Size::ZERO, |p| p.measure(Size::NONE, available))
                     });
                 // For `alignItems: baseline`.
                 if let Some(baseline) = paragraph.and_then(|p| p.first_baseline()) {
@@ -128,18 +130,40 @@ pub(crate) fn layout(
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
+    use oxmotion_core::Point;
+    use taffy::prelude::TaffyMaxContent;
+
     use super::*;
     use crate::testing::{styles, test_fonts, tree};
     use crate::text::TextEngine;
 
     /// Lays out JSON nodes in a 200×100 frame.
     fn boxes(nodes: &str) -> Vec<LayoutBox> {
+        laid_out(nodes).0
+    }
+
+    /// Like `boxes`, with the paragraphs as layout left them.
+    fn laid_out(nodes: &str) -> (Vec<LayoutBox>, Vec<Option<Paragraph>>) {
         let tree = tree(nodes);
         let styles = styles(&tree);
         let mut paragraphs = TextEngine::new(test_fonts())
             .paragraphs(&tree, &styles)
             .unwrap();
-        layout(&tree, &styles, &mut paragraphs, 200, 100)
+        let boxes = layout(&tree, &styles, &mut paragraphs, 200, 100);
+        (boxes, paragraphs)
+    }
+
+    /// How many lines the text of a paragraph is on: one per baseline.
+    fn line_count(paragraph: &Paragraph) -> usize {
+        let (runs, _) = paragraph.glyph_runs(Point::default());
+        let baselines: BTreeSet<u32> = runs
+            .iter()
+            .flat_map(|run| &run.glyphs)
+            .map(|glyph| glyph.y.to_bits())
+            .collect();
+        baselines.len()
     }
 
     fn rects(nodes: &str) -> Vec<String> {
@@ -204,22 +228,87 @@ mod tests {
     }
 
     #[test]
+    fn edges_are_rounded_where_they_are_in_the_frame() {
+        // The second third starts at x = 33.33, so its child ends at 33.33 + 10.4 =
+        // 43.73. Rounding the edges gives 33 to 44: 11 pixels, though 10.4 rounds to 10.
+        assert_eq!(
+            rects(
+                r#"[
+                    {"kind":"Box","parent":null,"style":{"width":100,"height":10}},
+                    {"kind":"Box","parent":0,"style":{"flex":1}},
+                    {"kind":"Box","parent":0,"style":{"flex":1}},
+                    {"kind":"Box","parent":0,"style":{"flex":1}},
+                    {"kind":"Box","parent":2,"style":{"width":10.4}}
+                ]"#
+            )[4],
+            "33 0 11x10"
+        );
+    }
+
+    #[test]
+    fn hidden_boxes_are_empty_and_take_no_space() {
+        assert_eq!(
+            rects(
+                r#"[
+                    {"kind":"Box","parent":null,"style":{"gap":10,"height":20}},
+                    {"kind":"Box","parent":0,"style":{"display":"none","width":50,"padding":5}},
+                    {"kind":"Text","parent":1,"style":{"fontFamily":"Test","padding":5}},
+                    {"kind":"Run","parent":2,"text":"hidden"},
+                    {"kind":"Box","parent":0,"style":{"flex":1}}
+                ]"#
+            ),
+            ["0 0 200x20", "0 0 0x0", "0 0 0x0", "0 0 0x0", "0 0 200x20"]
+        );
+    }
+
+    #[test]
     fn text_sizes_its_box_and_wraps_at_the_width_it_gets() {
         let text = |style: &str| {
-            boxes(&format!(
+            let (boxes, paragraphs) = laid_out(&format!(
                 r#"[
                     {{"kind":"Fill","parent":null,"style":{{"alignItems":"flex-start"}}}},
                     {{"kind":"Text","parent":0,"style":{{"fontFamily":"Test","fontSize":20,"padding":5{style}}}}},
                     {{"kind":"Run","parent":1,"text":"one two three"}}
                 ]"#
-            ))[1]
+            ));
+            (boxes[1], line_count(paragraphs[1].as_ref().unwrap()))
         };
-        let free = text("");
+        let (free, lines) = text("");
+        assert_eq!(lines, 1);
         assert_eq!(free.rect.height, 35.0);
         assert_eq!(free.content_box().height, 25.0);
-        let wrapped = text(r#","width":80"#);
+        let (wrapped, lines) = text(r#","width":80"#);
+        // The 70 pixels inside the padding are too narrow for "one two".
+        assert_eq!(lines, 3);
         assert_eq!(wrapped.rect.width, 80.0);
-        assert_eq!(wrapped.rect.height, 60.0);
+        assert_eq!(wrapped.rect.height, 85.0);
+    }
+
+    #[test]
+    fn text_keeps_its_line_when_its_box_is_rounded_down() {
+        let nodes = r#"[
+            {"kind":"Fill","parent":null,"style":{"alignItems":"flex-start"}},
+            {"kind":"Text","parent":0,"style":{"fontFamily":"Test","fontSize":19}},
+            {"kind":"Run","parent":1,"text":"one two three"}
+        ]"#;
+        let (boxes, paragraphs) = laid_out(nodes);
+        let paragraph = paragraphs[1].as_ref().unwrap();
+        assert_eq!(line_count(paragraph), 1);
+
+        // The case is only tested if the whole pixels are too narrow for the text.
+        let tree = tree(nodes);
+        let mut unbroken = TextEngine::new(test_fonts())
+            .paragraphs(&tree, &styles(&tree))
+            .unwrap();
+        let text = unbroken[1].as_mut().unwrap();
+        let natural = text.measure(
+            Size {
+                width: None,
+                height: None,
+            },
+            Size::MAX_CONTENT,
+        );
+        assert!(boxes[1].content_box().width < f64::from(natural.width) - 0.02);
     }
 
     #[test]
