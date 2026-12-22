@@ -86,6 +86,8 @@ pub enum TreeError {
     MissingTextParent { index: usize, kind: ElementKind },
     #[error("node {index}: only Run nodes carry text, and every Run needs text")]
     TextMismatch { index: usize },
+    #[error("node {index}: the parent must be the previous node or one of its ancestors")]
+    NotPreOrder { index: usize },
 }
 
 impl ElementTree {
@@ -126,6 +128,24 @@ impl ElementTree {
                     child: node.kind,
                 });
             }
+        }
+        self.validate_order()
+    }
+
+    /// Checks that the content of every node follows it without a gap. Parents must
+    /// already be known to come before their children.
+    fn validate_order(&self) -> Result<(), TreeError> {
+        // The previous node and its ancestors.
+        let mut open = Vec::new();
+        for (index, node) in self.nodes.iter().enumerate() {
+            let parent = node.parent.map(|parent| parent as usize);
+            while open.last().is_some_and(|last| Some(*last) != parent) {
+                open.pop();
+            }
+            if parent.is_some() && open.is_empty() {
+                return Err(TreeError::NotPreOrder { index });
+            }
+            open.push(index);
         }
         Ok(())
     }
@@ -261,6 +281,33 @@ mod tests {
             tree.validate(),
             Err(TreeError::InvalidNesting { index: 1, .. })
         ));
+    }
+
+    #[test]
+    fn validate_rejects_a_child_listed_after_its_parents_sibling() {
+        let tree = ElementTree {
+            nodes: vec![
+                node(ElementKind::Box, None),
+                node(ElementKind::Box, None),
+                node(ElementKind::Box, Some(0)),
+            ],
+        };
+        assert_eq!(tree.validate(), Err(TreeError::NotPreOrder { index: 2 }));
+    }
+
+    #[test]
+    fn validate_accepts_a_return_to_any_ancestor() {
+        let tree = ElementTree {
+            nodes: vec![
+                node(ElementKind::Box, None),
+                node(ElementKind::Box, Some(0)),
+                node(ElementKind::Box, Some(1)),
+                node(ElementKind::Box, Some(0)),
+                node(ElementKind::Box, None),
+                node(ElementKind::Box, Some(4)),
+            ],
+        };
+        assert_eq!(tree.validate(), Ok(()));
     }
 
     #[test]

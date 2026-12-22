@@ -237,10 +237,10 @@ mod tests {
                     {"kind":"Box","parent":null,"style":{"width":100,"height":10}},
                     {"kind":"Box","parent":0,"style":{"flex":1}},
                     {"kind":"Box","parent":0,"style":{"flex":1}},
-                    {"kind":"Box","parent":0,"style":{"flex":1}},
-                    {"kind":"Box","parent":2,"style":{"width":10.4}}
+                    {"kind":"Box","parent":2,"style":{"width":10.4}},
+                    {"kind":"Box","parent":0,"style":{"flex":1}}
                 ]"#
-            )[4],
+            )[3],
             "33 0 11x10"
         );
     }
