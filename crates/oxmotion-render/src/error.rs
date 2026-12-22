@@ -29,6 +29,10 @@ pub enum RenderError {
 
     #[error("cancelled")]
     Cancelled,
+
+    /// The system wouldn't start a render thread, for example because there are too many.
+    #[error("can't start the render threads: {0}")]
+    Threads(std::io::Error),
 }
 
 fn prefix(location: Option<&SourceLocation>) -> String {

@@ -223,9 +223,11 @@ mod tests {
             let window: Window<'_, u32> = Window::new(10, 1, &cancelled);
             assert_eq!(window.claim(), Some(0));
             std::thread::scope(|scope| {
-                // One waits for room, the other for frame 0.
+                // One waits for room, the other for frame 0. Give them time to fall asleep,
+                // so that the wake-up is really tested.
                 let worker = scope.spawn(|| window.claim());
                 let writer = scope.spawn(|| window.take());
+                std::thread::sleep(Duration::from_millis(20));
                 if cancel {
                     cancelled.store(true, Ordering::Relaxed);
                 } else {

@@ -80,10 +80,12 @@ impl Project {
     }
 
     /// Renders `frames` on several threads, and calls `each` on this thread with every
-    /// frame, in order. An error from `each` ends the work.
+    /// frame, in order. An error from `each` ends the work, and so does a thread that
+    /// can't be started.
     ///
-    /// `concurrency` threads render one frame each at a time. Once `cancelled` is true,
-    /// nothing new starts, and the result is `RenderError::Cancelled`.
+    /// `concurrency` threads render one frame each at a time, fewer if the window has no
+    /// room for them. Once `cancelled` is true, nothing new starts, and the result is
+    /// `RenderError::Cancelled`, unless `each` has already returned an error: that one wins.
     pub fn render_frames<E: From<RenderError>>(
         &self,
         composition: &str,
@@ -106,15 +108,16 @@ impl Project {
             .into());
         }
         let count = last - first + 1;
-        let workers = concurrency.clamp(1, count as usize);
-        let window = Window::new(count, window_size(workers, info), cancelled);
+        let (size, workers) = window_and_workers(concurrency.clamp(1, count as usize), info);
+        let window = Window::new(count, size, cancelled);
         std::thread::scope(|scope| {
+            // Returning early stops the window, so the threads started so far end too.
             let _stop = StopOnDrop(&window);
             for _ in 0..workers {
                 let work = || self.work(composition, first, &window);
                 render_thread()
                     .spawn_scoped(scope, work)
-                    .expect("the system can start a thread");
+                    .map_err(RenderError::Threads)?;
             }
             while let Some(frame) = window.take() {
                 each(frame)?;
@@ -126,13 +129,10 @@ impl Project {
         })
     }
 
-    /// Renders one frame after the other, until there are no more.
+    /// Renders frames until there are no more. The first frame of a worker loads its engine.
     fn work(&self, composition: &str, first: u32, window: &Window<'_, RenderedFrame>) {
-        // If this thread panics, its frame never arrives, and the writer mustn't wait for
-        // it. The scope passes the panic on.
-        let stop = StopOnDrop(window);
         let mut renderer = None;
-        while let Some(index) = window.claim() {
+        work_until_done(window, |index| {
             let frame = first + index;
             let mut warnings = Vec::new();
             let loaded = match &mut renderer {
@@ -141,18 +141,28 @@ impl Project {
             };
             let pixels =
                 loaded.and_then(|renderer| renderer.render(composition, frame, &mut warnings));
-            window.put(
-                index,
-                RenderedFrame {
-                    frame,
-                    pixels,
-                    warnings,
-                },
-            );
-        }
-        // The other workers may still be busy with the last frames.
-        std::mem::forget(stop);
+            RenderedFrame {
+                frame,
+                pixels,
+                warnings,
+            }
+        });
     }
+}
+
+/// Claims frames from `window` and puts what `render` makes of each one, until there are no
+/// more.
+///
+/// If `render` panics, its frame never arrives, and the writer mustn't wait for it, so the
+/// window is stopped on the way out. The scope then panics too, with its own message; the
+/// original panic was already printed.
+fn work_until_done<T>(window: &Window<'_, T>, mut render: impl FnMut(u32) -> T) {
+    let stop = StopOnDrop(window);
+    while let Some(index) = window.claim() {
+        window.put(index, render(index));
+    }
+    // The other workers may still be busy with the last frames, so this isn't a stop.
+    std::mem::forget(stop);
 }
 
 struct StopOnDrop<'a, 'b, T>(&'a Window<'b, T>);
@@ -163,12 +173,18 @@ impl<T> Drop for StopOnDrop<'_, '_, T> {
     }
 }
 
-/// Twice as many frames as workers, so that nobody waits for a slow frame, unless they
-/// need too much memory.
-fn window_size(workers: usize, info: &CompositionInfo) -> u32 {
+/// The size of the window, and how many of the `wanted` workers can use it.
+///
+/// The window holds twice as many frames as workers, so that nobody waits for a slow frame,
+/// unless the frames need too much memory. It is at least one frame, so a frame that is over
+/// the limit still renders, one at a time. A worker without room in the window would only
+/// wait, and load its engine late, so there are no more workers than frames in the window.
+fn window_and_workers(wanted: usize, info: &CompositionInfo) -> (u32, usize) {
     let frame_bytes = u64::from(info.width) * u64::from(info.height) * 4;
     let fits = MAX_WINDOW_BYTES / frame_bytes.max(1);
-    u32::try_from(fits.min(2 * workers as u64)).unwrap_or(u32::MAX)
+    let size = fits.min(2 * wanted as u64).max(1);
+    let workers = wanted.min(usize::try_from(size).unwrap_or(usize::MAX));
+    (u32::try_from(size).unwrap_or(u32::MAX), workers)
 }
 
 #[cfg(test)]
@@ -185,9 +201,23 @@ mod tests {
             duration_in_frames: 100,
             default_props: serde_json::Value::Null,
         };
-        assert_eq!(window_size(8, &info(1920, 1080)), 16);
-        // 33 MB for each frame.
-        assert_eq!(window_size(15, &info(3840, 2160)), 16);
-        assert_eq!(window_size(4, &info(16384, 16384)), 0);
+        assert_eq!(window_and_workers(8, &info(1920, 1080)), (16, 8));
+        // 33 MB for each frame, so 16 of them fit.
+        assert_eq!(window_and_workers(15, &info(3840, 2160)), (16, 15));
+        assert_eq!(window_and_workers(23, &info(3840, 2160)), (16, 16));
+        // Over the limit, the window still has one frame.
+        assert_eq!(window_and_workers(4, &info(16384, 16384)), (1, 1));
+    }
+
+    #[test]
+    fn a_panicking_worker_stops_the_window() {
+        let cancelled = AtomicBool::new(false);
+        let window: Window<'_, u32> = Window::new(10, 2, &cancelled);
+        std::thread::scope(|scope| {
+            let worker = scope.spawn(|| work_until_done(&window, |_| panic!("the worker panics")));
+            assert!(worker.join().is_err());
+            // Without the guard nobody stops the window, and this waits forever.
+            assert_eq!(window.take(), None);
+        });
     }
 }
