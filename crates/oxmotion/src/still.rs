@@ -1,3 +1,4 @@
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use clap::Args;
@@ -37,7 +38,7 @@ pub fn run(args: &StillArgs) -> Result<(), CliError> {
     let is_png = |extension: &std::ffi::OsStr| extension.eq_ignore_ascii_case("png");
     if !output.extension().is_some_and(is_png) {
         return Err(CliError::Usage(format!(
-            "a still is a PNG image, so {} must end in .png",
+            "a still is a PNG image, so the output needs a name that ends in .png, such as out/still.png (got {})",
             output.display()
         )));
     }
@@ -59,18 +60,22 @@ pub fn run(args: &StillArgs) -> Result<(), CliError> {
     };
 
     let mut warnings = WarningLog::default();
-    let pixels = on_render_thread(|| {
+    let rendered = on_render_thread(|| {
         let mut renderer = FrameRenderer::load(&root, ENTRY, options)?;
         warnings.add(renderer.load_warnings().iter().cloned());
         let frame = renderer.render(&args.composition, args.frame)?;
         warnings.add(frame.warnings);
         Ok::<_, RenderError>(frame.pixels)
-    })?;
+    });
+    // The warnings come out even when the render fails, since they explain it.
     eprint!("{warnings}");
+    let pixels = rendered?;
 
     write(&output, &encode_png(&pixels))
-        .map_err(|e| CliError::Render(format!("can't write {}: {e}", output.display())))?;
-    println!(
+        .map_err(|e| CliError::Usage(format!("can't write {}: {e}", output.display())))?;
+    // The image is written already, so a stdout that has been closed isn't an error.
+    let _ = writeln!(
+        std::io::stdout(),
         "{} ({}x{}, frame {})",
         output.display(),
         pixels.width,
@@ -86,16 +91,23 @@ fn extra_threads() -> u16 {
     u16::try_from(cores - 1).unwrap_or(u16::MAX)
 }
 
-/// `--props` is JSON when it starts with `{`, and a file name otherwise.
+/// `--props` is JSON when it starts with `{` or `[`, and a file name otherwise. A byte
+/// order mark at the start of the text is skipped, as PowerShell 5.1 writes one.
 fn read_props(props: &str) -> Result<serde_json::Value, CliError> {
-    let (json, origin) = if props.trim_start().starts_with('{') {
+    let (text, origin) = if props.trim_start().starts_with(['{', '[']) {
         (props.to_string(), "--props".to_string())
     } else {
-        let json = std::fs::read_to_string(props)
+        let bytes = std::fs::read(props)
             .map_err(|e| CliError::Usage(format!("can't read the props file {props}: {e}")))?;
-        (json, props.to_string())
+        let text = String::from_utf8(bytes).map_err(|_| {
+            CliError::Usage(format!(
+                "can't read the props file {props}: it isn't UTF-8; save it as UTF-8"
+            ))
+        })?;
+        (text, props.to_string())
     };
-    serde_json::from_str(&json)
+    let json = text.strip_prefix('\u{feff}').unwrap_or(&text);
+    serde_json::from_str(json)
         .map_err(|e| CliError::Usage(format!("{origin} isn't valid JSON: {e}")))
 }
 

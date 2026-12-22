@@ -18,6 +18,19 @@ export default (
 );
 "#;
 
+/// A composition with an unknown prop whose component throws while rendering.
+const THROWING: &str = r#"import { Composition } from "oxmotion";
+
+function Main(): never {
+  throw new Error("boom");
+}
+
+export default (
+  <Composition id="Main" component={Main} width={20} height={10} fps={30} durationInFrames={30}
+    unknownProp={1} />
+);
+"#;
+
 fn project() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir(dir.path().join("src")).unwrap();
@@ -78,9 +91,16 @@ warning: src/index.tsx:7:7: <Box> style.zIndex isn't supported, so it has no eff
 fn props_come_from_json_or_a_file() {
     let dir = project();
     std::fs::write(dir.path().join("props.json"), r#"{ "color": "lime" }"#).unwrap();
+    // PowerShell 5.1 writes a byte order mark before the text of a UTF-8 file.
+    std::fs::write(
+        dir.path().join("bom.json"),
+        "\u{feff}{ \"color\": \"blue\" }",
+    )
+    .unwrap();
     for (props, expected) in [
         (r#"{"color":"white"}"#, [255, 255, 255, 255]),
         ("props.json", [0, 255, 0, 255]),
+        ("bom.json", [0, 0, 255, 255]),
     ] {
         let args = ["still", "Main", "--props", props, "-o", "a/b/still.PNG"];
         let output = oxmotion(dir.path(), &args);
@@ -103,7 +123,15 @@ fn wrong_arguments_exit_with_2() {
         ),
         (
             &["still", "Main", "-o", "still.jpg"],
-            "error: a still is a PNG image, so still.jpg must end in .png\n",
+            "error: a still is a PNG image, so the output needs a name that ends in .png, such as out/still.png (got still.jpg)\n",
+        ),
+        (
+            &["still", "Main", "-o", ".png"],
+            "error: a still is a PNG image, so the output needs a name that ends in .png, such as out/still.png (got .png)\n",
+        ),
+        (
+            &["still", "Main", "--props", "[1]"],
+            "error: input props must be a JSON object, got an array\n",
         ),
         (
             &["still", "Main", "--props", "{color}"],
@@ -138,5 +166,48 @@ fn a_project_that_fails_to_render_exits_with_1() {
     let output = oxmotion(dir.path(), &["still", "Main"]);
     assert_eq!(output.code, 1);
     let expected = "error: src/index.tsx:1:19: ";
+    assert!(output.stderr.starts_with(expected), "{}", output.stderr);
+}
+
+#[test]
+fn a_props_file_that_is_not_utf8_says_to_save_it_as_utf8() {
+    let dir = project();
+    // PowerShell 5.1's `>` writes UTF-16, which starts with the bytes FF FE.
+    std::fs::write(
+        dir.path().join("utf16.json"),
+        [0xFF, 0xFE, b'{', 0, b'}', 0],
+    )
+    .unwrap();
+    let output = oxmotion(dir.path(), &["still", "Main", "--props", "utf16.json"]);
+    assert_eq!(output.code, 2);
+    assert_eq!(output.stdout, "");
+    assert_eq!(
+        output.stderr,
+        "error: can't read the props file utf16.json: it isn't UTF-8; save it as UTF-8\n"
+    );
+}
+
+#[test]
+fn a_failed_write_exits_with_2() {
+    let dir = project();
+    std::fs::create_dir(dir.path().join("d.png")).unwrap();
+    let output = oxmotion(dir.path(), &["still", "Main", "-o", "d.png"]);
+    assert_eq!(output.code, 2);
+    assert_eq!(output.stdout, "");
+    let expected = "error: can't write d.png: ";
+    assert!(output.stderr.contains(expected), "{}", output.stderr);
+}
+
+#[test]
+fn warnings_are_printed_before_a_render_error() {
+    let dir = project();
+    std::fs::write(dir.path().join("src/index.tsx"), THROWING).unwrap();
+    let output = oxmotion(dir.path(), &["still", "Main"]);
+    assert_eq!(output.code, 1);
+    assert_eq!(output.stdout, "");
+    let expected = "\
+warning: src/index.tsx:8:3: <Composition id=\"Main\"> doesn't support the prop \"unknownProp\", so it has no effect
+error: frame 0 · <Main>
+";
     assert!(output.stderr.starts_with(expected), "{}", output.stderr);
 }
