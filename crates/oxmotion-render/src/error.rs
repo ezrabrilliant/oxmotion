@@ -1,0 +1,33 @@
+use oxmotion_core::SourceLocation;
+use oxmotion_js::JsError;
+use oxmotion_media::AssetError;
+use oxmotion_raster::RasterError;
+use oxmotion_scene::SceneError;
+
+/// Why a project can't be loaded or a frame can't be rendered.
+#[derive(Debug, thiserror::Error)]
+pub enum RenderError {
+    #[error(transparent)]
+    Js(#[from] JsError),
+
+    #[error("{}can't load the font \"{family}\": {error}", prefix(location.as_ref()))]
+    FontFile {
+        family: String,
+        location: Option<SourceLocation>,
+        error: AssetError,
+    },
+
+    /// A font file that isn't a font.
+    #[error(transparent)]
+    Font(SceneError),
+
+    #[error("frame {frame}: {error}")]
+    Scene { frame: u32, error: SceneError },
+
+    #[error("frame {frame}: {error}")]
+    Raster { frame: u32, error: RasterError },
+}
+
+fn prefix(location: Option<&SourceLocation>) -> String {
+    location.map(|l| format!("{l}: ")).unwrap_or_default()
+}

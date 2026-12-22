@@ -1,0 +1,23 @@
+[package]
+name = "oxmotion-render"
+description = "Renders the frames of an oxmotion project; the Rust API for embedding oxmotion"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+oxmotion-core.workspace = true
+oxmotion-js.workspace = true
+oxmotion-media.workspace = true
+oxmotion-raster.workspace = true
+oxmotion-scene.workspace = true
+png.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true
