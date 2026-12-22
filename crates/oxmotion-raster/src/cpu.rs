@@ -11,13 +11,19 @@ use crate::convert::{
 };
 use crate::{MAX_SIDE, RasterError, Rasterizer};
 
-/// How many pixels a filter may add to the width and to the height of vello's bitmap.
+/// Limits the area of vello's bitmap for a filter to that of the bitmap around it, with
+/// this many pixels added to both the width and the height.
 ///
 /// Zooming in scales blurs too, without a limit, until the bitmap needs gigabytes or vello
-/// panics. A blur adds 3 standard deviations on each side, so this caps the deviation at
-/// 600 pixels of the frame, or at 424 if the blur is turned by 45°. The offset of a drop
-/// shadow needs its part as well. In a frame of 1920x1080, the slowest filter then takes
-/// about 0.7 seconds in a release build.
+/// panics. A blur adds 3 standard deviations on each side. If it is as large on both axes,
+/// its deviation is capped at 600 pixels of the frame, or at 424 if it is turned by 45°.
+///
+/// It is the area that counts, because a shadow can be far away from what casts it: a
+/// filter that adds little on one axis may add more on the other.
+///
+/// In a frame of 1920x1080, a release build then takes up to 0.7 seconds for a blur or
+/// shadow that is zoomed in. The slowest filter is a far shadow that is only blurred by a
+/// pixel or two, with 1.2 seconds.
 const MAX_FILTER_REACH: f64 = 3600.0;
 
 /// The widest bitmap vello_cpu 0.5 can draw. It could be a little higher than wide.
@@ -83,10 +89,7 @@ impl Rasterizer for CpuRasterizer {
             resources: &mut self.resources,
             open: Vec::new(),
             clips: Vec::new(),
-            room: Size::new(
-                MAX_BITMAP_SIDE - f64::from(width),
-                MAX_BITMAP_SIDE - f64::from(height),
-            ),
+            size: Size::new(width.into(), height.into()),
         };
         for item in &list.items {
             painter.draw(item)?;
@@ -113,11 +116,27 @@ fn needs_filter(item: &DisplayItem) -> bool {
     }
 }
 
+/// How much of its reach a filter can keep on each axis, from 0 to 1, if the bitmap around
+/// it has this size.
+fn kept_reach(size: Size, reach: Size) -> (f64, f64) {
+    let area = (size.width + MAX_FILTER_REACH) * (size.height + MAX_FILTER_REACH);
+    let kept = |side: f64, reach: f64, other_side: f64, other_reach: f64| {
+        let longest = area / (other_side + other_reach.min(MAX_FILTER_REACH));
+        // vello rounds up what it adds on each side, to a multiple of 4 pixels.
+        let room = longest.min(MAX_BITMAP_SIDE - 8.0) - side;
+        (room.max(0.0) / reach).min(1.0)
+    };
+    (
+        kept(size.width, reach.width, size.height, reach.height),
+        kept(size.height, reach.height, size.width, reach.width),
+    )
+}
+
 /// What a `Pop` has to undo.
 enum Open<'a> {
     Clip,
     Group,
-    /// With the clips that became layers when the filter started, and the room there was.
+    /// With the clips that became layers when the filter started, and the size before it.
     Filter(Vec<Clip<'a>>, Size),
 }
 
@@ -130,8 +149,8 @@ struct Painter<'a, 'list> {
     open: Vec<Open<'list>>,
     /// The clip paths in effect, outermost first.
     clips: Vec<Clip<'list>>,
-    /// How many pixels vello can still add to the width and height of its bitmaps.
-    room: Size,
+    /// The size of the bitmap vello draws into: the frame's, or that of the open filter.
+    size: Size,
 }
 
 impl<'list> Painter<'_, 'list> {
@@ -200,9 +219,9 @@ impl<'list> Painter<'_, 'list> {
             let clips = self.clips_to_layers();
             self.context.set_transform(affine(transform));
             self.context.push_clip_layer(&outside);
-            let room = self.push_filter(Filter::Blur { std_dev }, transform);
+            let size = self.push_filter(Filter::Blur { std_dev }, transform);
             self.context.fill_path(&path);
-            self.pop_filter(room);
+            self.pop_filter(size);
             self.context.pop_layer();
             self.layers_to_clips(clips);
         } else {
@@ -284,15 +303,15 @@ impl<'list> Painter<'_, 'list> {
                 self.clips.pop();
             }
             Some(Open::Group) => self.context.pop_layer(),
-            Some(Open::Filter(clips, room)) => {
-                self.pop_filter(room);
+            Some(Open::Filter(clips, size)) => {
+                self.pop_filter(size);
                 self.layers_to_clips(clips);
             }
             None => {}
         }
     }
 
-    /// Opens a filter layer and returns the room there was before, for `pop_filter`.
+    /// Opens a filter layer and returns the size to give to `pop_filter`.
     ///
     /// vello's bitmap for the layer is larger than the one around it, by as much as the
     /// filter reaches. A filter that reaches too far is scaled down as a whole, so the
@@ -301,23 +320,19 @@ impl<'list> Painter<'_, 'list> {
         let transform = affine(transform);
         let filter = filter(f, transform);
         let reach = filter.source_expansion(&transform).size();
-        // vello rounds up what it adds on each side, to a multiple of 4 pixels.
-        let limit = |room: f64| (room - 8.0).clamp(0.0, MAX_FILTER_REACH);
-        let scale_x = (limit(self.room.width) / reach.width).min(1.0);
-        let scale_y = (limit(self.room.height) / reach.height).min(1.0);
+        let size = self.size;
+        let (scale_x, scale_y) = kept_reach(size, reach);
         self.context
             .set_transform(transform.then_scale_non_uniform(scale_x, scale_y));
         self.context.push_filter_layer(filter);
         self.context.set_transform(transform);
-        let used = Size::new(reach.width * scale_x + 8.0, reach.height * scale_y + 8.0);
-        let room = self.room;
-        self.room -= used;
-        room
+        self.size += Size::new(reach.width * scale_x + 8.0, reach.height * scale_y + 8.0);
+        size
     }
 
-    fn pop_filter(&mut self, room: Size) {
+    fn pop_filter(&mut self, size: Size) {
         self.context.pop_layer();
-        self.room = room;
+        self.size = size;
     }
 
     /// Replaces the clip paths in effect with clip layers, and returns them.
@@ -642,7 +657,7 @@ mod tests {
                     layer: Layer::Filter(Filter::Blur { std_dev: 3.0 }),
                     transform,
                 },
-                solid(sharp(-9_650.0, -50.0, 10_000.0, 100.0), Color::BLACK),
+                solid(sharp(-1e6, -50.0, 1e6 + 350.0, 100.0), Color::BLACK),
                 DisplayItem::Pop,
             ],
         };
@@ -668,6 +683,55 @@ mod tests {
     }
 
     #[test]
+    fn bitmaps_stay_below_a_limit() {
+        let reaches = [0.0, 100.0, 3_600.0, 3_601.0, 20_000.0, 1e9, f64::INFINITY];
+        for (width, height) in [(1920.0, 1080.0), (40.0, 40.0), (65_000.0, 1.0)] {
+            let size = Size::new(width, height);
+            let area = (width + 3_600.0) * (height + 3_600.0);
+            for (x, y) in reaches.iter().flat_map(|x| reaches.map(|y| (*x, y))) {
+                let (kept_x, kept_y) = kept_reach(size, Size::new(x, y));
+                let grown = |side: f64, reach: f64, kept: f64| {
+                    // An infinite reach keeps nothing of itself.
+                    side + if kept > 0.0 { reach * kept } else { 0.0 }
+                };
+                let (w, h) = (grown(width, x, kept_x), grown(height, y, kept_y));
+                let case = format!("{width}x{height} and {x}, {y}: {w}x{h}");
+                assert!(w * h <= area * 1.000_001, "{case}");
+                assert!(w <= 65_400.0 && h <= 65_400.0, "{case}");
+                if width < 60_000.0 && x <= 3_600.0 && y <= 3_600.0 {
+                    assert_eq!((kept_x, kept_y), (1.0, 1.0), "{case}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_closed_filter_takes_no_room_from_the_next_one() {
+        // So wide that vello has only room for one of these blurs.
+        let blurred = |content: Option<DisplayItem>| {
+            let blur = DisplayItem::Push {
+                layer: Layer::Filter(Filter::Blur { std_dev: 3.0 }),
+                transform: Transform::scale(100.0, 1.0),
+            };
+            [Some(blur), content, Some(DisplayItem::Pop)]
+                .into_iter()
+                .flatten()
+        };
+        let half = || Some(solid(sharp(0.0, 0.0, 32_500.0, 1.0), Color::BLACK));
+        let render = |items| {
+            let list = DisplayList {
+                width: 65_000,
+                height: 1,
+                items,
+            };
+            CpuRasterizer::new(0).render(&list).unwrap()
+        };
+        let alone = render(blurred(half()).collect());
+        assert!((1..100).contains(&alone.pixel(32_550, 0)[3]));
+        assert!(render(blurred(None).chain(blurred(half())).collect()) == alone);
+    }
+
+    #[test]
     fn a_deviation_can_be_any_number() {
         // The square of these is no finite `f32`.
         for std_dev in [1e20, f32::INFINITY] {
@@ -677,7 +741,7 @@ mod tests {
                     // Keeps the bitmap low, and the test fast.
                     transform: Transform::scale(1.0, 1e-12),
                 },
-                solid(sharp(-5_000.0, 0.0, 5_020.0, 40.0), RED),
+                solid(sharp(-1e6, 0.0, 1e6 + 20.0, 40.0), RED),
                 DisplayItem::Pop,
             ]);
             let edge = frame.pixel(20, 20)[3];
@@ -687,35 +751,29 @@ mod tests {
 
     #[test]
     fn extreme_shadows_do_not_panic() {
-        for scale in [400.0, 1e5, 1e9] {
-            for (x, y) in [(scale, 1.0), (1.0, scale)] {
-                let transform = Transform::scale(x, y);
-                let cutout = sharp(0.0, 0.0, 0.01, 0.01);
-                let items = vec![
-                    DisplayItem::Shadow {
-                        shape: sharp(-50.0, -50.0, 100.0, 100.0),
-                        std_dev: 30.0,
-                        color: Color::BLACK,
-                        cutout,
-                        transform,
-                    },
-                    DisplayItem::Push {
-                        layer: Layer::Filter(Filter::DropShadow {
-                            x: 20.0,
-                            y: 20.0,
-                            std_dev: 5.0,
-                            color: BLUE,
-                        }),
-                        transform,
-                    },
-                    solid(sharp(0.0, 0.0, 10.0, 10.0), RED),
-                    DisplayItem::Pop,
-                ];
-                let frame = draw(items);
-                assert_eq!(frame.pixel(5, 5), [255, 0, 0, 255], "{x} {y}");
-                assert!(frame.pixel(39, 39)[3] > 100, "{x} {y}");
-            }
-        }
+        let frame = draw(vec![
+            DisplayItem::Shadow {
+                shape: sharp(-50.0, -50.0, 100.0, 100.0),
+                std_dev: 30.0,
+                color: Color::BLACK,
+                cutout: sharp(0.0, 0.0, 1e-12, 1e-12),
+                transform: Transform::scale(1e9, 1.0),
+            },
+            DisplayItem::Push {
+                layer: Layer::Filter(Filter::DropShadow {
+                    x: 20.0,
+                    y: 20.0,
+                    std_dev: 5.0,
+                    color: BLUE,
+                }),
+                transform: Transform::scale(1.0, 1e9),
+            },
+            solid(sharp(0.0, 0.0, 10.0, 10.0), RED),
+            DisplayItem::Pop,
+        ]);
+        assert_eq!(frame.pixel(5, 5), [255, 0, 0, 255]);
+        // 10.5 of 30 pixels before the edge of the first shadow: 64% of a Gaussian.
+        assert!((150..180).contains(&frame.pixel(39, 39)[3]));
     }
 
     #[test]
@@ -884,6 +942,61 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    #[test]
+    fn far_drop_shadows_land_where_css_puts_them() {
+        // Where the box starts, the offset of its shadow, and the deviation. Boxes left of
+        // the frame that only show their shadow are a common way to recolour a picture.
+        let cases = [
+            (1_600.0, -1_500.0, 0.0),
+            (100.0, 1_500.0, 6.0),
+            (-1_900.0, 2_000.0, 4.0),
+            (-9_899.0, 9_999.0, 0.0),
+        ];
+        for ((start, offset, std_dev), down) in cases
+            .iter()
+            .flat_map(|case| [(*case, false), (*case, true)])
+        {
+            // The same along the other axis, in a frame turned by a quarter.
+            let (width, height) = if down { (1080, 1920) } else { (1920, 1080) };
+            let along = |v: f64| if down { (0.0, v) } else { (v, 0.0) };
+            let (x, y) = along(start);
+            let (dx, dy) = along(offset);
+            let transform = Transform::translate(x, y);
+            let list = DisplayList {
+                width,
+                height,
+                items: vec![
+                    DisplayItem::Push {
+                        layer: Layer::Filter(Filter::DropShadow {
+                            x: dx as f32,
+                            y: dy as f32,
+                            std_dev,
+                            color: BLUE,
+                        }),
+                        transform,
+                    },
+                    DisplayItem::Fill {
+                        shape: Shape::Rounded(sharp(0.0, 0.0, 200.0, 200.0)),
+                        paint: Paint::Solid(RED),
+                        transform,
+                    },
+                    DisplayItem::Pop,
+                ],
+            };
+            let frame = CpuRasterizer::new(0).render(&list).unwrap();
+            let blue = |i| if down { frame.pixel(100, i) } else { frame.pixel(i, 100) }[2];
+            let shadow: Vec<u32> = (0..1920).filter(|i| blue(*i) > 127).collect();
+            let expected = (start + offset) as u32;
+            let ends = (shadow.first().copied(), shadow.last().copied());
+            assert_eq!(
+                ends,
+                (Some(expected), Some(expected + 199)),
+                "a box at {start} with an offset of {offset}, down: {down}"
+            );
+            assert_eq!(shadow.len(), 200);
         }
     }
 

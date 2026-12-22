@@ -128,15 +128,18 @@ pub(crate) fn font(font: &FontData) -> peniko::FontData {
 }
 
 /// The filter for a layer with this transform.
+///
+/// vello blurs a drop shadow by the same deviation on both axes. If the transform scales
+/// them differently, that is the average of the two.
 pub(crate) fn filter(filter: Filter, transform: Affine) -> filter_effects::Filter {
     // Only deviations above 0 blur. If the square of one is infinite, vello hangs or doesn't
     // blur.
     let deviation = |std_dev: f32| if std_dev > 0.0 { std_dev.min(1e9) } else { 0.0 };
     let mut graph = FilterGraph::new();
-    let output = match filter {
+    match filter {
         Filter::Blur { std_dev } => {
             let blur = FilterPrimitive::gaussian_blur(deviation(std_dev), EdgeMode::None);
-            graph.add(blur, None)
+            graph.add(blur, None);
         }
         Filter::DropShadow {
             x,
@@ -149,9 +152,12 @@ pub(crate) fn filter(filter: Filter, transform: Affine) -> filter_effects::Filte
             // the blur. vello also leaves a shadow where it was if it should move left or up
             // by more than the size of the bitmap. Moving everything the other way and back
             // again doesn't change the picture, but makes vello's bitmap large enough.
+            //
+            // Sharp shadows that move right or down are fine without. They don't get it,
+            // because it makes the filter reach three times as far as the shadow moves, and
+            // `push_filter` limits that.
             let offset = transform.with_translation(Vec2::ZERO) * Point::new(x.into(), y.into());
-            let blurred = std_dev > 0.0 && offset != Point::ZERO;
-            if blurred || offset.x < 0.0 || offset.y < 0.0 {
+            if std_dev > 0.0 || offset.x < 0.0 || offset.y < 0.0 {
                 graph.add(FilterPrimitive::Offset { dx: -x, dy: -y }, None);
                 graph.add(FilterPrimitive::Offset { dx: x, dy: y }, None);
             }
@@ -162,10 +168,9 @@ pub(crate) fn filter(filter: Filter, transform: Affine) -> filter_effects::Filte
                 color: color(c),
                 edge_mode: EdgeMode::None,
             };
-            graph.add(shadow, None)
+            graph.add(shadow, None);
         }
-    };
-    graph.set_output(output);
+    }
     filter_effects::Filter {
         graph: Arc::new(graph),
     }
