@@ -22,6 +22,9 @@ color = "0.3.3"
 # Layout, text and drawing. All of them still change their APIs between minor versions.
 taffy = { version = "=0.17.0", default-features = false, features = ["std", "taffy_tree", "flexbox"] }
 parley = "=0.14.0"
+vello_cpu = { version = "=0.5.0", default-features = false, features = ["std", "text", "png", "u8_pipeline", "multithreading"] }
+# vello_cpu's glyph renderer, for the one type vello_cpu doesn't re-export (FontEmbolden).
+glifo = { version = "=0.6.0", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"

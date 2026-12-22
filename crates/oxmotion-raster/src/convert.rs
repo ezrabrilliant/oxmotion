@@ -1,0 +1,170 @@
+//! Display-list types in vello's vocabulary.
+
+use oxmotion_core::{
+    BlendMode, Color, Filter, FontData, Gradient, GradientKind, RoundedRect, Shape, Transform,
+};
+use vello_cpu::color::{AlphaColor, Srgb};
+use vello_cpu::filter_effects::{self, EdgeMode, FilterPrimitive};
+use vello_cpu::kurbo::{Affine, BezPath, Rect};
+use vello_cpu::peniko::{self, Blob, ColorStop, Mix};
+
+/// How far a Bézier curve's control points lie along the tangents when it stands in for
+/// a quarter of an ellipse: 4/3 · (√2 − 1).
+const KAPPA: f64 = 0.552_284_749_830_793_4;
+
+pub(crate) fn affine(transform: &Transform) -> Affine {
+    Affine::new(transform.0)
+}
+
+pub(crate) fn color(c: Color) -> AlphaColor<Srgb> {
+    AlphaColor::from_rgba8(c.r, c.g, c.b, c.a)
+}
+
+pub(crate) fn rect(rounded: &RoundedRect) -> Rect {
+    let r = &rounded.rect;
+    Rect::new(r.x, r.y, r.right(), r.bottom())
+}
+
+/// The outline of a shape. It must be filled with the non-zero rule.
+pub(crate) fn outline(shape: &Shape) -> BezPath {
+    match shape {
+        Shape::Rounded(outer) => rounded(outer),
+        Shape::Ring { outer, inner } => without(rounded(outer), inner),
+        Shape::Polygon(points) => {
+            let mut path = BezPath::new();
+            for (i, p) in points.iter().enumerate() {
+                if i == 0 {
+                    path.move_to((p.x, p.y));
+                } else {
+                    path.line_to((p.x, p.y));
+                }
+            }
+            path.close_path();
+            path
+        }
+    }
+}
+
+/// A clockwise path with a hole in it.
+///
+/// The hole runs the other way round, so where its edge lies on the path's edge the two
+/// cancel out exactly. The even-odd rule would leave a faint line there, because it sees
+/// a half-covered pixel twice.
+pub(crate) fn without(mut path: BezPath, hole: &RoundedRect) -> BezPath {
+    if !hole.rect.is_empty() {
+        path.extend(rounded(hole).reverse_subpaths());
+    }
+    path
+}
+
+/// A rounded rectangle, clockwise.
+pub(crate) fn rounded(shape: &RoundedRect) -> BezPath {
+    let r = &shape.rect;
+    let (left, top, right, bottom) = (r.x, r.y, r.right(), r.bottom());
+    let [tl, tr, br, bl] = shape.radii;
+    // Where each curve starts, the corner it cuts off, and where it ends.
+    let corners = [
+        ((left, top + tl.y), (left, top), (left + tl.x, top)),
+        ((right - tr.x, top), (right, top), (right, top + tr.y)),
+        (
+            (right, bottom - br.y),
+            (right, bottom),
+            (right - br.x, bottom),
+        ),
+        ((left + bl.x, bottom), (left, bottom), (left, bottom - bl.y)),
+    ];
+    let mut path = BezPath::new();
+    for (i, (from, corner, to)) in corners.into_iter().enumerate() {
+        if i == 0 {
+            path.move_to(from);
+        } else {
+            path.line_to(from);
+        }
+        if from != to {
+            let control = |p: (f64, f64)| {
+                (
+                    p.0 + (corner.0 - p.0) * KAPPA,
+                    p.1 + (corner.1 - p.1) * KAPPA,
+                )
+            };
+            path.curve_to(control(from), control(to), to);
+        }
+    }
+    path.close_path();
+    path
+}
+
+/// The gradient, and the transform that turns its circle into the right ellipse.
+pub(crate) fn gradient(gradient: &Gradient) -> (peniko::Gradient, Affine) {
+    let stops: Vec<ColorStop> = gradient
+        .stops
+        .iter()
+        .map(|stop| ColorStop::from((stop.offset, color(stop.color))))
+        .collect();
+    let (geometry, transform) = match gradient.kind {
+        GradientKind::Linear { start, end } => (
+            peniko::Gradient::new_linear((start.x, start.y), (end.x, end.y)),
+            Affine::IDENTITY,
+        ),
+        GradientKind::Radial {
+            center,
+            radius_x,
+            radius_y,
+        } => (
+            peniko::Gradient::new_radial((0.0, 0.0), radius_x as f32),
+            Affine::translate((center.x, center.y))
+                * Affine::scale_non_uniform(1.0, radius_y / radius_x),
+        ),
+    };
+    (geometry.with_stops(stops.as_slice()), transform)
+}
+
+pub(crate) fn font(font: &FontData) -> peniko::FontData {
+    // Keeping the id lets vello find the glyphs it already prepared.
+    let blob = Blob::from_raw_parts(font.bytes.clone(), font.id);
+    peniko::FontData::new(blob, font.index)
+}
+
+pub(crate) fn filter(filter: Filter) -> filter_effects::Filter {
+    filter_effects::Filter::from_primitive(match filter {
+        Filter::Blur { std_dev } => FilterPrimitive::GaussianBlur {
+            std_deviation_x: std_dev,
+            std_deviation_y: std_dev,
+            edge_mode: EdgeMode::None,
+        },
+        Filter::DropShadow {
+            x,
+            y,
+            std_dev,
+            color: c,
+        } => FilterPrimitive::DropShadow {
+            dx: x,
+            dy: y,
+            std_deviation: std_dev,
+            color: color(c),
+            edge_mode: EdgeMode::None,
+        },
+    })
+}
+
+pub(crate) fn blend(mode: BlendMode) -> peniko::BlendMode {
+    let mix = match mode {
+        BlendMode::Normal => Mix::Normal,
+        BlendMode::Multiply => Mix::Multiply,
+        BlendMode::Screen => Mix::Screen,
+        BlendMode::Overlay => Mix::Overlay,
+        BlendMode::Darken => Mix::Darken,
+        BlendMode::Lighten => Mix::Lighten,
+        BlendMode::ColorDodge => Mix::ColorDodge,
+        BlendMode::ColorBurn => Mix::ColorBurn,
+        BlendMode::HardLight => Mix::HardLight,
+        BlendMode::SoftLight => Mix::SoftLight,
+        BlendMode::Difference => Mix::Difference,
+        BlendMode::Exclusion => Mix::Exclusion,
+        BlendMode::Hue => Mix::Hue,
+        BlendMode::Saturation => Mix::Saturation,
+        BlendMode::Color => Mix::Color,
+        BlendMode::Luminosity => Mix::Luminosity,
+    };
+    mix.into()
+}
