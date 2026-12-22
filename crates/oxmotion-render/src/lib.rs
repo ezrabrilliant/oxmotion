@@ -17,7 +17,9 @@
 mod error;
 mod frame;
 mod image;
+mod project;
 mod warnings;
+mod window;
 
 pub use error::RenderError;
 pub use frame::{FrameRenderer, RenderOptions, on_render_thread};
@@ -29,4 +31,5 @@ pub use oxmotion_js::{JsError, LoadOptions};
 pub use oxmotion_media::AssetError;
 pub use oxmotion_raster::RasterError;
 pub use oxmotion_scene::SceneError;
+pub use project::{Project, RenderedFrame};
 pub use warnings::WarningLog;

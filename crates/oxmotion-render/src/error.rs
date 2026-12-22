@@ -26,6 +26,9 @@ pub enum RenderError {
 
     #[error("frame {frame}: {error}")]
     Raster { frame: u32, error: RasterError },
+
+    #[error("cancelled")]
+    Cancelled,
 }
 
 fn prefix(location: Option<&SourceLocation>) -> String {

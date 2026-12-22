@@ -45,11 +45,26 @@ impl FrameRenderer {
     pub fn load(root: &Path, entry: &str, options: RenderOptions) -> Result<Self, RenderError> {
         let engine = QuickJsEngine::load(root, entry, options.js)?;
         let fonts = load_fonts(root, engine.fonts(), options.system_fonts)?;
-        Ok(FrameRenderer {
+        Ok(Self::new(engine, fonts, options.raster_threads))
+    }
+
+    /// Like `load`, with fonts that were read before.
+    pub(crate) fn with_fonts(
+        root: &Path,
+        entry: &str,
+        options: RenderOptions,
+        fonts: FontLibrary,
+    ) -> Result<Self, RenderError> {
+        let engine = QuickJsEngine::load(root, entry, options.js)?;
+        Ok(Self::new(engine, fonts, options.raster_threads))
+    }
+
+    fn new(engine: QuickJsEngine, fonts: FontLibrary, raster_threads: u16) -> Self {
+        FrameRenderer {
             engine,
             scenes: SceneBuilder::new(fonts),
-            rasterizer: CpuRasterizer::new(options.raster_threads),
-        })
+            rasterizer: CpuRasterizer::new(raster_threads),
+        }
     }
 
     pub fn compositions(&self) -> &[CompositionInfo] {
@@ -101,7 +116,7 @@ impl FrameRenderer {
 }
 
 /// Reads the files of every `loadFont()` call.
-fn load_fonts(
+pub(crate) fn load_fonts(
     root: &Path,
     registrations: &[FontRegistration],
     system_fonts: bool,
@@ -127,13 +142,18 @@ fn load_fonts(
 /// and waits for it.
 pub fn on_render_thread<T: Send>(work: impl FnOnce() -> T + Send) -> T {
     std::thread::scope(|scope| {
-        let thread = std::thread::Builder::new()
-            .name("oxmotion-render".into())
-            .stack_size(STACK_BYTES)
+        let thread = render_thread()
             .spawn_scoped(scope, work)
             .expect("the system can start a thread");
         thread
             .join()
             .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
     })
+}
+
+/// A thread that can run a `FrameRenderer`.
+pub(crate) fn render_thread() -> std::thread::Builder {
+    std::thread::Builder::new()
+        .name("oxmotion-render".into())
+        .stack_size(STACK_BYTES)
 }
