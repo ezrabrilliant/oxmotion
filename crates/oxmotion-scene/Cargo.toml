@@ -1,0 +1,16 @@
+[package]
+name = "oxmotion-scene"
+description = "Turns oxmotion element trees into display lists: CSS values, layout and text"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+oxmotion-core.workspace = true
+color.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

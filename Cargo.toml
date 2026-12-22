@@ -17,6 +17,8 @@ oxc_sourcemap = "11"
 rquickjs = { version = "=0.15.0", default-features = false, features = ["std", "loader"] }
 # Measures the thread's remaining stack; its unsafe code stays in the dependency.
 stacker = "=0.1.25"
+# CSS colours. vello and parley use the same crate, so it adds nothing to a build.
+color = "0.3.3"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
