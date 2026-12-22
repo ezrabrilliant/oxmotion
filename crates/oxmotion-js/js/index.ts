@@ -17,3 +17,6 @@ export const Span = "Span";
 export { interpolate } from "./interpolate.ts";
 export { Easing } from "./easing.ts";
 export { spring, measureSpring } from "./spring.ts";
+
+// Files and fonts.
+export { loadFont, staticFile } from "./fonts.ts";

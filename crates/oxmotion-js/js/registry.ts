@@ -10,6 +10,7 @@ import {
   type Source,
   type Warning,
 } from "./element.ts";
+import { takeFonts } from "./fonts.ts";
 
 export type CompositionProps = {
   id: string;
@@ -59,7 +60,7 @@ export function getComposition(index: number): Registered {
 }
 
 /**
- * Called by Rust once per load. Returns `{ compositions, warnings }` as JSON.
+ * Called by Rust once per load. Returns `{ compositions, fonts, warnings }` as JSON.
  * `inputPropsJson` arrives as `undefined` when Rust passes `None`.
  */
 export function registerCompositions(root: unknown, inputPropsJson: string | undefined, entry: string): string {
@@ -73,7 +74,8 @@ export function registerCompositions(root: unknown, inputPropsJson: string | und
     throw new Error(`The default export of ${entryFile} contains no <Composition>`);
   }
   const compositions = registered.map((c) => c.json).join(",");
-  return `{"compositions":[${compositions}],"warnings":${JSON.stringify(warnings)}}`;
+  const fonts = JSON.stringify(takeFonts());
+  return `{"compositions":[${compositions}],"fonts":${fonts},"warnings":${JSON.stringify(warnings)}}`;
 }
 
 /** `top` is true for the default export itself. */

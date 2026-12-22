@@ -3,7 +3,7 @@ use std::path::Path;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use oxmotion_core::{CompositionInfo, FrameOutput, SourceLocation, Warning};
+use oxmotion_core::{CompositionInfo, FontRegistration, FrameOutput, SourceLocation, Warning};
 use rquickjs::{
     CatchResultExt, CaughtError, Context, Ctx, Function, Module, Object, Persistent, Runtime, Value,
 };
@@ -20,6 +20,9 @@ use crate::{JsError, StackFrame};
 pub trait JsEngine {
     /// The compositions registered in the entry file.
     fn compositions(&self) -> &[CompositionInfo];
+
+    /// The fonts the project's modules registered with `loadFont()`, in call order.
+    fn fonts(&self) -> &[FontRegistration];
 
     /// Problems found while loading that didn't stop it, such as unknown
     /// `<Composition>` props.
@@ -114,6 +117,7 @@ pub struct QuickJsEngine {
     /// expand.ts's `failureSite`: where a failed frame's error passed through.
     failure_site: Persistent<Function<'static>>,
     compositions: Vec<CompositionInfo>,
+    fonts: Vec<FontRegistration>,
     load_warnings: Vec<Warning>,
     options: LoadOptions,
     // Declared last so the runtime outlives the context and functions above.
@@ -124,7 +128,27 @@ pub struct QuickJsEngine {
 #[derive(Deserialize)]
 struct Registration {
     compositions: Vec<CompositionInfo>,
+    fonts: Vec<LoadedFont>,
     warnings: Vec<Warning>,
+}
+
+/// A `loadFont()` call as fonts.ts records it: its options and the JS stack of the call.
+#[derive(Deserialize)]
+struct LoadedFont {
+    #[serde(flatten)]
+    font: FontRegistration,
+    stack: String,
+}
+
+impl LoadedFont {
+    /// Fills in where in the user's source the font was loaded.
+    fn locate(self, registry: &ModuleRegistry) -> FontRegistration {
+        let call = map_stack(registry, &self.stack).into_iter().next();
+        FontRegistration {
+            source: call.map(|frame| frame.location),
+            ..self.font
+        }
+    }
 }
 
 /// The component path and innermost component element of a frame's error, as
@@ -235,6 +259,11 @@ impl QuickJsEngine {
         });
         budget.disarm();
         let (registration, render, failure_site) = loaded?;
+        let fonts = registration
+            .fonts
+            .into_iter()
+            .map(|font| font.locate(&registry.borrow()))
+            .collect();
         Ok(QuickJsEngine {
             context,
             registry,
@@ -242,6 +271,7 @@ impl QuickJsEngine {
             render,
             failure_site,
             compositions: registration.compositions,
+            fonts,
             load_warnings: registration.warnings,
             options,
             _runtime: runtime,
@@ -281,6 +311,10 @@ impl QuickJsEngine {
 impl JsEngine for QuickJsEngine {
     fn compositions(&self) -> &[CompositionInfo] {
         &self.compositions
+    }
+
+    fn fonts(&self) -> &[FontRegistration] {
+        &self.fonts
     }
 
     fn load_warnings(&self) -> &[Warning] {
