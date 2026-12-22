@@ -645,3 +645,44 @@ export default <Composition id="Main" component={Main} width={100} height={100} 
         "Error: <Composition id=\"Main\">: defaultProps can't be stored as JSON: BigInt are forbidden in JSON.stringify (src/index.tsx:3:16)"
     );
 }
+
+#[test]
+fn thrown_messages_with_half_an_emoji_keep_a_replacement_character() {
+    let message = |thrown: &str| {
+        let main = format!(
+            "const h = \"🚀\".slice(0, 1);\nconst Inner = () => {{ {thrown} }};\nexport const Main = () => <Inner />;\n"
+        );
+        match render_main(&main, 0).unwrap_err() {
+            JsError::Runtime { message, .. } => message,
+            other => panic!("expected a runtime error, got {other:?}"),
+        }
+    };
+    assert_eq!(
+        message("throw new Error(\"no title \" + h);"),
+        "Error: no title \u{fffd}"
+    );
+    assert_eq!(
+        message("throw \"no title \" + h;"),
+        "a non-Error value was thrown: no title \u{fffd}"
+    );
+    assert_eq!(
+        message("const e = new Error(\"x\"); e.name = \"Bad\" + h; throw e;"),
+        "Bad\u{fffd}: x"
+    );
+}
+
+#[test]
+fn a_load_font_option_with_half_an_emoji_loads() {
+    let entry = format!("import \"./fonts\";\n{ENTRY}");
+    let dir = project(&[
+        ("src/index.tsx", &entry),
+        ("src/Main.tsx", "export const Main = () => null;\n"),
+        (
+            "src/fonts.ts",
+            "import { loadFont } from \"oxmotion\";\nconst h = \"🚀\".slice(0, 1);\nloadFont({ family: \"Fam\" + h, src: \"public/x.ttf\" });\n",
+        ),
+    ]);
+    let engine = load(dir.path()).unwrap();
+    let families: Vec<&str> = engine.fonts().iter().map(|f| f.family.as_str()).collect();
+    assert_eq!(families, ["Fam\u{fffd}"]);
+}

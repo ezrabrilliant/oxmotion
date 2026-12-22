@@ -5,6 +5,7 @@ import {
   Fragment,
   isElement,
   unknownProps,
+  wellFormedJson,
   type Component,
   type OxElement,
   type Source,
@@ -74,8 +75,8 @@ export function registerCompositions(root: unknown, inputPropsJson: string | und
     throw new Error(`The default export of ${entryFile} contains no <Composition>`);
   }
   const compositions = registered.map((c) => c.json).join(",");
-  const fonts = JSON.stringify(takeFonts());
-  return `{"compositions":[${compositions}],"fonts":${fonts},"warnings":${JSON.stringify(warnings)}}`;
+  const fonts = wellFormedJson(takeFonts());
+  return `{"compositions":[${compositions}],"fonts":${fonts},"warnings":${wellFormedJson(warnings)}}`;
 }
 
 /** `top` is true for the default export itself. */
@@ -143,7 +144,7 @@ function add(element: OxElement, inputProps: Record<string, unknown>): void {
   };
   let json: string;
   try {
-    json = JSON.stringify(info);
+    json = wellFormedJson(info);
   } catch (error) {
     throw fail(`defaultProps can't be stored as JSON: ${error instanceof Error ? error.message : String(error)}`);
   }

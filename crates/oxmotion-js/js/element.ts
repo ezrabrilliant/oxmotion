@@ -51,6 +51,22 @@ export function warning(message: string, source: Source | null): Warning {
   return source ? { message, source: location(source) } : { message };
 }
 
+/**
+ * JSON for Rust. A lone surrogate, such as half an emoji, would make Rust's JSON parser
+ * fail, so the strings and keys are made well-formed first. Use it where data is read once
+ * per load; per-frame output doesn't need it because its strings are made well-formed when
+ * they are emitted.
+ */
+export function wellFormedJson(value: unknown): string {
+  return JSON.stringify(value, (_key, item: unknown) => {
+    if (typeof item === "string") return item.toWellFormed();
+    if (typeof item === "object" && item !== null && !Array.isArray(item)) {
+      return Object.fromEntries(Object.entries(item).map(([key, child]) => [key.toWellFormed(), child]));
+    }
+    return item;
+  });
+}
+
 /** A warning for each prop of `props` that `element` (e.g. "<Box>") doesn't support. */
 export function unknownProps(
   element: string,
@@ -60,7 +76,7 @@ export function unknownProps(
 ): Warning[] {
   return Object.keys(props)
     .filter((key) => !supported.includes(key))
-    .map((key) => warning(`${element} doesn't support the prop "${key}", so it has no effect`, source));
+    .map((key) => warning(`${element} doesn't support the prop "${key.toWellFormed()}", so it has no effect`, source));
 }
 
 /** " (src/Intro.tsx:12:7)" for messages, or "" when the location is unknown. */

@@ -240,7 +240,8 @@ function normalizeStyle(style: unknown, kind: string, source: Source | null): Re
     warn(`<${kind}> style must be an object, got ${describe(style)}`, source);
     return out;
   }
-  for (const [key, value] of Object.entries(style as Record<string, unknown>)) {
+  for (const [rawKey, value] of Object.entries(style as Record<string, unknown>)) {
+    const key = rawKey.toWellFormed();
     if (value === undefined || value === null) continue;
     if (typeof value === "string") {
       out[key] = value.toWellFormed();
