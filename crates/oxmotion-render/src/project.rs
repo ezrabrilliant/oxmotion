@@ -95,18 +95,8 @@ impl Project {
         mut each: impl FnMut(RenderedFrame) -> Result<(), E>,
     ) -> Result<(), E> {
         let info = self.composition(composition)?;
-        if frames.is_empty() {
-            return Ok(());
-        }
+        self.check_range(info, &frames)?;
         let (first, last) = frames.into_inner();
-        if last >= info.duration_in_frames {
-            return Err(RenderError::Js(JsError::FrameOutOfRange {
-                id: info.id.clone(),
-                frame: last,
-                duration: info.duration_in_frames,
-            })
-            .into());
-        }
         let count = last - first + 1;
         let (size, workers) = window_and_workers(concurrency.clamp(1, count as usize), info);
         let window = Window::new(count, size, cancelled);
@@ -127,6 +117,23 @@ impl Project {
             }
             Ok(())
         })
+    }
+
+    /// Checks that a range has frames, and that the composition has them all.
+    pub(crate) fn check_range(
+        &self,
+        info: &CompositionInfo,
+        frames: &RangeInclusive<u32>,
+    ) -> Result<(), RenderError> {
+        let (first, last) = (*frames.start(), *frames.end());
+        if first <= last && last < info.duration_in_frames {
+            return Ok(());
+        }
+        Err(RenderError::Js(JsError::FrameOutOfRange {
+            id: info.id.clone(),
+            frame: first.max(last),
+            duration: info.duration_in_frames,
+        }))
     }
 
     /// Renders frames until there are no more. The first frame of a worker loads its engine.

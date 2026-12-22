@@ -9,6 +9,7 @@ repository.workspace = true
 
 [dependencies]
 clap.workspace = true
+ctrlc = { workspace = true, features = ["termination"] }
 oxmotion-render.workspace = true
 serde_json.workspace = true
 

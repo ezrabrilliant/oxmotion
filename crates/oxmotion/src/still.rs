@@ -7,9 +7,7 @@ use oxmotion_render::{
 };
 
 use crate::CliError;
-
-/// The file that registers the compositions.
-const ENTRY: &str = "src/index.tsx";
+use crate::project::{ENTRY, find_project, read_props};
 
 #[derive(Args)]
 pub struct StillArgs {
@@ -41,14 +39,7 @@ pub fn run(args: &StillArgs) -> Result<(), CliError> {
             output.display()
         )));
     }
-    let root = std::env::current_dir()
-        .map_err(|e| CliError::Usage(format!("can't find the current folder: {e}")))?;
-    if !root.join(ENTRY).is_file() {
-        return Err(CliError::Usage(format!(
-            "there is no {ENTRY} in {}; run oxmotion in your project's folder",
-            root.display()
-        )));
-    }
+    let root = find_project()?;
     let options = RenderOptions {
         js: LoadOptions {
             input_props: args.props.as_deref().map(read_props).transpose()?,
@@ -89,26 +80,6 @@ pub fn run(args: &StillArgs) -> Result<(), CliError> {
 fn extra_threads() -> u16 {
     let cores = std::thread::available_parallelism().map_or(1, usize::from);
     u16::try_from(cores - 1).unwrap_or(u16::MAX)
-}
-
-/// `--props` is JSON when it starts with `{` or `[`, and a file name otherwise. A byte
-/// order mark at the start of the text is skipped, as PowerShell 5.1 writes one.
-fn read_props(props: &str) -> Result<serde_json::Value, CliError> {
-    let (text, origin) = if props.trim_start().starts_with(['{', '[']) {
-        (props.to_string(), "--props".to_string())
-    } else {
-        let bytes = std::fs::read(props)
-            .map_err(|e| CliError::Usage(format!("can't read the props file {props}: {e}")))?;
-        let text = String::from_utf8(bytes).map_err(|_| {
-            CliError::Usage(format!(
-                "can't read the props file {props}: it isn't UTF-8; save it as UTF-8"
-            ))
-        })?;
-        (text, props.to_string())
-    };
-    let json = text.strip_prefix('\u{feff}').unwrap_or(&text);
-    serde_json::from_str(json)
-        .map_err(|e| CliError::Usage(format!("{origin} isn't valid JSON: {e}")))
 }
 
 fn write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {

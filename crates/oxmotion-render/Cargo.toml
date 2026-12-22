@@ -9,6 +9,7 @@ repository.workspace = true
 
 [dependencies]
 oxmotion-core.workspace = true
+oxmotion-encode.workspace = true
 oxmotion-js.workspace = true
 oxmotion-media.workspace = true
 oxmotion-raster.workspace = true

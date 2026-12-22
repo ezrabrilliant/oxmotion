@@ -1,4 +1,5 @@
 use oxmotion_core::SourceLocation;
+use oxmotion_encode::EncodeError;
 use oxmotion_js::JsError;
 use oxmotion_media::AssetError;
 use oxmotion_raster::RasterError;
@@ -26,6 +27,13 @@ pub enum RenderError {
 
     #[error("frame {frame}: {error}")]
     Raster { frame: u32, error: RasterError },
+
+    #[error(transparent)]
+    Encode(#[from] EncodeError),
+
+    /// `Video::strict` is on, and there was a warning.
+    #[error("stopped because of the warnings, as --strict asks")]
+    Strict,
 
     #[error("cancelled")]
     Cancelled,

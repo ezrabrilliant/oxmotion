@@ -18,6 +18,7 @@ mod error;
 mod frame;
 mod image;
 mod project;
+mod video;
 mod warnings;
 mod window;
 
@@ -27,9 +28,11 @@ pub use image::encode_png;
 pub use oxmotion_core::{
     CompositionInfo, DisplayList, ElementTree, FrameBuffer, SourceLocation, Warning,
 };
+pub use oxmotion_encode::{EncodeError, Ffmpeg, FfmpegError};
 pub use oxmotion_js::{JsError, LoadOptions};
 pub use oxmotion_media::AssetError;
 pub use oxmotion_raster::RasterError;
 pub use oxmotion_scene::SceneError;
 pub use project::{Project, RenderedFrame};
+pub use video::{Progress, Video, default_concurrency};
 pub use warnings::WarningLog;

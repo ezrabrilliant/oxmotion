@@ -1,11 +1,13 @@
 //! The `oxmotion` command.
 
+mod project;
+mod render;
 mod still;
 
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
-use oxmotion_render::{JsError, RenderError};
+use oxmotion_render::{EncodeError, JsError, RenderError};
 
 /// Programmatic video in TSX, rendered natively.
 #[derive(Parser)]
@@ -17,6 +19,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Render a video as MP4
+    Render(render::RenderArgs),
     /// Render one frame as a PNG image
     Still(still::StillArgs),
 }
@@ -28,6 +32,8 @@ enum CliError {
     Usage(String),
     /// The project couldn't be rendered: exit code 1.
     Render(String),
+    /// The user pressed Ctrl+C: exit code 130, as in most programs.
+    Cancelled,
 }
 
 impl From<RenderError> for CliError {
@@ -38,7 +44,9 @@ impl From<RenderError> for CliError {
                 JsError::UnknownComposition { .. }
                 | JsError::FrameOutOfRange { .. }
                 | JsError::InvalidInputProps { .. },
-            ) => CliError::Usage(message),
+            )
+            | RenderError::Encode(EncodeError::Output { .. }) => CliError::Usage(message),
+            RenderError::Cancelled => CliError::Cancelled,
             _ => CliError::Render(message),
         }
     }
@@ -46,12 +54,14 @@ impl From<RenderError> for CliError {
 
 fn main() -> ExitCode {
     let result = match Cli::parse().command {
+        Command::Render(args) => render::run(args),
         Command::Still(args) => still::run(&args),
     };
     let (message, code) = match result {
         Ok(()) => return ExitCode::SUCCESS,
         Err(CliError::Render(message)) => (message, 1),
         Err(CliError::Usage(message)) => (message, 2),
+        Err(CliError::Cancelled) => ("cancelled".to_string(), 130),
     };
     eprintln!("error: {message}");
     ExitCode::from(code)

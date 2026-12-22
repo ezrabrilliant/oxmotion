@@ -1,0 +1,300 @@
+//! End-to-end tests of `oxmotion render`. The ones that need FFmpeg are skipped by a plain
+//! `cargo test`; run them with `cargo test --workspace -- --ignored`.
+
+mod common;
+
+use std::path::Path;
+use std::process::Command;
+
+use common::{command, oxmotion, run, write_project};
+
+const WIDTH: usize = 320;
+const HEIGHT: usize = 48;
+const BITS: usize = 16;
+
+/// Each frame shows its own number as 16 black or white blocks, the lowest bit first.
+/// Frames take different times, so the workers finish them out of order.
+const BARCODE: &str = r#"import { Box, Composition, Fill, useCurrentFrame } from "oxmotion";
+
+function Barcode() {
+  const frame = useCurrentFrame();
+  let sum = 0;
+  for (let i = 0; i < (frame % 7) * 20000; i++) sum += i;
+  return (
+    <Fill style={{ flexDirection: "row" }}>
+      {Array.from({ length: 16 }, (_, bit) => (
+        <Box style={{ width: 20, height: 48, background: (frame >> bit) & 1 ? "white" : "black" }} />
+      ))}
+    </Fill>
+  );
+}
+
+export default (
+  <Composition id="Barcode" component={Barcode} width={320} height={48} fps={30} durationInFrames={90} />
+);
+"#;
+
+/// The frame numbers a video shows.
+fn barcodes(video: &Path) -> Vec<usize> {
+    let decoded = Command::new("ffmpeg")
+        .args(["-v", "error", "-i"])
+        .arg(video)
+        .args(["-f", "rawvideo", "-pix_fmt", "gray", "-"])
+        .output()
+        .unwrap();
+    let read = |frame: &[u8]| {
+        let block = WIDTH / BITS;
+        let middle = |bit: usize| frame[HEIGHT / 2 * WIDTH + bit * block + block / 2];
+        (0..BITS)
+            .filter(|bit| middle(*bit) > 127)
+            .map(|bit| 1 << bit)
+            .sum()
+    };
+    decoded.stdout.chunks(WIDTH * HEIGHT).map(read).collect()
+}
+
+/// What ffprobe says about a video's streams, one `name=value` per line.
+fn probe(video: &Path) -> String {
+    let entries = "stream=codec_type,codec_name,width,height,pix_fmt,r_frame_rate,nb_frames,duration,color_space";
+    let output = Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-show_entries",
+            entries,
+            "-of",
+            "default=nw=1",
+        ])
+        .arg(video)
+        .output()
+        .unwrap();
+    let text = String::from_utf8(output.stdout).unwrap();
+    text.lines()
+        .map(|line| format!("{}\n", line.trim_end()))
+        .collect()
+}
+
+fn files(folder: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+#[ignore = "needs FFmpeg"]
+fn every_frame_is_in_the_video_once_and_in_order() {
+    let dir = write_project(BARCODE);
+    let output = oxmotion(dir.path(), &["render", "Barcode", "--concurrency", "8"]);
+    assert_eq!(output.stderr, "");
+    assert_eq!(
+        output.stdout,
+        "out/Barcode.mp4 (320x48, 90 frames, 3.00 s)\n"
+    );
+    assert_eq!(output.code, 0);
+    assert_eq!(files(&dir.path().join("out")), ["Barcode.mp4"]);
+    let video = dir.path().join("out/Barcode.mp4");
+    assert_eq!(barcodes(&video), (0..90).collect::<Vec<usize>>());
+    // One stream, so there is no sound.
+    assert_eq!(
+        probe(&video),
+        "\
+codec_name=h264
+codec_type=video
+width=320
+height=48
+pix_fmt=yuv420p
+color_space=bt709
+r_frame_rate=30/1
+duration=3.000000
+nb_frames=90
+"
+    );
+}
+
+#[test]
+#[ignore = "needs FFmpeg"]
+fn a_part_of_the_video_can_be_rendered() {
+    let dir = write_project(BARCODE);
+    let args = [
+        "render", "Barcode", "--frames", "60-74", "-o", "a/b.MP4", "--crf", "30",
+    ];
+    let output = oxmotion(dir.path(), &args);
+    assert_eq!(output.stdout, "a/b.MP4 (320x48, 15 frames, 0.50 s)\n");
+    let video = dir.path().join("a/b.MP4");
+    assert_eq!(barcodes(&video), (60..75).collect::<Vec<usize>>());
+}
+
+/// A project that warns on every frame, and fails at frame 20.
+fn warning_project() -> tempfile::TempDir {
+    write_project(
+        r#"import { Box, Composition, useCurrentFrame } from "oxmotion";
+
+function Main() {
+  const frame = useCurrentFrame();
+  if (frame === 20) throw new Error("boom");
+  Math.random();
+  return <Box style={{ width: `${frame}vw` }} />;
+}
+
+export default <Composition id="Main" component={Main} width={64} height={64} fps={30} durationInFrames={30} />;
+"#,
+    )
+}
+
+const WARNING: &str = "warning: src/index.tsx:7:10: <Box> style.width: expected a length such as 12px or 50%, found \"0vw\" (character 1)";
+const HINT: &str = "hint: Math.random() is seeded from the frame number, so it returns the same values for the same frame on every render";
+
+#[test]
+#[ignore = "needs FFmpeg"]
+fn warnings_are_counted_and_strict_makes_them_errors() {
+    let dir = warning_project();
+    let output = oxmotion(dir.path(), &["render", "Main", "--frames", "0-9"]);
+    assert_eq!(
+        output.stderr,
+        format!("{HINT} (10 times)\n{WARNING} (10 times)\n")
+    );
+    assert_eq!(output.code, 0);
+
+    let args = [
+        "render",
+        "Main",
+        "--frames",
+        "0-9",
+        "--strict",
+        "-o",
+        "strict.mp4",
+    ];
+    let strict = oxmotion(dir.path(), &args);
+    assert_eq!(
+        strict.stderr,
+        format!("{HINT}\n{WARNING}\nerror: stopped because of the warnings, as --strict asks\n")
+    );
+    assert_eq!((strict.code, strict.stdout.as_str()), (1, ""));
+    assert_eq!(files(dir.path()), ["out", "src"]);
+}
+
+#[test]
+#[ignore = "needs FFmpeg"]
+fn a_failed_render_keeps_the_old_video() {
+    let dir = warning_project();
+    std::fs::write(dir.path().join("old.mp4"), "the old video").unwrap();
+    let output = oxmotion(dir.path(), &["render", "Main", "-o", "old.mp4"]);
+    assert_eq!(output.code, 1);
+    let (warnings, error) = output.stderr.split_once("error: ").unwrap();
+    assert!(warnings.contains("(20 times)"), "{warnings}");
+    assert!(
+        error.starts_with("frame 20 · <Main>\nError: boom"),
+        "{error}"
+    );
+    assert_eq!(files(dir.path()), ["old.mp4", "src"]);
+    let old = std::fs::read_to_string(dir.path().join("old.mp4")).unwrap();
+    assert_eq!(old, "the old video");
+}
+
+#[test]
+#[ignore = "needs FFmpeg"]
+fn odd_sizes_are_errors() {
+    let dir = write_project(&BARCODE.replace("height={48} fps", "height={47} fps"));
+    let output = oxmotion(dir.path(), &["render", "Barcode"]);
+    assert_eq!(
+        output.stderr,
+        "error: an MP4 video needs an even width and height, but this one is 320x47\n"
+    );
+    assert_eq!(output.code, 1);
+}
+
+/// Windows can't send Ctrl+C to a single program, so this runs on Linux and macOS.
+#[cfg(unix)]
+#[test]
+#[ignore = "needs FFmpeg"]
+fn ctrl_c_stops_the_render_and_cleans_up() {
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+
+    let long = BARCODE.replace("durationInFrames={90}", "durationInFrames={100000}");
+    let dir = write_project(&long);
+    let mut render = command(dir.path(), &["render", "Barcode"])
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let part = dir.path().join("out/Barcode.mp4.part");
+    let start = Instant::now();
+    while !part.exists() {
+        assert!(
+            start.elapsed() < Duration::from_secs(20),
+            "it never started"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let id = render.id().to_string();
+    assert!(
+        Command::new("kill")
+            .args(["-INT", &id])
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert_eq!(render.wait().unwrap().code(), Some(130));
+    assert_eq!(files(&dir.path().join("out")), [""; 0]);
+}
+
+#[test]
+fn wrong_arguments_exit_with_2() {
+    let dir = write_project(BARCODE);
+    for (args, message) in [
+        (
+            &["-o", "video.mov"][..],
+            "error: the output needs a name that ends in .mp4, such as out/video.mp4 (got video.mov)\n",
+        ),
+        (
+            &["--frames", "5"],
+            "error: invalid value '5' for '--frames <A-B>': write the first and the last frame, for example 0-89\n",
+        ),
+        (
+            &["--crf", "52"],
+            "error: invalid value '52' for '--crf <N>': 52 is not in 0..=51\n",
+        ),
+        (
+            &["--concurrency", "0"],
+            "error: invalid value '0' for '--concurrency <N>': 0 is not in 1..=65535\n",
+        ),
+    ] {
+        let output = oxmotion(dir.path(), &[&["render", "Barcode"], args].concat());
+        assert!(output.stderr.starts_with(message), "{}", output.stderr);
+        assert_eq!((output.code, output.stdout.as_str()), (2, ""));
+    }
+    assert_eq!(files(dir.path()), ["src"]);
+}
+
+#[test]
+#[ignore = "needs FFmpeg"]
+fn compositions_and_frames_must_exist() {
+    let dir = write_project(BARCODE);
+    for (args, message) in [
+        (
+            &["render", "Intro"][..],
+            "error: there is no composition \"Intro\"; available: Barcode\n",
+        ),
+        (
+            &["render", "Barcode", "--frames", "80-90"],
+            "error: composition \"Barcode\" has 90 frames, so frame 90 doesn't exist\n",
+        ),
+    ] {
+        let output = oxmotion(dir.path(), args);
+        assert_eq!((output.code, output.stderr.as_str()), (2, message));
+    }
+    assert_eq!(files(dir.path()), ["src"]);
+}
+
+#[test]
+fn without_ffmpeg_nothing_starts() {
+    let dir = write_project(BARCODE);
+    let output = run(command(dir.path(), &["render", "Barcode"]).env("PATH", ""));
+    let expected = "error: oxmotion needs FFmpeg 6 or newer to write videos, but there is no ffmpeg on the PATH. Install it with";
+    assert!(output.stderr.starts_with(expected), "{}", output.stderr);
+    assert_eq!(output.code, 2);
+    assert_eq!(files(dir.path()), ["src"]);
+}

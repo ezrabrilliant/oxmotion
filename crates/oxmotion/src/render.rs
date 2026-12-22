@@ -1,0 +1,174 @@
+use std::io::{IsTerminal, Write};
+use std::ops::RangeInclusive;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Instant;
+
+use clap::Args;
+use oxmotion_render::{Ffmpeg, LoadOptions, Progress, Project, RenderOptions, Video, WarningLog};
+
+use crate::CliError;
+use crate::project::{ENTRY, find_project, read_props};
+
+#[derive(Args)]
+pub struct RenderArgs {
+    /// The id of the <Composition> to render
+    composition: String,
+
+    /// Where to write the video [default: out/<composition>.mp4]
+    #[arg(short, long)]
+    output: Option<PathBuf>,
+
+    /// How many frames to render at once [default: the number of processor cores - 1]
+    #[arg(long, value_name = "N", value_parser = clap::value_parser!(u16).range(1..))]
+    concurrency: Option<u16>,
+
+    /// Props that override defaultProps: a JSON object, or a file that contains one
+    #[arg(long, value_name = "JSON|FILE")]
+    props: Option<String>,
+
+    /// Render only the frames from A to B, both included; the first frame is 0
+    #[arg(long, value_name = "A-B", value_parser = parse_frames)]
+    frames: Option<RangeInclusive<u32>>,
+
+    /// H.264 quality, from 0 (lossless) to 51 (worst)
+    #[arg(long, value_name = "N", default_value_t = 18, value_parser = clap::value_parser!(u8).range(0..=51))]
+    crf: u8,
+
+    /// Treat warnings as errors
+    #[arg(long)]
+    strict: bool,
+}
+
+fn parse_frames(text: &str) -> Result<RangeInclusive<u32>, String> {
+    let frames = text
+        .split_once('-')
+        .and_then(|(first, last)| Some(first.parse().ok()?..=last.parse().ok()?))
+        .ok_or("write the first and the last frame, for example 0-89")?;
+    if frames.is_empty() {
+        return Err("the first frame must not come after the last one".to_string());
+    }
+    Ok(frames)
+}
+
+pub fn run(args: RenderArgs) -> Result<(), CliError> {
+    let mut video = Video::new(
+        &args.composition,
+        args.output
+            .unwrap_or_else(|| Path::new("out").join(format!("{}.mp4", args.composition))),
+    );
+    let is_mp4 = |extension: &std::ffi::OsStr| extension.eq_ignore_ascii_case("mp4");
+    if !video.output.extension().is_some_and(is_mp4) {
+        return Err(CliError::Usage(format!(
+            "the output needs a name that ends in .mp4, such as out/video.mp4 (got {})",
+            video.output.display()
+        )));
+    }
+    video.frames = args.frames;
+    video.crf = args.crf;
+    video.strict = args.strict;
+    if let Some(concurrency) = args.concurrency {
+        video.concurrency = concurrency.into();
+    }
+    let root = find_project()?;
+    let options = RenderOptions {
+        js: LoadOptions {
+            input_props: args.props.as_deref().map(read_props).transpose()?,
+            ..LoadOptions::default()
+        },
+        ..RenderOptions::default()
+    };
+    // First of all, so that nobody waits for a video that can't be written.
+    let ffmpeg = Ffmpeg::find().map_err(|e| CliError::Usage(e.to_string()))?;
+
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let handler = cancelled.clone();
+    ctrlc::set_handler(move || handler.store(true, Ordering::Relaxed))
+        .map_err(|e| CliError::Usage(format!("can't listen for Ctrl+C: {e}")))?;
+
+    let project = Project::load(&root, ENTRY, options)?;
+    let mut warnings = WarningLog::default();
+    let mut line = ProgressLine::new();
+    let rendered = project.render_video(&video, &ffmpeg, &cancelled, &mut warnings, |progress| {
+        line.show(progress);
+    });
+    line.clear();
+    // The warnings come out even when the render fails, since they explain it.
+    eprint!("{warnings}");
+    rendered?;
+
+    let info = project.composition(&video.composition)?;
+    let frames = line.last.written;
+    // The video is written already, so a stdout that has been closed isn't an error.
+    let _ = writeln!(
+        std::io::stdout(),
+        "{} ({}x{}, {frames} frames, {:.2} s)",
+        video.output.display(),
+        info.width,
+        info.height,
+        f64::from(frames) / info.fps,
+    );
+    Ok(())
+}
+
+/// Shows how far the render is, in one line that changes. Only on a terminal: in a log
+/// file it would be noise.
+struct ProgressLine {
+    start: Instant,
+    shown: Option<Instant>,
+    last: Progress,
+}
+
+impl ProgressLine {
+    fn new() -> Self {
+        ProgressLine {
+            start: Instant::now(),
+            shown: None,
+            last: Progress {
+                written: 0,
+                total: 0,
+            },
+        }
+    }
+
+    fn show(&mut self, progress: Progress) {
+        self.last = progress;
+        let recent = self.shown.is_some_and(|at| at.elapsed().as_millis() < 100);
+        if recent || !std::io::stderr().is_terminal() {
+            return;
+        }
+        self.shown = Some(Instant::now());
+        let Progress { written, total } = progress;
+        let speed = f64::from(written) / self.start.elapsed().as_secs_f64();
+        eprint!("\rframe {written} of {total}  {speed:.0} frames/s   ");
+    }
+
+    fn clear(&self) {
+        if self.shown.is_some() {
+            eprint!("\r{:60}\r", "");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frames_are_a_range_with_both_ends() {
+        assert_eq!(parse_frames("0-89"), Ok(0..=89));
+        assert_eq!(parse_frames("7-7"), Ok(7..=7));
+        for wrong in ["", "5", "-5", "5-", "a-b", "0..9"] {
+            assert_eq!(
+                parse_frames(wrong),
+                Err("write the first and the last frame, for example 0-89".into()),
+                "{wrong}"
+            );
+        }
+        assert_eq!(
+            parse_frames("9-3"),
+            Err("the first frame must not come after the last one".into())
+        );
+    }
+}
