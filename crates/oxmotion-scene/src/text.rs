@@ -49,7 +49,7 @@ pub(crate) struct Paragraph {
     layout: parley::Layout<TextBrush>,
     /// The text after white space was collapsed; glyph positions refer to it.
     text: String,
-    /// The characters no font has a glyph for.
+    /// The characters that no font that was tried has a glyph for.
     pub(crate) missing: String,
     /// The characters that come from a font `fontFamily` doesn't name.
     pub(crate) borrowed: Vec<Borrowed>,
@@ -72,11 +72,27 @@ impl fmt::Display for Borrowed {
             family,
             font,
         } = self;
+        let characters = quoted(characters);
         write!(
             f,
-            "{characters:?} isn't in the font \"{family}\", so this machine's \"{font}\" draws it. It can look different on another machine; add a font that has it to fontFamily"
+            "{characters} isn't in the font \"{family}\", so this machine's \"{font}\" draws it. It can look different on another machine; add a font that has it to fontFamily"
         )
     }
+}
+
+/// `text` between double quotes, for a message. Only control characters are escaped:
+/// `{:?}` would also escape the marks and joiners that words and emoji are made of.
+pub(crate) fn quoted(text: &str) -> String {
+    let mut quoted = String::from('"');
+    for c in text.chars() {
+        if c.is_control() {
+            quoted.extend(c.escape_default());
+        } else {
+            quoted.push(c);
+        }
+    }
+    quoted.push('"');
+    quoted
 }
 
 impl TextEngine {
@@ -636,6 +652,15 @@ mod tests {
         assert_eq!(p.borrowed, []);
         // What is left of an emoji that a typewriter effect cuts in half.
         assert_eq!(simple(r#"{"fontFamily":"Test"}"#, "a\u{fffd}").missing, "");
+    }
+
+    #[test]
+    fn quoted_text_escapes_only_control_characters() {
+        // Hindi has combining marks, and a family emoji is held together by joiners.
+        for text in ["हिन्दी", "\u{1f469}\u{200d}\u{1f469}\u{200d}\u{1f466}"] {
+            assert_eq!(quoted(text), format!("\"{text}\""));
+        }
+        assert_eq!(quoted("a\u{7}\n\t"), r#""a\u{7}\n\t""#);
     }
 
     #[test]

@@ -81,11 +81,13 @@ impl Project {
 
     /// Renders `frames` on several threads, and calls `each` on this thread with every
     /// frame, in order. An error from `each` ends the work, and so does a thread that
-    /// can't be started.
+    /// can't be started. An empty range is an error, like a frame that the composition
+    /// doesn't have.
     ///
     /// `concurrency` threads render one frame each at a time, fewer if the window has no
     /// room for them. Once `cancelled` is true, nothing new starts, and the result is
-    /// `RenderError::Cancelled`, unless `each` has already returned an error: that one wins.
+    /// `RenderError::Cancelled`. An error from `each` wins over that, also when it comes
+    /// after the cancellation.
     pub fn render_frames<E: From<RenderError>>(
         &self,
         composition: &str,

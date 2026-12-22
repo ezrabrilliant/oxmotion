@@ -199,8 +199,9 @@ function expandSequence(element: OxElement, parent: number | null, parentKind: P
   }
 }
 
-function warn(message: string, source: Source | null): void {
-  (current as FrameState).warnings.push(warning(message, source));
+/** Warnings of one group and source count as one, even if they quote different values. */
+function warn(group: string, message: string, source: Source | null): void {
+  (current as FrameState).warnings.push({ ...warning(message, source), group });
 }
 
 function emitNative(element: OxElement, parent: number | null, parentKind: ParentKind): void {
@@ -238,7 +239,7 @@ function normalizeStyle(style: unknown, kind: string, source: Source | null): Re
   const out: Record<string, string | number> = {};
   if (style === undefined || style === null) return out;
   if (typeof style !== "object" || Array.isArray(style)) {
-    warn(`<${kind}> style must be an object, got ${describe(style)}`, source);
+    warn("style", `<${kind}> style must be an object, got ${describe(style)}`, source);
     return out;
   }
   for (const [rawKey, value] of Object.entries(style as Record<string, unknown>)) {
@@ -249,9 +250,9 @@ function normalizeStyle(style: unknown, kind: string, source: Source | null): Re
     } else if (typeof value === "number" && Number.isFinite(value)) {
       out[key] = value;
     } else if (typeof value === "number") {
-      warn(`<${kind}> style.${key}: the value is ${value}, so it was skipped`, source);
+      warn(`style.${key}`, `<${kind}> style.${key}: the value is ${value}, so it was skipped`, source);
     } else {
-      warn(`<${kind}> style.${key}: must be a string or a number, got ${describe(value)}`, source);
+      warn(`style.${key}`, `<${kind}> style.${key}: must be a string or a number, got ${describe(value)}`, source);
     }
   }
   return out;

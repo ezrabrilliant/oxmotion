@@ -41,7 +41,7 @@ export function isElement(value: unknown): value is OxElement {
 /** A position as Rust's SourceLocation reads it. */
 export type Location = { file: string; line: number; column: number };
 /** Something worth telling the user that doesn't stop the render, as Rust's Warning reads it. */
-export type Warning = { message: string; hint?: boolean; source?: Location };
+export type Warning = { message: string; group?: string; hint?: boolean; source?: Location };
 
 export function location(source: Source): Location {
   return { file: source.fileName, line: source.lineNumber, column: source.columnNumber };

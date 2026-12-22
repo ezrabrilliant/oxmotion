@@ -275,6 +275,35 @@ fn bad_style_values_and_unknown_props_become_warnings() {
 }
 
 #[test]
+fn a_bad_value_that_changes_with_the_frame_has_one_warning_group() {
+    let main = r#"import { Box, useCurrentFrame } from "oxmotion";
+export const Main = () => {
+  const frame = useCurrentFrame();
+  return (
+    <>
+      <Box style={{ width: frame ? Infinity : NaN, color: frame ? true : [] }} />
+      <Box style={`frame ${frame}`} />
+    </>
+  );
+};
+"#;
+    let dir = project(&[("src/index.tsx", ENTRY), ("src/Main.tsx", main)]);
+    let mut engine = load(dir.path()).unwrap();
+    let mut warnings = |frame| engine.render_frame("Main", frame).unwrap().warnings;
+    let (first, second) = (warnings(0), warnings(1));
+    for (a, b) in first.iter().zip(&second) {
+        assert_ne!(a.message, b.message);
+    }
+    for frame in [first, second] {
+        let groups: Vec<Option<&str>> = frame.iter().map(|w| w.group.as_deref()).collect();
+        assert_eq!(
+            groups,
+            [Some("style.width"), Some("style.color"), Some("style")]
+        );
+    }
+}
+
+#[test]
 fn unknown_sequence_props_become_warnings() {
     let main = r#"import { Text, Sequence } from "oxmotion";
 export const Main = () => <Sequence from={5} durationInFrame={2} name="intro"><Text>hi</Text></Sequence>;

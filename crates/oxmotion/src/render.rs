@@ -8,9 +8,9 @@ use std::time::Instant;
 use clap::Args;
 use oxmotion_render::{Ffmpeg, LoadOptions, Progress, Project, RenderOptions, Video, WarningLog};
 
-use crate::CliError;
 use crate::project::{ENTRY, find_project, read_props};
 use crate::signals;
+use crate::{CliError, print_error};
 
 #[derive(Args)]
 pub struct RenderArgs {
@@ -98,7 +98,7 @@ pub fn run(args: RenderArgs) -> Result<(), CliError> {
         Err(_) => line.clear(),
     }
     // The warnings come out even when the render fails, since they explain it.
-    eprint!("{warnings}");
+    print_error(&warnings);
     let frames = rendered?;
 
     let info = project.composition(&video.composition)?;
@@ -140,19 +140,21 @@ impl ProgressLine {
         self.shown = Some(Instant::now());
         let Progress { written, total } = progress;
         let speed = f64::from(written) / self.start.elapsed().as_secs_f64();
-        eprint!("\rframe {written} of {total}  {speed:.0} frames/s   ");
+        print_error(format_args!(
+            "\rframe {written} of {total}  {speed:.0} frames/s   "
+        ));
     }
 
     /// Keeps the last line on the screen, and moves below it.
     fn end(&self) {
         if self.shown.is_some() {
-            eprintln!();
+            print_error("\n");
         }
     }
 
     fn clear(&self) {
         if self.shown.is_some() {
-            eprint!("\r{:60}\r", "");
+            print_error(format_args!("\r{:60}\r", ""));
         }
     }
 }

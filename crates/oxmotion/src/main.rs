@@ -5,6 +5,8 @@ mod render;
 mod signals;
 mod still;
 
+use std::fmt::Display;
+use std::io::Write;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
@@ -67,8 +69,14 @@ fn main() -> ExitCode {
         Err(CliError::Usage(message)) => (message, 2),
         Err(CliError::Cancelled) => ("cancelled".to_string(), 130),
     };
-    eprintln!("error: {message}");
+    print_error(format_args!("error: {message}\n"));
     ExitCode::from(code)
+}
+
+/// Writes to stderr. Unlike `eprint!`, it doesn't panic when nobody reads stderr any more,
+/// which would turn a finished render into a failed one.
+fn print_error(text: impl Display) {
+    let _ = write!(std::io::stderr(), "{text}");
 }
 
 #[cfg(test)]

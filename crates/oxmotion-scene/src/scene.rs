@@ -376,7 +376,7 @@ pop
             .unwrap();
         assert_eq!(
             warnings[0].message,
-            "<Text>: no available font has a glyph for \"漢\""
+            "<Text>: no font that was tried has a glyph for \"漢\"; add a font that has it to fontFamily"
         );
         assert_eq!(warnings[0].source.as_ref().unwrap().line, 3);
     }

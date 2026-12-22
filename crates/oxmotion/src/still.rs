@@ -6,8 +6,8 @@ use oxmotion_render::{
     FrameRenderer, LoadOptions, RenderOptions, WarningLog, encode_png, on_render_thread,
 };
 
-use crate::CliError;
 use crate::project::{ENTRY, find_project, read_props};
+use crate::{CliError, print_error};
 
 #[derive(Args)]
 pub struct StillArgs {
@@ -59,7 +59,7 @@ pub fn run(args: &StillArgs) -> Result<(), CliError> {
         pixels
     });
     // The warnings come out even when the render fails, since they explain it.
-    eprint!("{warnings}");
+    print_error(&warnings);
     let pixels = rendered?;
 
     write(&output, &encode_png(&pixels))

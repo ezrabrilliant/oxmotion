@@ -2,7 +2,7 @@ mod common;
 
 use std::path::Path;
 
-use common::{oxmotion, write_project};
+use common::{command, oxmotion, write_project};
 
 const INDEX: &str = r#"import { Box, Composition, Fill, useCurrentFrame } from "oxmotion";
 
@@ -189,4 +189,19 @@ warning: src/index.tsx:8:3: <Composition id=\"Main\"> doesn't support the prop \
 error: frame 0 · <Main>
 ";
     assert!(output.stderr.starts_with(expected), "{}", output.stderr);
+}
+
+#[test]
+fn a_closed_stderr_does_not_fail_a_finished_still() {
+    // The project warns, so there is something to write to stderr.
+    let dir = project();
+    let (reader, writer) = std::io::pipe().unwrap();
+    // Nobody reads stderr any more, as after `2>&1 | head -0`.
+    drop(reader);
+    let output = command(dir.path(), &["still", "Main"])
+        .stderr(writer)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    assert!(dir.path().join("out/Main.png").is_file());
 }

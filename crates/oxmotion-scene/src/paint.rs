@@ -6,7 +6,7 @@ use oxmotion_core::{
 use crate::css::BoxShadow;
 use crate::layout::LayoutBox;
 use crate::style::Style;
-use crate::text::Paragraph;
+use crate::text::{Paragraph, quoted};
 
 /// Writes the display items of a laid-out tree, in paint order.
 pub(crate) fn paint(
@@ -51,7 +51,12 @@ pub(crate) fn paint(
             };
             let missing = &paragraph.missing;
             if !missing.is_empty() {
-                let message = format!("no available font has a glyph for {missing:?}");
+                // Only one fallback font per script is tried, so an installed font may
+                // still have them.
+                let message = format!(
+                    "no font that was tried has a glyph for {}; add a font that has it to fontFamily",
+                    quoted(missing)
+                );
                 warnings.push(warning("missing characters", message));
             }
             for borrowed in &paragraph.borrowed {
