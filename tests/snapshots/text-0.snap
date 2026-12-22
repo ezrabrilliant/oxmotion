@@ -2,72 +2,69 @@
 source: crates/oxmotion-render/tests/scenes.rs
 ---
 Fill {background: "white", flexDirection: "row", gap: 8, padding: 8}  @scenes/text.tsx:9:3
-  Box {flexDirection: "column", gap: 6, width: 148}  @scenes/text.tsx:10:5
-    Text {background: "#e0e7ff", color: "#1e1b4b", fontFamily: "Quicksand", fontSize: 15}  @scenes/text.tsx:5:3
+  Box {flexDirection: "column", gap: 4, width: 148}  @scenes/text.tsx:10:5
+    Text {background: "#e0e7ff", color: "#1e1b4b", flexShrink: 0, fontFamily: "Quicksand", fontSize: 11}  @scenes/text.tsx:5:3
       "Wraps at the width it gets, like a paragraph."
-    Text {background: "#e0e7ff", color: "#1e1b4b", fontFamily: "Quicksand", fontSize: 15, lineHeight: 1.6, textAlign: "center"}  @scenes/text.tsx:5:3
+    Text {background: "#e0e7ff", color: "#1e1b4b", flexShrink: 0, fontFamily: "Quicksand", fontSize: 11, lineHeight: 1.6, textAlign: "center"}  @scenes/text.tsx:5:3
       "centred, with taller lines"
-    Text {background: "#e0e7ff", color: "#1e1b4b", fontFamily: "Quicksand", fontSize: 15, padding: "4px 10px", textAlign: "right"}  @scenes/text.tsx:5:3
+    Text {background: "#e0e7ff", color: "#1e1b4b", flexShrink: 0, fontFamily: "Quicksand", fontSize: 11, padding: "4px 10px", textAlign: "right"}  @scenes/text.tsx:5:3
       "right"
-    Text {background: "#e0e7ff", color: "#1e1b4b", fontFamily: "Quicksand", fontSize: 15, textAlign: "justify"}  @scenes/text.tsx:5:3
+    Text {background: "#e0e7ff", color: "#1e1b4b", flexShrink: 0, fontFamily: "Quicksand", fontSize: 11, textAlign: "justify"}  @scenes/text.tsx:5:3
       "Justified text fills every line but the last one."
-  Box {flexDirection: "column", gap: 6, width: 148}  @scenes/text.tsx:16:5
-    Text {background: "#e0e7ff", color: "#1e1b4b", fontFamily: "Quicksand", fontSize: 15}  @scenes/text.tsx:5:3
+  Box {flexDirection: "column", gap: 4, width: 148}  @scenes/text.tsx:16:5
+    Text {background: "#e0e7ff", color: "#1e1b4b", flexShrink: 0, fontFamily: "Quicksand", fontSize: 11}  @scenes/text.tsx:5:3
       "Mixed "
       Span {fontWeight: 700}  @scenes/text.tsx:17:16
         "bold, "
-        Span {color: "#db2777", fontSize: 24}  @scenes/text.tsx:17:56
+        Span {color: "#db2777", fontSize: 18}  @scenes/text.tsx:17:56
           "big"
       " and "
       Span {fontStyle: "italic"}  @scenes/text.tsx:17:127
         "italic"
-    Text {background: "#e0e7ff", color: "#1e1b4b", fontFamily: "Quicksand", fontSize: 15, fontWeight: 300}  @scenes/text.tsx:5:3
+    Text {background: "#e0e7ff", color: "#1e1b4b", flexShrink: 0, fontFamily: "Quicksand", fontSize: 11, fontWeight: 300}  @scenes/text.tsx:5:3
       "light 300"
-    Text {background: "#e0e7ff", color: "#1e1b4b", fontFamily: "Quicksand", fontSize: 15, letterSpacing: 4}  @scenes/text.tsx:5:3
+    Text {background: "#e0e7ff", color: "#1e1b4b", flexShrink: 0, fontFamily: "Quicksand", fontSize: 11, letterSpacing: 4}  @scenes/text.tsx:5:3
       "spaced"
-    Text {background: "#e0e7ff", color: "#1e1b4b", fontFamily: "Quicksand", fontSize: 15, overflow: "hidden", whiteSpace: "nowrap"}  @scenes/text.tsx:5:3
-      "never wraps, and is cut off"
-    Text {background: "#e0e7ff", color: "#1e1b4b", fontFamily: "Quicksand", fontSize: 11, whiteSpace: "pre"}  @scenes/text.tsx:5:3
+    Text {background: "#e0e7ff", color: "#1e1b4b", flexShrink: 0, fontFamily: "Quicksand", fontSize: 11, overflow: "hidden", whiteSpace: "nowrap"}  @scenes/text.tsx:5:3
+      "never wraps, and is cut off at the edge"
+    Text {background: "#e0e7ff", color: "#1e1b4b", flexShrink: 0, fontFamily: "Quicksand", fontSize: 9, whiteSpace: "pre"}  @scenes/text.tsx:5:3
       "keeps   spaces\n  and lines"
     Box {alignItems: "baseline", gap: 6}  @scenes/text.tsx:22:7
-      Text {background: "#e0e7ff", color: "#1e1b4b", fontFamily: "Quicksand", fontSize: 30}  @scenes/text.tsx:5:3
+      Text {background: "#e0e7ff", color: "#1e1b4b", flexShrink: 0, fontFamily: "Quicksand", fontSize: 24}  @scenes/text.tsx:5:3
         "Ag"
-      Text {background: "#e0e7ff", color: "#1e1b4b", fontFamily: "Quicksand", fontSize: 15}  @scenes/text.tsx:5:3
+      Text {background: "#e0e7ff", color: "#1e1b4b", flexShrink: 0, fontFamily: "Quicksand", fontSize: 11}  @scenes/text.tsx:5:3
         "baseline"
 
 frame 320x180
 fill 0 0 320x180  #ffffff
-fill 8 8 148x57  #e0e7ff
-text "Wraps at the width it "  x=8 y=23  size=15  #1e1b4b
-text "gets, like a "  x=8 y=42  size=15  #1e1b4b
-text "paragraph."  x=8 y=61  size=15  #1e1b4b
-fill 8 71 148x48  #e0e7ff
-text "centred, with taller "  x=18.31 y=88  size=15  #1e1b4b
-text "lines"  x=66.58 y=112  size=15  #1e1b4b
-fill 8 125 148x27  #e0e7ff
-text "right"  x=114.05 y=144  size=15  #1e1b4b
-fill 8 158 148x57  #e0e7ff
-text "Justified text fills "  x=8 y=173  size=15  #1e1b4b
-text "every line but the "  x=8 y=192  size=15  #1e1b4b
-text "last one."  x=8 y=211  size=15  #1e1b4b
-fill 164 8 148x49  #e0e7ff
-text "Mixed "  x=164 y=32  size=15  #1e1b4b
-text "bold, "  x=208.37 y=32  size=15  #1e1b4b
-text "big"  x=248.79 y=32  size=24  #db2777
-text " "  x=284.84 y=32  size=15  #1e1b4b
-text "and "  x=164 y=53  size=15  #1e1b4b
-text "italic"  x=194.95 y=53  size=15  #1e1b4b  synthetic-slant=14
-fill 164 63 148x19  #e0e7ff
-text "light 300"  x=164 y=78  size=15  #1e1b4b
-fill 164 88 148x19  #e0e7ff
-text "spaced"  x=164 y=103  size=15  #1e1b4b
-push clip 164 113 148x0
-  text "never wraps, and is cut off"  x=164 y=128  size=15  #1e1b4b
+fill 8 8 148x28  #e0e7ff
+text "Wraps at the width it gets, "  x=8 y=19  size=11  #1e1b4b
+text "like a paragraph."  x=8 y=33  size=11  #1e1b4b
+fill 8 40 148x18  #e0e7ff
+text "centred, with taller lines"  x=22.48 y=52  size=11  #1e1b4b
+fill 8 62 148x22  #e0e7ff
+text "right"  x=122.57 y=77  size=11  #1e1b4b
+fill 8 88 148x28  #e0e7ff
+text "Justified text fills every line "  x=8 y=99  size=11  #1e1b4b
+text "but the last one."  x=8 y=113  size=11  #1e1b4b
+fill 164 8 148x23  #e0e7ff
+text "Mixed "  x=164 y=26  size=11  #1e1b4b
+text "bold, "  x=196.54 y=26  size=11  #1e1b4b
+text "big"  x=226.18 y=26  size=18  #db2777
+text " and "  x=253.22 y=26  size=11  #1e1b4b
+text "italic"  x=278.91 y=26  size=11  #1e1b4b  synthetic-slant=14
+fill 164 35 148x14  #e0e7ff
+text "light 300"  x=164 y=46  size=11  #1e1b4b
+fill 164 53 148x14  #e0e7ff
+text "spaced"  x=164 y=64  size=11  #1e1b4b
+fill 164 71 148x14  #e0e7ff
+push clip 164 71 148x14
+  text "never wraps, and is cut off at the edge"  x=164 y=82  size=11  #1e1b4b
 pop
-fill 164 119 148x28  #e0e7ff
-text "keeps   spaces\n"  x=164 y=130  size=11  #1e1b4b
-text "  and lines"  x=164 y=144  size=11  #1e1b4b
-fill 164 153 38x38  #e0e7ff
-text "Ag"  x=164 y=183  size=30  #1e1b4b
-fill 208 168 58x19  #e0e7ff
-text "baseline"  x=208 y=183  size=15  #1e1b4b
+fill 164 89 148x22  #e0e7ff
+text "keeps   spaces\n"  x=164 y=98  size=9  #1e1b4b
+text "  and lines"  x=164 y=109  size=9  #1e1b4b
+fill 164 115 31x30  #e0e7ff
+text "Ag"  x=164 y=139  size=24  #1e1b4b
+fill 201 128 42x14  #e0e7ff
+text "baseline"  x=201 y=139  size=11  #1e1b4b

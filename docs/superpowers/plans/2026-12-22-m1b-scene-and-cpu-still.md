@@ -75,7 +75,7 @@ The spec leaves these open. They were settled while the code below was built and
 
 ## Changes made while executing this plan
 
-The task reviews found problems in this plan's code, and the fixes are on `main`. The code blocks of Tasks 2 to 10 below are the starting point, not the final code. Don't apply them again. What changed:
+The task reviews found problems in this plan's code, and the fixes are on `main`. The code blocks of Tasks 2 to 11 below are the starting point, not the final code. Don't apply them again. What changed:
 
 | Task | Change |
 |---|---|
@@ -88,6 +88,7 @@ The task reviews found problems in this plan's code, and the fixes are on `main`
 | 8 | Drop shadows are right at the frame edge. Extreme blurs are capped instead of panicking. Emoji fonts without outlines work. |
 | 9 | Folders that can't be read are reported as such, not as missing files. |
 | 10 | Warnings are shown when a render fails. Props files from PowerShell work. A failed write exits with 2. |
+| 11 | The text scene is smaller, so all of it is inside the frame. Its two checksums below are the old ones. |
 
 ## File map
 
