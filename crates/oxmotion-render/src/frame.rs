@@ -1,9 +1,11 @@
 use std::path::Path;
 
-use oxmotion_core::{CompositionInfo, ElementTree, FontRegistration, FrameBuffer, Warning};
+use oxmotion_core::{
+    CompositionInfo, DisplayList, ElementTree, FontRegistration, FrameBuffer, Warning,
+};
 use oxmotion_js::{JsEngine, JsError, LoadOptions, QuickJsEngine};
 use oxmotion_raster::{CpuRasterizer, Rasterizer};
-use oxmotion_scene::{FontLibrary, Scene, SceneBuilder};
+use oxmotion_scene::{FontLibrary, SceneBuilder};
 
 use crate::RenderError;
 
@@ -27,13 +29,6 @@ impl Default for RenderOptions {
             raster_threads: 0,
         }
     }
-}
-
-/// One frame's pixels, and what is worth telling the user about it.
-#[derive(Debug)]
-pub struct RenderedFrame {
-    pub pixels: FrameBuffer,
-    pub warnings: Vec<Warning>,
 }
 
 /// Renders any frame of a project, in any order. It isn't `Send`: each thread that
@@ -66,26 +61,29 @@ impl FrameRenderer {
         self.engine.load_warnings()
     }
 
-    pub fn render(&mut self, composition: &str, frame: u32) -> Result<RenderedFrame, RenderError> {
-        let (_, scene) = self.scene(composition, frame)?;
-        let pixels = self
-            .rasterizer
-            .render(&scene.display_list)
-            .map_err(|error| RenderError::Raster { frame, error })?;
-        Ok(RenderedFrame {
-            pixels,
-            warnings: scene.warnings,
-        })
+    /// Draws one frame. What is worth telling the user is added to `warnings`, also when
+    /// the frame fails.
+    pub fn render(
+        &mut self,
+        composition: &str,
+        frame: u32,
+        warnings: &mut Vec<Warning>,
+    ) -> Result<FrameBuffer, RenderError> {
+        let (_, list) = self.scene(composition, frame, warnings)?;
+        self.rasterizer
+            .render(&list)
+            .map_err(|error| RenderError::Raster { frame, error })
     }
 
-    /// A frame's elements and what they draw, without drawing it. The warnings are the
-    /// ones `render` returns.
+    /// A frame's elements and what they draw, without drawing it.
     pub fn scene(
         &mut self,
         composition: &str,
         frame: u32,
-    ) -> Result<(ElementTree, Scene), RenderError> {
-        let output = self.engine.render_frame(composition, frame)?;
+        warnings: &mut Vec<Warning>,
+    ) -> Result<(ElementTree, DisplayList), RenderError> {
+        let mut output = self.engine.render_frame(composition, frame)?;
+        warnings.append(&mut output.warnings);
         let (width, height) = self
             .compositions()
             .iter()
@@ -94,14 +92,11 @@ impl FrameRenderer {
             .ok_or_else(|| {
                 JsError::Internal(format!("{composition} was rendered but isn't listed"))
             })?;
-        let mut scene = self
+        let list = self
             .scenes
-            .build(&output.tree, width, height)
+            .build(&output.tree, width, height, warnings)
             .map_err(|error| RenderError::Scene { frame, error })?;
-        let mut warnings = output.warnings;
-        warnings.append(&mut scene.warnings);
-        scene.warnings = warnings;
-        Ok((output.tree, scene))
+        Ok((output.tree, list))
     }
 }
 

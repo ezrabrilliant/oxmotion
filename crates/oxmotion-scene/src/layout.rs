@@ -157,7 +157,7 @@ mod tests {
 
     /// How many lines the text of a paragraph is on: one per baseline.
     fn line_count(paragraph: &Paragraph) -> usize {
-        let (runs, _) = paragraph.glyph_runs(Point::default());
+        let runs = paragraph.glyph_runs(Point::default());
         let baselines: BTreeSet<u32> = runs
             .iter()
             .flat_map(|run| &run.glyphs)

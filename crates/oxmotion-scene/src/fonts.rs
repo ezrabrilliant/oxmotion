@@ -154,6 +154,30 @@ impl FontLibrary {
         Ok(())
     }
 
+    /// Whether `font` belongs to a family of the `fontFamily` list.
+    pub(crate) fn contains(&mut self, list: &str, font: &parley::FontData) -> bool {
+        let FontContext {
+            collection,
+            source_cache,
+        } = &mut self.context;
+        FontFamilyName::parse_css_list(list).flatten().any(|name| {
+            let ids: Vec<_> = match name {
+                FontFamilyName::Named(name) => collection.family_id(&name).into_iter().collect(),
+                FontFamilyName::Generic(generic) => collection.generic_families(generic).collect(),
+            };
+            ids.into_iter()
+                .filter_map(|id| collection.family(id))
+                .any(|family| {
+                    family.fonts().iter().any(|info| {
+                        info.index() == font.index
+                            && info
+                                .load(Some(source_cache))
+                                .is_some_and(|bytes| bytes.id() == font.data.id())
+                    })
+                })
+        })
+    }
+
     /// Every family, the ones a project is most likely to mean first.
     fn available(&mut self) -> Vec<String> {
         let mut names = self.loaded.clone();

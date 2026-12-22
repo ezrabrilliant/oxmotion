@@ -102,12 +102,13 @@ fn check(name: &str) {
     let mut problems = Vec::new();
     let mut texts = Vec::new();
     for frame in frames {
-        let (tree, scene) = renderer.scene("Scene", frame).unwrap();
-        let text = format!("{}\n{}", tree.to_text(), scene.display_list.to_text());
+        let mut warnings = Vec::new();
+        let (tree, list) = renderer.scene("Scene", frame, &mut warnings).unwrap();
+        let text = format!("{}\n{}", tree.to_text(), list.to_text());
         let snapshot = format!("{name}-{frame}");
-        let pixels = renderer.render("Scene", frame).unwrap().pixels;
+        let pixels = renderer.render("Scene", frame, &mut Vec::new()).unwrap();
         problems.extend(compare(&snapshot, &pixels));
-        texts.push((snapshot, text, scene.warnings));
+        texts.push((snapshot, text, warnings));
     }
     if !problems.is_empty() {
         eprintln!("\n{}", problems.join("\n"));

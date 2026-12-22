@@ -14,4 +14,4 @@ mod text;
 
 pub use error::SceneError;
 pub use fonts::FontLibrary;
-pub use scene::{Scene, SceneBuilder};
+pub use scene::SceneBuilder;

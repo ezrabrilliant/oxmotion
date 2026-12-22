@@ -1,8 +1,6 @@
 // Math.random() is replaced by a generator seeded from the frame number, so every
 // worker and every render produces the same values for the same frame.
 
-let hintShown = false;
-
 /** mulberry32: a small, fast, deterministic generator returning numbers in [0, 1). */
 function generator(seed: number): () => number {
   let state = (Math.imul(seed >>> 0, 0x9e3779b1) ^ 0x85ebca6b) >>> 0;
@@ -15,12 +13,13 @@ function generator(seed: number): () => number {
   };
 }
 
-/** Seeds Math.random for `frame`. `onFirstUse` runs the first time a frame calls it. */
+/** Seeds Math.random for `frame`. `onFirstUse` runs the first time this frame calls it. */
 export function installRandom(frame: number, onFirstUse: () => void): void {
   const next = generator(frame);
+  let used = false;
   Math.random = () => {
-    if (!hintShown) {
-      hintShown = true;
+    if (!used) {
+      used = true;
       onFirstUse();
     }
     return next();

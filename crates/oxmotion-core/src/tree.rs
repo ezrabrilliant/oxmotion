@@ -59,6 +59,13 @@ pub struct ElementTree {
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Warning {
     pub message: String,
+    /// Warnings of the same group and source count as one, even if their messages quote
+    /// different values, as with an animated style. Without a group the message decides.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    /// Good to know, but nothing is wrong: `--strict` ignores it.
+    #[serde(default)]
+    pub hint: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<SourceLocation>,
 }
@@ -314,6 +321,8 @@ mod tests {
     fn warnings_can_be_deduplicated() {
         let warning = |line| Warning {
             message: "careful".into(),
+            group: None,
+            hint: false,
             source: Some(SourceLocation {
                 file: "src/A.tsx".into(),
                 line,

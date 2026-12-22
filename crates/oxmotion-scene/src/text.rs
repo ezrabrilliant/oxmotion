@@ -1,5 +1,6 @@
 use std::borrow::Cow;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::fmt;
 use std::sync::Arc;
 
 use oxmotion_core::{Color, ElementKind, ElementTree, FontData, Glyph, GlyphRun, Point};
@@ -8,6 +9,8 @@ use parley::{
     Alignment, AlignmentOptions, FontFamily, FontVariation, FontVariations, FontWeight,
     LayoutContext, PositionedLayoutItem, TextWrapMode, WhiteSpaceCollapse,
 };
+use skrifa::string::StringId;
+use skrifa::{FontRef, MetadataProvider};
 use taffy::{AvailableSpace, Size};
 
 use crate::fonts::font_style;
@@ -15,12 +18,19 @@ use crate::style::{LineHeight, Style, TextAlign, TextStyle, WhiteSpace};
 use crate::{FontLibrary, SceneError};
 
 /// What parley carries along with each piece of text.
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct TextBrush(Color);
+#[derive(Debug, Clone, PartialEq)]
+struct TextBrush {
+    color: Color,
+    /// The `fontFamily` list as written.
+    family: Arc<str>,
+}
 
 impl Default for TextBrush {
     fn default() -> Self {
-        TextBrush(Color::BLACK)
+        TextBrush {
+            color: Color::BLACK,
+            family: Arc::from(""),
+        }
     }
 }
 
@@ -30,6 +40,8 @@ pub(crate) struct TextEngine {
     layouts: LayoutContext<TextBrush>,
     /// `fontFamily` lists that were already found to be fine.
     checked: HashSet<Arc<str>>,
+    /// Whether a font (its id and index) belongs to a `fontFamily` list.
+    named: HashMap<(Arc<str>, u64, u32), bool>,
 }
 
 /// The shaped text of one `<Text>`. It can be broken into lines again for each width
@@ -38,6 +50,33 @@ pub(crate) struct Paragraph {
     layout: parley::Layout<TextBrush>,
     /// The text after white space was collapsed; glyph positions refer to it.
     text: String,
+    /// The characters no font has a glyph for.
+    pub(crate) missing: String,
+    /// The characters that come from a font `fontFamily` doesn't name.
+    pub(crate) borrowed: Vec<Borrowed>,
+}
+
+/// Characters the named fonts don't have, drawn with another font of this machine.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Borrowed {
+    characters: String,
+    family: Arc<str>,
+    /// The name of the font that draws them.
+    pub(crate) font: String,
+}
+
+impl fmt::Display for Borrowed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Borrowed {
+            characters,
+            family,
+            font,
+        } = self;
+        write!(
+            f,
+            "{characters:?} isn't in the font \"{family}\", so this machine's \"{font}\" draws it. It can look different on another machine; add a font that has it to fontFamily"
+        )
+    }
 }
 
 impl TextEngine {
@@ -46,6 +85,7 @@ impl TextEngine {
             fonts,
             layouts: LayoutContext::new(),
             checked: HashSet::new(),
+            named: HashMap::new(),
         }
     }
 
@@ -113,8 +153,79 @@ impl TextEngine {
             TextAlign::Justify => Alignment::Justify,
         };
         layout.set_alignment(alignment, AlignmentOptions::default());
-        Ok(Paragraph { layout, text })
+        // Which font draws a character is known once there are lines.
+        layout.break_all_lines(None);
+        let (missing, borrowed) = self.check_characters(&layout, &text);
+        Ok(Paragraph {
+            layout,
+            text,
+            missing,
+            borrowed,
+        })
     }
+
+    /// Finds the characters without a glyph, and the ones that come from a font the text
+    /// doesn't name.
+    fn check_characters(
+        &mut self,
+        layout: &parley::Layout<TextBrush>,
+        text: &str,
+    ) -> (String, Vec<Borrowed>) {
+        let mut missing = String::new();
+        let mut borrowed: Vec<Borrowed> = Vec::new();
+        for run in layout.lines().flat_map(|line| line.runs()) {
+            let font = run.font();
+            for cluster in run.clusters() {
+                let characters = &text[cluster.text_range()];
+                // Half an emoji, which nobody wants to see in any font.
+                if characters == "\u{fffd}" {
+                    continue;
+                }
+                if cluster.glyphs().any(|glyph| glyph.id == 0) {
+                    missing.push_str(characters);
+                    continue;
+                }
+                let family = &cluster.style().brush.family;
+                if self.is_named(family, font) || characters.trim().is_empty() {
+                    continue;
+                }
+                let font = font_name(font);
+                match borrowed
+                    .iter_mut()
+                    .find(|b| b.font == font && b.family == *family)
+                {
+                    Some(known) if known.characters.contains(characters) => {}
+                    Some(known) => known.characters.push_str(characters),
+                    None => borrowed.push(Borrowed {
+                        characters: characters.to_string(),
+                        family: family.clone(),
+                        font,
+                    }),
+                }
+            }
+        }
+        (missing, borrowed)
+    }
+
+    fn is_named(&mut self, family: &Arc<str>, font: &parley::FontData) -> bool {
+        let key = (family.clone(), font.data.id(), font.index);
+        let fonts = &mut self.fonts;
+        *self
+            .named
+            .entry(key)
+            .or_insert_with(|| fonts.contains(family, font))
+    }
+}
+
+/// The family name written in a font file.
+fn font_name(font: &parley::FontData) -> String {
+    FontRef::from_index(font.data.data(), font.index)
+        .ok()
+        .and_then(|file| {
+            file.localized_strings(StringId::FAMILY_NAME)
+                .english_or_first()
+        })
+        .map_or_else(|| "unknown font".to_string(), |name| name.to_string())
 }
 
 /// Where the text of a `<Text>` has got to on its line, which decides how far a tab
@@ -180,7 +291,10 @@ fn parley_style(style: &TextStyle) -> parley::TextStyle<'_, 'static, TextBrush> 
         font_variations: FontVariations::List(
             vec![FontVariation::new(Tag::new(b"opsz"), style.size)].into(),
         ),
-        brush: TextBrush(style.color),
+        brush: TextBrush {
+            color: style.color,
+            family: style.family.clone(),
+        },
         line_height: match style.line_height {
             LineHeight::Normal => parley::LineHeight::NORMAL,
             LineHeight::Factor(factor) => parley::LineHeight::FontSizeRelative(factor),
@@ -220,8 +334,11 @@ impl Paragraph {
         }
     }
 
+    /// The first line's baseline. An empty text has none, as an empty block in CSS.
     pub(crate) fn first_baseline(&self) -> Option<f32> {
-        self.layout.first_baseline()
+        self.layout
+            .first_baseline()
+            .filter(|_| !self.text.is_empty())
     }
 
     /// Breaks and aligns the lines for the final width of the text box.
@@ -229,11 +346,9 @@ impl Paragraph {
         self.layout.break_all_lines(Some(width));
     }
 
-    /// The glyphs to draw when the text box starts at `origin`, and the characters no
-    /// font has a glyph for.
-    pub(crate) fn glyph_runs(&self, origin: Point) -> (Vec<GlyphRun>, String) {
+    /// The glyphs to draw when the text box starts at `origin`.
+    pub(crate) fn glyph_runs(&self, origin: Point) -> Vec<GlyphRun> {
         let mut runs = Vec::new();
-        let mut missing = String::new();
         for line in self.layout.lines() {
             // A parley run can hold several glyph runs that differ in colour. Walking the
             // run's clusters alongside them finds the text of each glyph run.
@@ -273,13 +388,10 @@ impl Paragraph {
                     covered += count;
                     next += 1;
                     let range = cluster.text_range();
-                    if cluster.glyphs().any(|g| g.id == 0) {
-                        missing.push_str(&self.text[range.clone()]);
-                    }
                     start = start.min(range.start);
                     end = end.max(range.end);
                 }
-                let color = glyph_run.style().brush.0;
+                let color = glyph_run.style().brush.color;
                 if color.a == 0 || glyphs.is_empty() {
                     continue;
                 }
@@ -305,7 +417,7 @@ impl Paragraph {
                 });
             }
         }
-        (runs, missing)
+        runs
     }
 }
 
@@ -315,6 +427,7 @@ mod tests {
     use crate::FontLibrary;
     use crate::testing::{styles, test_font, test_font_bytes, test_fonts, tree};
     use oxmotion_core::FontRegistration;
+    use parley::fontique::Script;
     use taffy::prelude::{TaffyMaxContent, TaffyMinContent};
 
     /// The paragraph of a `<Text>` given as the JSON nodes JS would produce.
@@ -343,7 +456,7 @@ mod tests {
 
     fn runs(paragraph: &mut Paragraph, width: f32) -> Vec<String> {
         paragraph.break_lines(width);
-        let (runs, _) = paragraph.glyph_runs(Point::new(0.0, 0.0));
+        let runs = paragraph.glyph_runs(Point::new(0.0, 0.0));
         runs.iter().map(ToString::to_string).collect()
     }
 
@@ -423,7 +536,7 @@ mod tests {
             let style = format!(r#"{{"fontFamily":"Test","textAlign":"{align}"}}"#);
             let mut p = simple(&style, "x");
             p.break_lines(100.0);
-            p.glyph_runs(Point::new(10.0, 0.0)).0[0].glyphs[0].x
+            p.glyph_runs(Point::new(10.0, 0.0))[0].glyphs[0].x
         };
         let width = simple(r#"{"fontFamily":"Test"}"#, "x")
             .layout
@@ -439,7 +552,7 @@ mod tests {
         let run = |style: &str| {
             let mut p = simple(style, "x");
             p.break_lines(100.0);
-            p.glyph_runs(Point::default()).0.remove(0)
+            p.glyph_runs(Point::default()).remove(0)
         };
         let regular = run(r#"{"fontFamily":"Test"}"#);
         let bold = run(r#"{"fontFamily":"Test","fontWeight":700}"#);
@@ -455,7 +568,7 @@ mod tests {
         let run = |style: &str| {
             let mut p = simple(style, "x");
             p.break_lines(100.0);
-            p.glyph_runs(Point::default()).0.remove(0)
+            p.glyph_runs(Point::default()).remove(0)
         };
         // Each test library numbers its fonts itself, so only the files can be compared.
         let file = |style: &str| (*run(style).font.bytes).as_ref().len();
@@ -475,7 +588,7 @@ mod tests {
             .paragraph(&tree, 0, &styles(&tree))
             .unwrap();
         p.break_lines(100.0);
-        (*p.glyph_runs(Point::default()).0.remove(0).font.bytes)
+        (*p.glyph_runs(Point::default()).remove(0).font.bytes)
             .as_ref()
             .len()
     }
@@ -514,7 +627,7 @@ mod tests {
         let variations = |size: u32| {
             let mut p = simple(&format!(r#"{{"fontSize":{size}}}"#), "x");
             p.break_lines(100.0);
-            p.glyph_runs(Point::default()).0[0].variations.clone()
+            p.glyph_runs(Point::default())[0].variations.clone()
         };
         // Inter's optical sizes go from 14 to 32.
         assert_ne!(variations(14), variations(32));
@@ -523,9 +636,41 @@ mod tests {
 
     #[test]
     fn characters_without_a_glyph_are_reported() {
-        let mut p = simple(r#"{"fontFamily":"Test"}"#, "a漢b字");
-        p.break_lines(1000.0);
-        assert_eq!(p.glyph_runs(Point::default()).1, "漢字");
+        let p = simple(r#"{"fontFamily":"Test"}"#, "a漢b字");
+        assert_eq!(p.missing, "漢字");
+        assert_eq!(p.borrowed, []);
+        // What is left of an emoji that a typewriter effect cuts in half.
+        assert_eq!(simple(r#"{"fontFamily":"Test"}"#, "a\u{fffd}").missing, "");
+    }
+
+    #[test]
+    fn characters_from_a_font_that_was_not_named_are_reported() {
+        let mut fonts = test_fonts();
+        // Installed fonts can't be used in a test, so Inter stands in for Cyrillic.
+        let collection = &mut fonts.context.collection;
+        let inter = collection.family_id("Inter").unwrap();
+        collection.append_fallbacks(Script::from_bytes(*b"Cyrl"), std::iter::once(inter));
+        let mut engine = TextEngine::new(fonts);
+        let mut borrowed = |family: &str| {
+            let tree = tree(&format!(
+                r#"[
+                    {{"kind":"Text","parent":null,"style":{{"fontFamily":"{family}"}}}},
+                    {{"kind":"Run","parent":0,"text":"a Жд Ж"}}
+                ]"#
+            ));
+            let paragraph = engine.paragraph(&tree, 0, &styles(&tree)).unwrap();
+            assert_eq!(paragraph.missing, "");
+            let messages = paragraph.borrowed.iter().map(ToString::to_string);
+            messages.collect::<Vec<String>>()
+        };
+        assert_eq!(
+            borrowed("Test"),
+            [
+                "\"Жд\" isn't in the font \"Test\", so this machine's \"Inter\" draws it. It can look different on another machine; add a font that has it to fontFamily"
+            ]
+        );
+        assert_eq!(borrowed("Test, Inter"), [""; 0]);
+        assert_eq!(borrowed("Test, sans-serif"), [""; 0]);
     }
 
     #[test]
@@ -572,7 +717,7 @@ mod tests {
             let mut p = simple(r#"{"fontFamily":"Test","whiteSpace":"pre"}"#, text);
             assert_eq!(p.text, expected, "{text:?}");
             p.break_lines(1000.0);
-            assert_eq!(p.glyph_runs(Point::default()).1, "", "{text:?}");
+            assert_eq!(p.missing, "", "{text:?}");
         }
     }
 
@@ -612,7 +757,7 @@ mod tests {
     fn run_texts(nodes: &str) -> Vec<(String, Color)> {
         let mut p = paragraph(nodes).unwrap();
         p.break_lines(1000.0);
-        let (runs, _) = p.glyph_runs(Point::default());
+        let runs = p.glyph_runs(Point::default());
         runs.into_iter().map(|run| (run.text, run.color)).collect()
     }
 
@@ -635,7 +780,7 @@ mod tests {
     fn a_ligature_keeps_all_its_letters() {
         let mut p = simple(r#"{"fontFamily":"Test"}"#, "office");
         p.break_lines(1000.0);
-        let (runs, _) = p.glyph_runs(Point::default());
+        let runs = p.glyph_runs(Point::default());
         assert_eq!(runs.len(), 1);
         assert_eq!(runs[0].text, "office");
         assert!(runs[0].glyphs.len() < 6, "no ligature");

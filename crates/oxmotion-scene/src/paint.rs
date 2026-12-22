@@ -38,16 +38,25 @@ pub(crate) fn paint(
         let layers = painter.element(style, &boxes[index], transform, blends_inside[index]);
         if let Some(paragraph) = &paragraphs[index] {
             let content = boxes[index].content_box();
-            let (runs, missing) = paragraph.glyph_runs(Point::new(content.x, content.y));
+            let runs = paragraph.glyph_runs(Point::new(content.x, content.y));
             let glyphs = runs
                 .into_iter()
                 .map(|run| DisplayItem::Glyphs { run, transform });
             painter.items.extend(glyphs);
+            let warning = |group: &str, message: String| Warning {
+                message: format!("<Text>: {message}"),
+                group: Some(group.to_string()),
+                hint: false,
+                source: node.source.clone(),
+            };
+            let missing = &paragraph.missing;
             if !missing.is_empty() {
-                warnings.push(Warning {
-                    message: format!("<Text>: no available font has a glyph for {missing:?}"),
-                    source: node.source.clone(),
-                });
+                let message = format!("no available font has a glyph for {missing:?}");
+                warnings.push(warning("missing characters", message));
+            }
+            for borrowed in &paragraph.borrowed {
+                let group = format!("characters from {}", borrowed.font);
+                warnings.push(warning(&group, borrowed.to_string()));
             }
         }
         open.push((index, layers));

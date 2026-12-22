@@ -1422,6 +1422,7 @@ dependencies = [
  "oxmotion-core",
  "parley",
  "serde_json",
+ "skrifa",
  "taffy",
  "thiserror",
 ]

@@ -3,8 +3,7 @@ use std::path::{Path, PathBuf};
 
 use clap::Args;
 use oxmotion_render::{
-    FrameRenderer, LoadOptions, RenderError, RenderOptions, WarningLog, encode_png,
-    on_render_thread,
+    FrameRenderer, LoadOptions, RenderOptions, WarningLog, encode_png, on_render_thread,
 };
 
 use crate::CliError;
@@ -63,9 +62,10 @@ pub fn run(args: &StillArgs) -> Result<(), CliError> {
     let rendered = on_render_thread(|| {
         let mut renderer = FrameRenderer::load(&root, ENTRY, options)?;
         warnings.add(renderer.load_warnings().iter().cloned());
-        let frame = renderer.render(&args.composition, args.frame)?;
-        warnings.add(frame.warnings);
-        Ok::<_, RenderError>(frame.pixels)
+        let mut found = Vec::new();
+        let pixels = renderer.render(&args.composition, args.frame, &mut found);
+        warnings.add(found);
+        pixels
     });
     // The warnings come out even when the render fails, since they explain it.
     eprint!("{warnings}");

@@ -200,6 +200,8 @@ impl StyleResolver {
         let mut style = Style::initial(node.kind, text);
         let mut warn = |name: &str, problem: String| {
             warnings.push(Warning {
+                group: Some(format!("style.{name}")),
+                hint: false,
                 message: format!("<{:?}> style.{name}{problem}", node.kind),
                 source: node.source.clone(),
             });

@@ -39,7 +39,7 @@ fn error(main: &str) -> String {
     let dir = project(main);
     on_render_thread(|| {
         load(dir.path())
-            .and_then(|mut renderer| renderer.render("Main", 3))
+            .and_then(|mut renderer| renderer.render("Main", 3, &mut Vec::new()))
             .unwrap_err()
             .to_string()
     })
@@ -60,17 +60,19 @@ fn renders_a_frame_from_tsx_to_pixels() {
         let ids: Vec<&CompositionInfo> = renderer.compositions().iter().collect();
         assert_eq!(ids[0].id, "Main");
         // Any order works.
-        let frame = renderer.render("Main", 2).unwrap();
-        assert_eq!((frame.pixels.width, frame.pixels.height), (40, 30));
-        assert_eq!(frame.pixels.pixel(19, 5), [255, 0, 0, 255]);
-        assert_eq!(frame.pixels.pixel(20, 5), [255; 4]);
-        assert_eq!(frame.warnings.len(), 1);
+        let mut warnings = Vec::new();
+        let frame = renderer.render("Main", 2, &mut warnings).unwrap();
+        assert_eq!((frame.width, frame.height), (40, 30));
+        assert_eq!(frame.pixel(19, 5), [255, 0, 0, 255]);
+        assert_eq!(frame.pixel(20, 5), [255; 4]);
+        assert_eq!(warnings.len(), 1);
         assert_eq!(
-            frame.warnings[0].message,
+            warnings[0].message,
             "<Box> style.zIndex isn't supported, so it has no effect"
         );
-        let first = renderer.render("Main", 0).unwrap();
-        assert_eq!(first.pixels.pixel(0, 5), [255; 4]);
+        let first = renderer.render("Main", 0, &mut warnings).unwrap();
+        assert_eq!(first.pixel(0, 5), [255; 4]);
+        assert_eq!(warnings.len(), 2);
     });
 }
 
@@ -82,9 +84,11 @@ fn loaded_fonts_can_be_used_by_their_family_name() {
          export const Main = () => <Text style={{ fontFamily: \"Brand\", fontSize: 30 }}>H</Text>;\n",
     );
     on_render_thread(|| {
-        let frame = load(dir.path()).unwrap().render("Main", 0).unwrap();
-        assert!(frame.pixels.pixels.iter().any(|byte| *byte > 0));
-        assert!(frame.warnings.is_empty());
+        let mut warnings = Vec::new();
+        let mut renderer = load(dir.path()).unwrap();
+        let frame = renderer.render("Main", 0, &mut warnings).unwrap();
+        assert!(frame.pixels.iter().any(|byte| *byte > 0));
+        assert!(warnings.is_empty());
     });
 }
 
@@ -147,7 +151,7 @@ fn the_types_the_api_returns_can_be_named() {
         oxmotion_render::SourceLocation,
     )> = None;
     let _: Option<(
-        oxmotion_render::Scene,
+        oxmotion_render::DisplayList,
         oxmotion_render::SceneError,
         oxmotion_render::RasterError,
         oxmotion_render::AssetError,
@@ -192,8 +196,7 @@ fn scene_returns_the_element_tree_and_the_display_list() {
     );
     on_render_thread(|| {
         let mut renderer = load(dir.path()).unwrap();
-        let (tree, scene): (oxmotion_render::ElementTree, oxmotion_render::Scene) =
-            renderer.scene("Main", 0).unwrap();
+        let (tree, list) = renderer.scene("Main", 0, &mut Vec::new()).unwrap();
         let tree_text = tree.to_text();
         assert!(
             tree_text
@@ -201,7 +204,7 @@ fn scene_returns_the_element_tree_and_the_display_list() {
                 .any(|line| line.trim_start().starts_with("Box {") && line.contains("width: 10")),
             "{tree_text}"
         );
-        let list_text = scene.display_list.to_text();
+        let list_text = list.to_text();
         assert!(list_text.starts_with("frame 40x30\n"), "{list_text}");
         assert!(
             list_text

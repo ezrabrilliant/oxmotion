@@ -6,14 +6,6 @@ use crate::style::StyleResolver;
 use crate::text::TextEngine;
 use crate::{FontLibrary, SceneError};
 
-/// One frame, ready to be drawn.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Scene {
-    pub display_list: DisplayList,
-    /// Styles that had no effect and characters without a glyph.
-    pub warnings: Vec<Warning>,
-}
-
 /// Turns element trees into display lists. It keeps fonts, parsed CSS and scratch
 /// memory between frames, so each render thread should reuse its own.
 pub struct SceneBuilder {
@@ -29,26 +21,25 @@ impl SceneBuilder {
         }
     }
 
-    /// Lays out `tree` in a frame of `width` × `height` pixels.
+    /// Lays out `tree` in a frame of `width` × `height` pixels. Styles that have no effect
+    /// and characters the fonts don't have are added to `warnings`, also when it fails:
+    /// a warning often explains the error.
     pub fn build(
         &mut self,
         tree: &ElementTree,
         width: u32,
         height: u32,
-    ) -> Result<Scene, SceneError> {
+        warnings: &mut Vec<Warning>,
+    ) -> Result<DisplayList, SceneError> {
         tree.validate()?;
-        let mut warnings = Vec::new();
-        let styles = self.styles.resolve_tree(tree, &mut warnings);
+        let styles = self.styles.resolve_tree(tree, warnings);
         let mut paragraphs = self.text.paragraphs(tree, &styles)?;
         let boxes = layout(tree, &styles, &mut paragraphs, width, height);
-        let items = paint(tree, &styles, &boxes, &paragraphs, &mut warnings);
-        Ok(Scene {
-            display_list: DisplayList {
-                width,
-                height,
-                items,
-            },
-            warnings,
+        let items = paint(tree, &styles, &boxes, &paragraphs, warnings);
+        Ok(DisplayList {
+            width,
+            height,
+            items,
         })
     }
 }
@@ -60,11 +51,12 @@ mod tests {
 
     /// The display list of JSON nodes in a 200×100 frame, without its first line.
     fn list(nodes: &str) -> String {
-        let scene = SceneBuilder::new(test_fonts())
-            .build(&tree(nodes), 200, 100)
+        let mut warnings = Vec::new();
+        let list = SceneBuilder::new(test_fonts())
+            .build(&tree(nodes), 200, 100, &mut warnings)
             .unwrap();
-        assert_eq!(scene.warnings, []);
-        let text = scene.display_list.to_text();
+        assert_eq!(warnings, []);
+        let text = list.to_text();
         text.strip_prefix("frame 200x100\n").unwrap().to_string()
     }
 
@@ -95,7 +87,8 @@ fill ring(0 0 100x50 r=8 minus 2 2 96x46 r=6)  #000000
 
     #[test]
     fn huge_numbers_are_warnings_and_never_reach_text_layout() {
-        let scene = SceneBuilder::new(test_fonts())
+        let mut warnings = Vec::new();
+        SceneBuilder::new(test_fonts())
             .build(
                 &tree(
                     r#"[
@@ -105,9 +98,10 @@ fill ring(0 0 100x50 r=8 minus 2 2 96x46 r=6)  #000000
                 ),
                 200,
                 100,
+                &mut warnings,
             )
             .unwrap();
-        let messages: Vec<&str> = scene.warnings.iter().map(|w| w.message.as_str()).collect();
+        let messages: Vec<&str> = warnings.iter().map(|w| w.message.as_str()).collect();
         assert_eq!(
             messages,
             [
@@ -373,14 +367,30 @@ pop
             {"kind":"Text","parent":null,"style":{"fontFamily":"Test"},"source":{"file":"src/A.tsx","line":3,"column":7}},
             {"kind":"Run","parent":0,"text":"漢"}
         ]"#;
-        let scene = SceneBuilder::new(test_fonts())
-            .build(&tree(nodes), 200, 100)
+        let mut warnings = Vec::new();
+        SceneBuilder::new(test_fonts())
+            .build(&tree(nodes), 200, 100, &mut warnings)
             .unwrap();
         assert_eq!(
-            scene.warnings[0].message,
+            warnings[0].message,
             "<Text>: no available font has a glyph for \"漢\""
         );
-        assert_eq!(scene.warnings[0].source.as_ref().unwrap().line, 3);
+        assert_eq!(warnings[0].source.as_ref().unwrap().line, 3);
+    }
+
+    #[test]
+    fn warnings_come_out_even_when_the_frame_fails() {
+        let nodes = r#"[
+            {"kind":"Text","parent":null,"style":{"fontfamily":"Test","fontFamily":"Tset"}},
+            {"kind":"Run","parent":0,"text":"x"}
+        ]"#;
+        let mut warnings = Vec::new();
+        let error = SceneBuilder::new(test_fonts())
+            .build(&tree(nodes), 200, 100, &mut warnings)
+            .unwrap_err();
+        assert!(error.to_string().contains("\"Tset\""), "{error}");
+        assert_eq!(warnings.len(), 1);
+        assert_eq!(warnings[0].group.as_deref(), Some("style.fontfamily"));
     }
 
     #[test]
@@ -392,7 +402,8 @@ pop
             ]"#,
         );
         let mut builder = SceneBuilder::new(test_fonts());
-        let first = builder.build(&nodes, 200, 100).unwrap();
-        assert_eq!(builder.build(&nodes, 200, 100).unwrap(), first);
+        let mut build = || builder.build(&nodes, 200, 100, &mut Vec::new()).unwrap();
+        let first = build();
+        assert_eq!(build(), first);
     }
 }

@@ -34,15 +34,19 @@ fn math_random_is_seeded_from_the_frame_number() {
 }
 
 #[test]
-fn math_random_shows_its_hint_once() {
+fn math_random_comes_with_a_hint_on_every_frame() {
     let dir = project(&[("src/index.tsx", ENTRY), ("src/Main.tsx", RANDOM_TEXT)]);
     let mut engine = load(dir.path()).unwrap();
     let hint = "Math.random() is seeded from the frame number, so it returns the same values for the same frame on every render";
 
-    let first = engine.render_frame("Main", 0).unwrap();
-    assert_eq!(first.warnings.len(), 1);
-    assert_eq!(first.warnings[0].message, hint);
-    assert!(engine.render_frame("Main", 1).unwrap().warnings.is_empty());
+    // Not only on the first one: a frame's output must not depend on which frames the
+    // same engine rendered before.
+    for frame in [0, 1, 0] {
+        let output = engine.render_frame("Main", frame).unwrap();
+        assert_eq!(output.warnings.len(), 1, "frame {frame}");
+        assert_eq!(output.warnings[0].message, hint);
+        assert!(output.warnings[0].hint);
+    }
 }
 
 #[test]
