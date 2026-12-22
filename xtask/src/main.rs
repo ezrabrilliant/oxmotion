@@ -21,6 +21,13 @@ fn main() -> ExitCode {
 
 /// Runs the scene tests in a mode where they write snapshots instead of comparing.
 fn bless() -> ExitCode {
+    if !cfg!(target_arch = "x86_64") {
+        eprintln!(
+            "bless only runs on x86-64: the committed pixels come from x86-64, and other \
+             processors may round differently"
+        );
+        return ExitCode::from(2);
+    }
     let status = Command::new(env!("CARGO"))
         .args(["test", "--package", "oxmotion-render", "--test", "scenes"])
         .env("OXMOTION_BLESS", "1")

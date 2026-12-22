@@ -36,7 +36,7 @@ export function Intro() {
 You need [Rust](https://rustup.rs) and a C compiler, which builds the JavaScript engine. In a clone of this repo:
 
 ```sh
-cargo install --path crates/oxmotion
+cargo install --locked --path crates/oxmotion
 ```
 
 Then make a folder with one file, `src/index.tsx`:
@@ -64,6 +64,8 @@ and render a frame of it from that folder:
 ```sh
 oxmotion still Intro --frame 12 --props '{ "title": "Hi" }'
 ```
+
+Windows shells treat the quotes in inline JSON differently, so there, put the props in a file and pass its name: `--props props.json`.
 
 The image is `out/Intro.png`. `<Text>` uses this machine's sans-serif font unless you name another. Fonts of your own go in `public/`: `loadFont({ family: "Inter", src: staticFile("Inter.ttf") })`, then `fontFamily: "Inter"`.
 

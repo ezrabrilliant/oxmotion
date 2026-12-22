@@ -7,6 +7,9 @@
 # JS tooling (types package, examples)
 node_modules/
 
+# Snapshots that insta writes when a test fails, for review
+*.snap.new
+
 # Rendered output
 /out/
 

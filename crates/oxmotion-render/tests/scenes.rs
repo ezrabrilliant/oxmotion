@@ -43,25 +43,77 @@ fn every_scene_file_is_listed() {
     assert_eq!(files, listed);
 }
 
-fn check(name: &str) {
+/// True while `cargo xtask bless` is writing new snapshots.
+fn blessing() -> bool {
+    std::env::var_os("OXMOTION_BLESS").is_some_and(|value| value == "1")
+}
+
+/// Every snapshot belongs to a frame a scene still lists, and every such frame has both.
+#[test]
+fn snapshots_match_the_frames_of_the_scenes() {
+    let mut expected = BTreeSet::new();
+    for &name in SCENES {
+        let frames = on_render_thread(|| load(name).1);
+        for frame in frames {
+            expected.insert(format!("{name}-{frame}.png"));
+            expected.insert(format!("{name}-{frame}.snap"));
+        }
+    }
+    // Only `.png` and `.snap`: a failing scene test may be writing a `.snap.new`.
+    let found: BTreeSet<String> = std::fs::read_dir(tests_folder().join("snapshots"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .filter(|name| name.ends_with(".png") || name.ends_with(".snap"))
+        .collect();
+    let too_many: Vec<&String> = found.difference(&expected).collect();
+    // While blessing, the scene tests may not have written their files yet.
+    let missing: Vec<&String> = if blessing() {
+        Vec::new()
+    } else {
+        expected.difference(&found).collect()
+    };
+    assert!(
+        too_many.is_empty() && missing.is_empty(),
+        "tests/snapshots/ doesn't match the scenes\ntoo many: {too_many:?}\nmissing: {missing:?}"
+    );
+}
+
+/// Loads a scene, and the frames it wants compared.
+fn load(name: &str) -> (FrameRenderer, Vec<u32>) {
     let options = RenderOptions {
         system_fonts: false,
         ..RenderOptions::default()
     };
     let entry = format!("scenes/{name}.tsx");
-    let mut renderer = FrameRenderer::load(&tests_folder(), &entry, options).unwrap();
+    let renderer = FrameRenderer::load(&tests_folder(), &entry, options).unwrap();
     let frames: Vec<u32> = renderer.compositions()[0].default_props["frames"]
         .as_array()
         .unwrap()
         .iter()
         .map(|frame| frame.as_u64().unwrap() as u32)
         .collect();
+    (renderer, frames)
+}
+
+fn check(name: &str) {
+    let (mut renderer, frames) = load(name);
+    // The pixels of every frame come first: a text snapshot that differs panics, and the
+    // images of what was drawn must be written by then.
     let mut problems = Vec::new();
+    let mut texts = Vec::new();
     for frame in frames {
         let (tree, scene) = renderer.scene("Scene", frame).unwrap();
-        assert_eq!(scene.warnings, [], "frame {frame}");
         let text = format!("{}\n{}", tree.to_text(), scene.display_list.to_text());
         let snapshot = format!("{name}-{frame}");
+        let pixels = renderer.render("Scene", frame).unwrap().pixels;
+        problems.extend(compare(&snapshot, &pixels));
+        texts.push((snapshot, text, scene.warnings));
+    }
+    if !problems.is_empty() {
+        eprintln!("\n{}", problems.join("\n"));
+    }
+    for (snapshot, text, warnings) in texts {
+        assert_eq!(warnings, [], "{snapshot}");
         insta::with_settings!({
             snapshot_path => tests_folder().join("snapshots"),
             prepend_module_to_snapshot => false,
@@ -69,17 +121,15 @@ fn check(name: &str) {
         }, {
             insta::assert_snapshot!(snapshot.as_str(), text);
         });
-        let pixels = renderer.render("Scene", frame).unwrap().pixels;
-        problems.extend(compare(&snapshot, &pixels));
     }
-    assert!(problems.is_empty(), "\n{}", problems.join("\n"));
+    assert!(problems.is_empty(), "the pixels differ, as listed above");
 }
 
 /// Compares a frame with its PNG. Returns what is wrong, if anything.
 fn compare(name: &str, actual: &FrameBuffer) -> Option<String> {
     let expected_path = tests_folder().join(format!("snapshots/{name}.png"));
     let file = encode_png(actual);
-    if std::env::var_os("OXMOTION_BLESS").is_some() {
+    if blessing() {
         std::fs::write(&expected_path, &file).unwrap();
         return None;
     }
