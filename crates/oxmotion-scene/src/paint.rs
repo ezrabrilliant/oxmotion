@@ -55,7 +55,10 @@ pub(crate) fn paint(
                 warnings.push(warning("missing characters", message));
             }
             for borrowed in &paragraph.borrowed {
-                let group = format!("characters from {}", borrowed.font);
+                let group = format!(
+                    "characters from {} for fontFamily {}",
+                    borrowed.font, borrowed.family
+                );
                 warnings.push(warning(&group, borrowed.to_string()));
             }
         }

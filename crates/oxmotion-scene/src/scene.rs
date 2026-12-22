@@ -21,9 +21,11 @@ impl SceneBuilder {
         }
     }
 
-    /// Lays out `tree` in a frame of `width` × `height` pixels. Styles that have no effect
-    /// and characters the fonts don't have are added to `warnings`, also when it fails:
-    /// a warning often explains the error.
+    /// Lays out `tree` in a frame of `width` × `height` pixels. Warnings about styles that
+    /// have no effect are added to `warnings` as soon as the styles are read, so they also
+    /// survive an error: a warning often explains the error. Warnings about characters are
+    /// added only once the whole scene is painted, so an error earlier in the build drops
+    /// them.
     pub fn build(
         &mut self,
         tree: &ElementTree,
@@ -47,7 +49,8 @@ impl SceneBuilder {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::{test_fonts, tree};
+    use crate::testing::{test_font, test_font_bytes, test_fonts, tree};
+    use parley::fontique::Script;
 
     /// The display list of JSON nodes in a 200×100 frame, without its first line.
     fn list(nodes: &str) -> String {
@@ -376,6 +379,48 @@ pop
             "<Text>: no available font has a glyph for \"漢\""
         );
         assert_eq!(warnings[0].source.as_ref().unwrap().line, 3);
+    }
+
+    #[test]
+    fn borrowed_characters_are_warnings_with_a_group_per_list() {
+        let mut fonts = test_fonts();
+        fonts
+            .register(&test_font("Other Font"), test_font_bytes())
+            .unwrap();
+        // Quicksand has no Cyrillic, so Inter draws it for both lists.
+        let inter = fonts.context.collection.family_id("Inter").unwrap();
+        fonts
+            .context
+            .collection
+            .append_fallbacks(Script::from_bytes(*b"Cyrl"), std::iter::once(inter));
+        let nodes = r#"[
+            {"kind":"Text","parent":null,"style":{"fontFamily":"Test"}},
+            {"kind":"Span","parent":0,"style":{"fontFamily":"Test"}},
+            {"kind":"Run","parent":1,"text":"Жд"},
+            {"kind":"Span","parent":0,"style":{"fontFamily":"Other Font"}},
+            {"kind":"Run","parent":3,"text":"Ж"}
+        ]"#;
+        let mut warnings = Vec::new();
+        SceneBuilder::new(fonts)
+            .build(&tree(nodes), 200, 100, &mut warnings)
+            .unwrap();
+        let shown: Vec<(&str, Option<&str>)> = warnings
+            .iter()
+            .map(|w| (w.message.as_str(), w.group.as_deref()))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                (
+                    "<Text>: \"Жд\" isn't in the font \"Test\", so this machine's \"Inter\" draws it. It can look different on another machine; add a font that has it to fontFamily",
+                    Some("characters from Inter for fontFamily Test"),
+                ),
+                (
+                    "<Text>: \"Ж\" isn't in the font \"Other Font\", so this machine's \"Inter\" draws it. It can look different on another machine; add a font that has it to fontFamily",
+                    Some("characters from Inter for fontFamily Other Font"),
+                ),
+            ]
+        );
     }
 
     #[test]

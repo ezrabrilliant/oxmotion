@@ -6,6 +6,8 @@ use parley::fontique::{
     SourceCache,
 };
 use parley::{FontContext, FontFamilyName, FontStyle, FontWeight};
+use skrifa::string::StringId;
+use skrifa::{FontRef, MetadataProvider};
 
 use crate::SceneError;
 
@@ -166,16 +168,38 @@ impl FontLibrary {
                 FontFamilyName::Generic(generic) => collection.generic_families(generic).collect(),
             };
             ids.into_iter()
-                .filter_map(|id| collection.family(id))
-                .any(|family| {
-                    family.fonts().iter().any(|info| {
-                        info.index() == font.index
-                            && info
-                                .load(Some(source_cache))
-                                .is_some_and(|bytes| bytes.id() == font.data.id())
-                    })
-                })
+                .any(|id| family_has_font(collection, source_cache, id, font))
         })
+    }
+
+    /// The family name under which the collection finds `font`, so that a `fontFamily`
+    /// list can name it. Names this library knows come first, then the names in the file.
+    /// Name ID 1 isn't tried first: Windows' "Segoe UI Semibold" is found as "Segoe UI".
+    pub(crate) fn family_name_of(&mut self, font: &parley::FontData) -> String {
+        let file_names = file_family_names(font);
+        let known = self
+            .loaded
+            .iter()
+            .cloned()
+            .chain([DEFAULT_FAMILY.to_string()]);
+        let FontContext {
+            collection,
+            source_cache,
+        } = &mut self.context;
+        for name in known.chain(file_names.iter().cloned()) {
+            let Some(id) = collection.family_id(&name) else {
+                continue;
+            };
+            if family_has_font(collection, source_cache, id, font)
+                && let Some(found) = collection.family_name(id)
+            {
+                return found.to_string();
+            }
+        }
+        file_names
+            .into_iter()
+            .next()
+            .unwrap_or_else(|| "unknown font".to_string())
     }
 
     /// Every family, the ones a project is most likely to mean first.
@@ -216,6 +240,40 @@ fn register_builtin(collection: &mut Collection) -> Vec<BuiltinFace> {
             })
         })
         .collect()
+}
+
+/// Whether family `id` has `font`: the same file (blob id) and face index.
+fn family_has_font(
+    collection: &mut Collection,
+    source_cache: &mut SourceCache,
+    id: FamilyId,
+    font: &parley::FontData,
+) -> bool {
+    collection.family(id).is_some_and(|family| {
+        family.fonts().iter().any(|info| {
+            info.index() == font.index
+                && info
+                    .load(Some(source_cache))
+                    .is_some_and(|bytes| bytes.id() == font.data.id())
+        })
+    })
+}
+
+/// The family names a font file gives itself, in the order they are tried: typographic
+/// (ID 16), WWS (ID 21), then the legacy family (ID 1), each in every language.
+fn file_family_names(font: &parley::FontData) -> Vec<String> {
+    let Ok(file) = FontRef::from_index(font.data.data(), font.index) else {
+        return Vec::new();
+    };
+    [
+        StringId::TYPOGRAPHIC_FAMILY_NAME,
+        StringId::WWS_FAMILY_NAME,
+        StringId::FAMILY_NAME,
+    ]
+    .into_iter()
+    .flat_map(|id| file.localized_strings(id))
+    .map(|name| name.to_string())
+    .collect()
 }
 
 fn remove_faces(collection: &mut Collection, faces: &[BuiltinFace]) {
@@ -333,6 +391,41 @@ mod tests {
         for list in ["Inter", "sans-serif"] {
             assert_eq!(fonts.check(list, ElementKind::Text, None), Ok(()), "{list}");
         }
+    }
+
+    /// The face of `family`'s first font, as text layout gets it.
+    fn font_of(fonts: &mut FontLibrary, family: &str) -> parley::FontData {
+        let FontContext {
+            collection,
+            source_cache,
+        } = &mut fonts.context;
+        let id = collection.family_id(family).unwrap();
+        let family = collection.family(id).unwrap();
+        let info = &family.fonts()[0];
+        parley::FontData::new(info.load(Some(source_cache)).unwrap(), info.index())
+    }
+
+    #[test]
+    fn a_font_is_named_by_the_name_the_project_registered_it_under() {
+        let mut fonts = FontLibrary::without_system_fonts();
+        fonts
+            .register(&test_font("Brand"), test_font_bytes())
+            .unwrap();
+        let font = font_of(&mut fonts, "Brand");
+        assert_eq!(fonts.family_name_of(&font), "Brand");
+    }
+
+    #[test]
+    fn a_font_without_a_registered_name_is_named_by_its_file() {
+        // The file says "Quicksand Light" (name ID 1) and "Quicksand" (ID 16). Only the
+        // second is a name that fontFamily finds.
+        let mut fonts = FontLibrary::without_system_fonts();
+        let _ = fonts
+            .context
+            .collection
+            .register_fonts(Blob::from(test_font_bytes()), None);
+        let font = font_of(&mut fonts, "Quicksand");
+        assert_eq!(fonts.family_name_of(&font), "Quicksand");
     }
 
     #[test]

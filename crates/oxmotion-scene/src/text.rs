@@ -9,8 +9,6 @@ use parley::{
     Alignment, AlignmentOptions, FontFamily, FontVariation, FontVariations, FontWeight,
     LayoutContext, PositionedLayoutItem, TextWrapMode, WhiteSpaceCollapse,
 };
-use skrifa::string::StringId;
-use skrifa::{FontRef, MetadataProvider};
 use taffy::{AvailableSpace, Size};
 
 use crate::fonts::font_style;
@@ -40,8 +38,9 @@ pub(crate) struct TextEngine {
     layouts: LayoutContext<TextBrush>,
     /// `fontFamily` lists that were already found to be fine.
     checked: HashSet<Arc<str>>,
-    /// Whether a font (its id and index) belongs to a `fontFamily` list.
-    named: HashMap<(Arc<str>, u64, u32), bool>,
+    /// For each `fontFamily` list and font (its blob id and index): `None` when the list
+    /// names the font, otherwise the name of the font that lends it characters.
+    lenders: HashMap<(Arc<str>, u64, u32), Option<Arc<str>>>,
 }
 
 /// The shaped text of one `<Text>`. It can be broken into lines again for each width
@@ -60,9 +59,10 @@ pub(crate) struct Paragraph {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Borrowed {
     characters: String,
-    family: Arc<str>,
+    /// The `fontFamily` list that doesn't name the font.
+    pub(crate) family: Arc<str>,
     /// The name of the font that draws them.
-    pub(crate) font: String,
+    pub(crate) font: Arc<str>,
 }
 
 impl fmt::Display for Borrowed {
@@ -85,7 +85,7 @@ impl TextEngine {
             fonts,
             layouts: LayoutContext::new(),
             checked: HashSet::new(),
-            named: HashMap::new(),
+            lenders: HashMap::new(),
         }
     }
 
@@ -186,20 +186,22 @@ impl TextEngine {
                     continue;
                 }
                 let family = &cluster.style().brush.family;
-                if self.is_named(family, font) || characters.trim().is_empty() {
+                if characters.trim().is_empty() {
                     continue;
                 }
-                let font = font_name(font);
+                let Some(lender) = self.lender(family, font) else {
+                    continue;
+                };
                 match borrowed
                     .iter_mut()
-                    .find(|b| b.font == font && b.family == *family)
+                    .find(|b| b.font == lender && b.family == *family)
                 {
                     Some(known) if known.characters.contains(characters) => {}
                     Some(known) => known.characters.push_str(characters),
                     None => borrowed.push(Borrowed {
                         characters: characters.to_string(),
                         family: family.clone(),
-                        font,
+                        font: lender,
                     }),
                 }
             }
@@ -207,25 +209,18 @@ impl TextEngine {
         (missing, borrowed)
     }
 
-    fn is_named(&mut self, family: &Arc<str>, font: &parley::FontData) -> bool {
+    /// The name of the font that lends `font`'s characters to `family`, or `None` if
+    /// `family` names `font`.
+    fn lender(&mut self, family: &Arc<str>, font: &parley::FontData) -> Option<Arc<str>> {
         let key = (family.clone(), font.data.id(), font.index);
         let fonts = &mut self.fonts;
-        *self
-            .named
+        self.lenders
             .entry(key)
-            .or_insert_with(|| fonts.contains(family, font))
+            .or_insert_with(|| {
+                (!fonts.contains(family, font)).then(|| Arc::from(fonts.family_name_of(font)))
+            })
+            .clone()
     }
-}
-
-/// The family name written in a font file.
-fn font_name(font: &parley::FontData) -> String {
-    FontRef::from_index(font.data.data(), font.index)
-        .ok()
-        .and_then(|file| {
-            file.localized_strings(StringId::FAMILY_NAME)
-                .english_or_first()
-        })
-        .map_or_else(|| "unknown font".to_string(), |name| name.to_string())
 }
 
 /// Where the text of a `<Text>` has got to on its line, which decides how far a tab
@@ -671,6 +666,35 @@ mod tests {
         );
         assert_eq!(borrowed("Test, Inter"), [""; 0]);
         assert_eq!(borrowed("Test, sans-serif"), [""; 0]);
+    }
+
+    #[test]
+    fn a_borrowed_font_is_named_as_the_project_registered_it() {
+        let mut fonts = FontLibrary::without_system_fonts();
+        fonts
+            .register(&test_font("Brand"), test_font_bytes())
+            .unwrap();
+        // Quicksand has U+01C4 and Inter doesn't, so Brand draws it for "Inter". Its file
+        // calls the family "Quicksand Light", which the message must not say.
+        let collection = &mut fonts.context.collection;
+        let brand = collection.family_id("Brand").unwrap();
+        collection.append_fallbacks(Script::from_bytes(*b"Latn"), std::iter::once(brand));
+        let mut engine = TextEngine::new(fonts);
+        let tree = tree(
+            r#"[
+                {"kind":"Text","parent":null,"style":{"fontFamily":"Inter"}},
+                {"kind":"Run","parent":0,"text":"Ǆ"}
+            ]"#,
+        );
+        let paragraph = engine.paragraph(&tree, 0, &styles(&tree)).unwrap();
+        assert_eq!(paragraph.missing, "");
+        let messages: Vec<String> = paragraph.borrowed.iter().map(ToString::to_string).collect();
+        assert_eq!(
+            messages,
+            [
+                "\"Ǆ\" isn't in the font \"Inter\", so this machine's \"Brand\" draws it. It can look different on another machine; add a font that has it to fontFamily"
+            ]
+        );
     }
 
     #[test]
