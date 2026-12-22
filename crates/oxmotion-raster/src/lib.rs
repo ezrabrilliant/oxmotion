@@ -11,14 +11,21 @@ pub use cpu::CpuRasterizer;
 /// reuse one for all the frames of a thread.
 pub trait Rasterizer {
     /// Draws one frame. Where the list draws nothing, the result is transparent.
+    ///
+    /// An unbalanced list is no error: a `Pop` without a `Push` does nothing, and what is
+    /// still open at the end of the list is closed there.
     fn render(&mut self, list: &DisplayList) -> Result<FrameBuffer, RasterError>;
 }
+
+/// The longest side of a frame. vello_cpu 0.5 panics when a bitmap is wider than 65408
+/// or higher than 65532 pixels, and a filter needs a larger one than the frame.
+const MAX_SIDE: u16 = 65_000;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum RasterError {
     #[error(
         "a frame of {width}x{height} pixels can't be drawn; each side must be from 1 to {}",
-        u16::MAX
+        MAX_SIDE
     )]
     FrameSize { width: u32, height: u32 },
 

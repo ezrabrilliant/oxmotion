@@ -1,11 +1,13 @@
 //! Display-list types in vello's vocabulary.
 
+use std::sync::Arc;
+
 use oxmotion_core::{
     BlendMode, Color, Filter, FontData, Gradient, GradientKind, RoundedRect, Shape, Transform,
 };
 use vello_cpu::color::{AlphaColor, Srgb};
-use vello_cpu::filter_effects::{self, EdgeMode, FilterPrimitive};
-use vello_cpu::kurbo::{Affine, BezPath, Rect};
+use vello_cpu::filter_effects::{self, EdgeMode, FilterGraph, FilterPrimitive};
+use vello_cpu::kurbo::{Affine, BezPath, Point, Rect, Vec2};
 use vello_cpu::peniko::{self, Blob, ColorStop, Mix};
 
 /// How far a Bézier curve's control points lie along the tangents when it stands in for
@@ -125,26 +127,48 @@ pub(crate) fn font(font: &FontData) -> peniko::FontData {
     peniko::FontData::new(blob, font.index)
 }
 
-pub(crate) fn filter(filter: Filter) -> filter_effects::Filter {
-    filter_effects::Filter::from_primitive(match filter {
-        Filter::Blur { std_dev } => FilterPrimitive::GaussianBlur {
-            std_deviation_x: std_dev,
-            std_deviation_y: std_dev,
-            edge_mode: EdgeMode::None,
-        },
+/// The filter for a layer with this transform.
+pub(crate) fn filter(filter: Filter, transform: Affine) -> filter_effects::Filter {
+    // Only deviations above 0 blur. If the square of one is infinite, vello hangs or doesn't
+    // blur.
+    let deviation = |std_dev: f32| if std_dev > 0.0 { std_dev.min(1e9) } else { 0.0 };
+    let mut graph = FilterGraph::new();
+    let output = match filter {
+        Filter::Blur { std_dev } => {
+            let blur = FilterPrimitive::gaussian_blur(deviation(std_dev), EdgeMode::None);
+            graph.add(blur, None)
+        }
         Filter::DropShadow {
             x,
             y,
             std_dev,
             color: c,
-        } => FilterPrimitive::DropShadow {
-            dx: x,
-            dy: y,
-            std_deviation: std_dev,
-            color: color(c),
-            edge_mode: EdgeMode::None,
-        },
-    })
+        } => {
+            // vello moves the shadow first and blurs it second, in a bitmap that ends too
+            // early on the side the shadow moves to: what is moved out of it is missing in
+            // the blur. vello also leaves a shadow where it was if it should move left or up
+            // by more than the size of the bitmap. Moving everything the other way and back
+            // again doesn't change the picture, but makes vello's bitmap large enough.
+            let offset = transform.with_translation(Vec2::ZERO) * Point::new(x.into(), y.into());
+            let blurred = std_dev > 0.0 && offset != Point::ZERO;
+            if blurred || offset.x < 0.0 || offset.y < 0.0 {
+                graph.add(FilterPrimitive::Offset { dx: -x, dy: -y }, None);
+                graph.add(FilterPrimitive::Offset { dx: x, dy: y }, None);
+            }
+            let shadow = FilterPrimitive::DropShadow {
+                dx: x,
+                dy: y,
+                std_deviation: deviation(std_dev),
+                color: color(c),
+                edge_mode: EdgeMode::None,
+            };
+            graph.add(shadow, None)
+        }
+    };
+    graph.set_output(output);
+    filter_effects::Filter {
+        graph: Arc::new(graph),
+    }
 }
 
 pub(crate) fn blend(mode: BlendMode) -> peniko::BlendMode {
