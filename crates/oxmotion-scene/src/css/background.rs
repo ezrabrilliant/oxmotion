@@ -59,7 +59,7 @@ pub(crate) fn background(p: &mut Parser<'_>) -> Result<Background, ValueError> {
         let name = p
             .function()
             .ok_or_else(|| p.expected("a colour or a gradient"))?;
-        background.images.push(match name.as_str() {
+        background.images.push(match name.to_ascii_lowercase().as_str() {
             "linear-gradient" => linear_gradient(p)?,
             "radial-gradient" => radial_gradient(p)?,
             _ => {
@@ -116,28 +116,57 @@ fn linear_gradient(p: &mut Parser<'_>) -> Result<GradientImage, ValueError> {
 fn radial_gradient(p: &mut Parser<'_>) -> Result<GradientImage, ValueError> {
     let mut circle = None;
     let mut size = None;
-    // The shape and the size can come in either order.
-    for _ in 0..2 {
-        if p.eat_keyword("circle") {
-            circle = Some(true);
+    // How many lengths the size was written with; 0 for a keyword or no size.
+    let mut lengths = 0;
+    // At most one shape and one size, in either order.
+    loop {
+        let shape = if p.eat_keyword("circle") {
+            Some(true)
         } else if p.eat_keyword("ellipse") {
-            circle = Some(false);
-        } else if p.is_at_number() {
-            let x = p.length()?;
-            size = Some(if p.is_at_number() {
-                RadialSize::Fixed(x, p.length()?)
-            } else {
-                circle = Some(true);
-                RadialSize::Fixed(x, x)
-            });
+            Some(false)
+        } else {
+            None
+        };
+        if let Some(shape) = shape {
+            if circle.replace(shape).is_some() {
+                return Err(ValueError::new("a radial gradient takes only one shape"));
+            }
+            continue;
+        }
+        let next = if p.is_at_number() {
+            let x = radius(p)?;
+            let y = p.is_at_number().then(|| radius(p)).transpose()?;
+            lengths = 1 + usize::from(y.is_some());
+            RadialSize::Fixed(x, y.unwrap_or(x))
         } else if let Ok(keyword) = p.keyword(&[
             ("closest-side", RadialSize::ClosestSide),
             ("closest-corner", RadialSize::ClosestCorner),
             ("farthest-side", RadialSize::FarthestSide),
             ("farthest-corner", RadialSize::FarthestCorner),
         ]) {
-            size = Some(keyword);
+            keyword
+        } else {
+            break;
+        };
+        if size.replace(next).is_some() {
+            return Err(ValueError::new("a radial gradient takes only one size"));
         }
+    }
+    // One length is the radius of a circle, two are the radii of an ellipse.
+    match (lengths, circle, size) {
+        (1, Some(false), _) => {
+            return Err(ValueError::new("an ellipse needs two sizes, or none"));
+        }
+        (1, _, Some(RadialSize::Fixed(Length::Percent(_), _))) => {
+            return Err(ValueError::new(
+                "a circle's radius must be a length such as 50px, not a percentage",
+            ));
+        }
+        (1, _, _) => circle = Some(true),
+        (2, Some(true), _) => {
+            return Err(ValueError::new("a circle takes only one size"));
+        }
+        _ => {}
     }
     let center = if p.eat_keyword("at") {
         Some(p.position()?)
@@ -155,6 +184,16 @@ fn radial_gradient(p: &mut Parser<'_>) -> Result<GradientImage, ValueError> {
         },
         stops: color_stops(p)?,
     })
+}
+
+fn radius(p: &mut Parser<'_>) -> Result<Length, ValueError> {
+    let radius = p.length()?;
+    match radius {
+        Length::Px(value) | Length::Percent(value) if value < 0.0 => Err(ValueError::new(
+            "a radial gradient's radius can't be negative",
+        )),
+        _ => Ok(radius),
+    }
 }
 
 /// Two or more stops. `red 10% 30%` counts as two.
@@ -212,12 +251,15 @@ impl GradientImage {
         // ends to the outermost stops keeps every colour where it was.
         let low = offsets[0].min(0.0);
         let high = offsets[offsets.len() - 1].max(1.0);
-        self.paint(
+        gradient(
             GradientKind::Linear {
                 start: at(low),
                 end: at(high),
             },
-            offsets.iter().map(|o| (o - low) / (high - low)),
+            offsets
+                .iter()
+                .map(|o| (o - low) / (high - low))
+                .zip(self.stops.iter().map(|stop| stop.color)),
         )
     }
 
@@ -255,30 +297,33 @@ impl GradientImage {
         };
         // A radius of 0 would divide by 0; this one paints only the last colour.
         let [radius_x, radius_y] = [radius_x, radius_y].map(|r| r.max(1e-3));
-        let offsets = self.offsets(radius_x);
-        let high = offsets[offsets.len() - 1].max(1.0);
-        self.paint(
+        let mut stops: Vec<(f64, Color)> = self
+            .offsets(radius_x)
+            .into_iter()
+            .zip(self.stops.iter().map(|stop| stop.color))
+            .collect();
+        // Nothing is nearer than the centre, so the part of the ramp before 0 is cut off
+        // there, leaving the colour the ramp has at 0.
+        let below = stops.partition_point(|&(offset, _)| offset < 0.0);
+        if below == stops.len() {
+            return Paint::Solid(stops[below - 1].1);
+        }
+        if below > 0 {
+            let ((from, inner), (to, outer)) = (stops[below - 1], stops[below]);
+            let at_center = mix(inner, outer, -from / (to - from));
+            stops.splice(..below, [(0.0, at_center)]);
+        }
+        let high = stops[stops.len() - 1].0.max(1.0);
+        gradient(
             GradientKind::Radial {
                 center: Point::new(rect.x + center_x, rect.y + center_y),
                 radius_x: radius_x * high,
                 radius_y: radius_y * high,
             },
-            // Nothing is nearer than the centre, so offsets below 0 can't be seen.
-            offsets.iter().map(|o| o.max(0.0) / high),
+            stops
+                .into_iter()
+                .map(|(offset, color)| (offset / high, color)),
         )
-    }
-
-    fn paint(&self, kind: GradientKind, offsets: impl Iterator<Item = f64>) -> Paint {
-        let stops = self
-            .stops
-            .iter()
-            .zip(offsets)
-            .map(|(stop, offset)| GradientStop {
-                offset: offset as f32,
-                color: stop.color,
-            })
-            .collect();
-        Paint::Gradient(Gradient { kind, stops })
     }
 
     /// Each stop's position as a fraction of `length` pixels, in ascending order.
@@ -317,6 +362,35 @@ impl GradientImage {
         }
         offsets
     }
+}
+
+fn gradient(kind: GradientKind, stops: impl Iterator<Item = (f64, Color)>) -> Paint {
+    let stops = stops
+        .map(|(offset, color)| GradientStop {
+            offset: offset as f32,
+            color,
+        })
+        .collect();
+    Paint::Gradient(Gradient { kind, stops })
+}
+
+/// The colour `share` of the way from `from` to `to`, mixed in premultiplied sRGB as
+/// the renderer does between stops.
+fn mix(from: Color, to: Color, share: f64) -> Color {
+    let lerp = |a: f64, b: f64| a + (b - a) * share;
+    let (from_alpha, to_alpha) = (f64::from(from.a), f64::from(to.a));
+    let alpha = lerp(from_alpha, to_alpha);
+    let channel = |a: u8, b: u8| {
+        let premultiplied = lerp(f64::from(a) * from_alpha, f64::from(b) * to_alpha);
+        // Fully transparent has no colour; the cast turns 0 / 0 into 0.
+        (premultiplied / alpha).round() as u8
+    };
+    Color::rgba(
+        channel(from.r, to.r),
+        channel(from.g, to.g),
+        channel(from.b, to.b),
+        alpha.round() as u8,
+    )
 }
 
 #[cfg(test)]
@@ -425,6 +499,67 @@ mod tests {
     }
 
     #[test]
+    fn radial_stops_before_the_centre_keep_the_ramp() {
+        for (stops, expected) in [
+            ("red -50%, blue 50%", "#800080 0, #0000ff 0.5"),
+            (
+                "lime -100%, red -50%, blue 50%, lime",
+                "#800080 0, #0000ff 0.5, #00ff00 1",
+            ),
+            // Premultiplied: the transparent red adds no red.
+            (
+                "rgba(255, 0, 0, 0) -50%, blue 50%",
+                "#0000ff80 0, #0000ff 0.5",
+            ),
+        ] {
+            assert_eq!(
+                paint(&format!("radial-gradient(circle 10px, {stops})")),
+                format!("radial(10x10 at 100 50, {expected})"),
+                "{stops}"
+            );
+        }
+        assert_eq!(paint("radial-gradient(red -50%, blue -10%)"), "#0000ff");
+    }
+
+    #[test]
+    fn rejects_the_shapes_and_sizes_css_rejects() {
+        for (shape, expected) in [
+            ("circle ellipse", "a radial gradient takes only one shape"),
+            ("circle circle", "a radial gradient takes only one shape"),
+            (
+                "closest-side farthest-side",
+                "a radial gradient takes only one size",
+            ),
+            ("10px circle 20px", "a radial gradient takes only one size"),
+            (
+                "circle closest-side 10px",
+                "a radial gradient takes only one size",
+            ),
+            ("-10px", "a radial gradient's radius can't be negative"),
+            ("10px -5%", "a radial gradient's radius can't be negative"),
+            (
+                "50%",
+                "a circle's radius must be a length such as 50px, not a percentage",
+            ),
+            (
+                "circle 50%",
+                "a circle's radius must be a length such as 50px, not a percentage",
+            ),
+            ("ellipse 10px", "an ellipse needs two sizes, or none"),
+            ("10px ellipse", "an ellipse needs two sizes, or none"),
+            ("circle 10px 20px", "a circle takes only one size"),
+            ("10px 20px circle", "a circle takes only one size"),
+        ] {
+            let text = format!("radial-gradient({shape}, red, blue)");
+            assert_eq!(
+                parse(&text, background).unwrap_err().to_string(),
+                expected,
+                "{shape}"
+            );
+        }
+    }
+
+    #[test]
     fn gradients_stack_on_a_colour() {
         let rect = Rect::new(0.0, 0.0, 10.0, 10.0);
         let layers = paints(
@@ -443,6 +578,10 @@ mod tests {
         assert_eq!(
             error("url(a.png)"),
             "url() isn't supported; use a colour, linear-gradient() or radial-gradient()"
+        );
+        assert_eq!(
+            error("Conic-Gradient(red, blue)"),
+            "Conic-Gradient() isn't supported; use a colour, linear-gradient() or radial-gradient()"
         );
         assert_eq!(
             error("linear-gradient(135deg, #0f172a)"),

@@ -159,13 +159,14 @@ impl<'a> Parser<'a> {
         Err(self.expected(&one_of(&names)))
     }
 
-    /// Consumes a function's name and `(`. Returns the name in lower case.
-    pub(crate) fn function(&mut self) -> Option<String> {
+    /// Consumes a function's name and `(`. Returns the name as written; CSS ignores its
+    /// case.
+    pub(crate) fn function(&mut self) -> Option<&'a str> {
         let word = self.peek_word();
         let is_function = !word.is_empty() && self.input[self.at + word.len()..].starts_with('(');
         is_function.then(|| {
             self.at += word.len() + 1;
-            word.to_ascii_lowercase()
+            word
         })
     }
 
@@ -202,15 +203,29 @@ impl<'a> Parser<'a> {
         end
     }
 
-    /// A number and its unit: `("12px")` is `(12.0, "px")`. Consumes nothing on `None`.
+    /// A number and its unit: `("12px")` is `(12.0, "px")`. The number must be finite as
+    /// an `f32`, and something must separate it from what follows. Consumes nothing on
+    /// `None`.
     fn dimension(&mut self) -> Option<(f64, &'a str)> {
         let rest = self.rest();
         let end = Self::number_length(rest);
         let number: f64 = rest[..end].parse().ok()?;
+        // Too large a number parses as, or is later cast to, infinity.
+        if !(number as f32).is_finite() {
+            return None;
+        }
         let unit = &rest[end..];
         let unit_end = unit
             .find(|c: char| !(c.is_ascii_alphabetic() || c == '%'))
             .unwrap_or(unit.len());
+        // `1px2px` is one invalid value, not two lengths.
+        let separated = unit[unit_end..]
+            .chars()
+            .next()
+            .is_none_or(|c| c.is_whitespace() || matches!(c, ',' | ')' | '/' | '#'));
+        if !separated {
+            return None;
+        }
         self.at += end + unit_end;
         Some((number, &unit[..unit_end]))
     }
@@ -294,13 +309,14 @@ impl<'a> Parser<'a> {
     }
 
     /// One or two of `left`, `center`, `right`, `top`, `bottom` and lengths. A missing
-    /// value is `center`.
+    /// value is `center`. Of two values, a length is x when first and y when second.
     pub(crate) fn position(&mut self) -> Result<Position, ValueError> {
         #[derive(Clone, Copy, PartialEq)]
         enum Axis {
             X,
             Y,
-            Either,
+            Center,
+            Length,
         }
         let part = |p: &mut Self| -> Result<(Axis, Length), ValueError> {
             for (name, axis, fraction) in [
@@ -308,14 +324,14 @@ impl<'a> Parser<'a> {
                 ("right", Axis::X, 1.0),
                 ("top", Axis::Y, 0.0),
                 ("bottom", Axis::Y, 1.0),
-                ("center", Axis::Either, 0.5),
+                ("center", Axis::Center, 0.5),
             ] {
                 if p.eat_keyword(name) {
                     return Ok((axis, Length::Percent(fraction)));
                 }
             }
             match p.length() {
-                Ok(length) => Ok((Axis::Either, length)),
+                Ok(length) => Ok((Axis::Length, length)),
                 Err(_) => Err(p.expected("a position such as center, left or 50%")),
             }
         };
@@ -337,7 +353,10 @@ impl<'a> Parser<'a> {
         let (second_axis, second) = part(self)?;
         // `top left` names the axes in the other order.
         if first_axis == Axis::Y || second_axis == Axis::X {
-            if first_axis == Axis::X || second_axis == Axis::Y {
+            // Only keywords can be swapped.
+            if matches!(first_axis, Axis::X | Axis::Length)
+                || matches!(second_axis, Axis::Y | Axis::Length)
+            {
                 self.at = second_start;
                 return Err(self.expected("a position on the other axis"));
             }
@@ -417,6 +436,38 @@ mod tests {
             error(parse("2em", Parser::px)),
             "expected a length such as 12px, found \"2em\" (character 1)"
         );
+    }
+
+    #[test]
+    fn numbers_must_be_finite() {
+        for text in ["1e999px", "1e39px", "-1e39px"] {
+            assert_eq!(
+                error(parse(text, Parser::px)),
+                format!("expected a length such as 12px, found \"{text}\" (character 1)")
+            );
+        }
+        assert!(parse("1e39%", Parser::length).is_err());
+        assert!(parse("1e999", Parser::number).is_err());
+        assert!(parse("1e39", Parser::number_or_percent).is_err());
+        assert!(parse("1e999deg", Parser::angle).is_err());
+    }
+
+    #[test]
+    fn values_need_something_between_them() {
+        let two = |p: &mut Parser<'_>| {
+            p.px()?;
+            p.px()
+        };
+        for text in ["1px2px", "1px-2px", "1px.5px", "0+1px"] {
+            assert_eq!(
+                error(parse(text, two)),
+                format!("expected a length such as 12px, found \"{text}\" (character 1)")
+            );
+        }
+        for text in ["1px,", "1px)", "1px/", "1px ", "1px#", "1px"] {
+            let mut parser = Parser { input: text, at: 0 };
+            assert_eq!(parser.px(), Ok(1.0), "{text}");
+        }
     }
 
     #[test]
@@ -501,6 +552,31 @@ mod tests {
         assert_eq!(
             error(parse("left right", Parser::position)),
             "expected a position on the other axis, found \"right\" (character 6)"
+        );
+    }
+
+    #[test]
+    fn a_length_is_x_first_and_y_second() {
+        let position = |x, y| Ok(Position { x, y });
+        let percent = Length::Percent;
+        let px = Length::Px(20.0);
+        for (text, x, y) in [
+            ("left 20px", percent(0.0), px),
+            ("20px top", px, percent(0.0)),
+            ("center left", percent(0.0), percent(0.5)),
+            ("top center", percent(0.5), percent(0.0)),
+            ("center 20px", percent(0.5), px),
+            ("20px", px, percent(0.5)),
+        ] {
+            assert_eq!(parse(text, Parser::position), position(x, y), "{text}");
+        }
+        assert_eq!(
+            error(parse("20px left", Parser::position)),
+            "expected a position on the other axis, found \"left\" (character 6)"
+        );
+        assert_eq!(
+            error(parse("top 20px", Parser::position)),
+            "expected a position on the other axis, found \"20px\" (character 5)"
         );
     }
 }

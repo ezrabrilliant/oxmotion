@@ -58,7 +58,7 @@ fn transform_function(p: &mut Parser<'_>) -> Result<TransformOp, ValueError> {
         .function()
         .ok_or_else(|| p.expected("a transform function such as scale(1.5)"))?;
     let zero = Length::ZERO;
-    let op = match name.as_str() {
+    let op = match name.to_ascii_lowercase().as_str() {
         "translate" => {
             let x = p.length()?;
             TransformOp::Translate(x, second(p, Parser::length)?.unwrap_or(zero))
@@ -179,11 +179,19 @@ mod tests {
     }
 
     #[test]
+    fn function_names_match_in_any_case() {
+        assert_eq!(
+            parse("TRANSLATEX(10px)", transform_list),
+            parse("translateX(10px)", transform_list)
+        );
+    }
+
+    #[test]
     fn rejects_3d_and_unknown_functions() {
         let error = |text| parse(text, transform_list).unwrap_err().to_string();
         assert_eq!(
             error("rotateX(45deg)"),
-            "rotatex() isn't supported; use translate, scale, rotate, skew or matrix (2D only)"
+            "rotateX() isn't supported; use translate, scale, rotate, skew or matrix (2D only)"
         );
         assert_eq!(
             error("scale(2"),

@@ -22,7 +22,7 @@ fn filter(p: &mut Parser<'_>) -> Result<Filter, ValueError> {
     let name = p
         .function()
         .ok_or_else(|| p.expected("a filter function such as blur(4px)"))?;
-    let filter = match name.as_str() {
+    let filter = match name.to_ascii_lowercase().as_str() {
         "blur" => {
             let std_dev = p.px()?;
             if std_dev < 0.0 {
@@ -76,8 +76,8 @@ mod tests {
     fn explains_what_is_wrong() {
         let error = |text| parse(text, filters).unwrap_err().to_string();
         assert_eq!(
-            error("brightness(1.2)"),
-            "brightness() isn't supported yet; use blur() or drop-shadow()"
+            error("hueRotate(1.2)"),
+            "hueRotate() isn't supported yet; use blur() or drop-shadow()"
         );
         assert_eq!(error("blur(-1px)"), "a blur radius can't be negative");
         // drop-shadow has no spread.
