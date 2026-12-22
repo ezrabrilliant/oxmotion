@@ -59,7 +59,7 @@ impl FontLibrary {
                 source_location: font.source.clone(),
             });
         }
-        if !self.loaded.contains(&font.family) {
+        if !self.loaded.iter().any(|l| same_family(l, &font.family)) {
             self.loaded.push(font.family.clone());
         }
         Ok(())
@@ -109,7 +109,7 @@ impl FontLibrary {
             .collection
             .family_names()
             .map(str::to_string)
-            .filter(|name| !self.loaded.iter().any(|l| l.eq_ignore_ascii_case(name)))
+            .filter(|name| !self.loaded.iter().any(|l| same_family(l, name)))
             .collect();
         installed.sort_unstable();
         installed.dedup();
@@ -117,6 +117,11 @@ impl FontLibrary {
         names.extend(installed);
         names
     }
+}
+
+/// Family names match whatever their case, as when they are looked up.
+fn same_family(a: &str, b: &str) -> bool {
+    a.to_lowercase() == b.to_lowercase()
 }
 
 pub(crate) fn font_style(slant: FontSlant) -> FontStyle {
@@ -164,6 +169,18 @@ mod tests {
         assert_eq!(
             check("Test,,"),
             Err("\"Test,,\" isn't a valid fontFamily; write names like \"Inter\" or \"Inter, sans-serif\"".into())
+        );
+    }
+
+    #[test]
+    fn a_family_is_listed_once_whatever_its_case() {
+        let mut fonts = test_fonts();
+        fonts
+            .register(&test_font("test"), test_font_bytes())
+            .unwrap();
+        assert_eq!(
+            fonts.check("Missing", None).map_err(|e| e.to_string()),
+            Err("there is no font family \"Missing\"; available: Test".into())
         );
     }
 

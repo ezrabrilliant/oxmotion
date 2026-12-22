@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -88,13 +89,14 @@ impl TextEngine {
             self.layouts
                 .tree_builder(&mut self.fonts.context, 1.0, true, &parley_style(root));
         let mut open = vec![index];
+        let mut column = Column::default();
         for (i, (node, style)) in elements().skip(index + 1) {
             while open.last().copied() != node.parent.map(|p| p as usize) {
                 open.pop();
                 builder.pop_style_span();
             }
             if let Some(text) = &node.text {
-                builder.push_text(text);
+                builder.push_text(&column.advance(text, style.text.white_space));
             } else {
                 builder.push_style_span(parley_style(&style.text));
                 open.push(i);
@@ -111,6 +113,58 @@ impl TextEngine {
         };
         layout.set_alignment(alignment, AlignmentOptions::default());
         Ok(Paragraph { layout, text })
+    }
+}
+
+/// Where the text of a `<Text>` has got to on its line, which decides how far a tab
+/// goes. White space outside `pre` is counted as parley collapses it.
+#[derive(Default)]
+struct Column {
+    /// Characters on the current line.
+    count: usize,
+    /// Whether anything but a line break came last, so that a space may follow.
+    in_line: bool,
+    /// Whether collapsible white space waits for something to follow it.
+    space_pending: bool,
+}
+
+/// How many characters apart the tab stops are, as CSS's `tab-size` has it.
+const TAB_SIZE: usize = 8;
+
+impl Column {
+    /// Moves past `text`. In preformatted text it returns the tabs as spaces, because
+    /// fonts have no glyph for a tab.
+    fn advance<'a>(&mut self, text: &'a str, white_space: WhiteSpace) -> Cow<'a, str> {
+        let preformatted = white_space == WhiteSpace::Pre;
+        let mut expanded = String::new();
+        for c in text.chars() {
+            if !preformatted && c.is_ascii_whitespace() {
+                self.space_pending = true;
+                continue;
+            }
+            let line_break = matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}');
+            // A collapsed space disappears at the start of a line and before a break.
+            if std::mem::take(&mut self.space_pending) && self.in_line && !line_break {
+                self.count += 1;
+            }
+            self.in_line = !line_break;
+            if line_break {
+                self.count = 0;
+                expanded.push(c);
+            } else if preformatted && c == '\t' {
+                let spaces = TAB_SIZE - self.count % TAB_SIZE;
+                self.count += spaces;
+                expanded.extend(std::iter::repeat_n(' ', spaces));
+            } else {
+                self.count += 1;
+                expanded.push(c);
+            }
+        }
+        if preformatted && text.contains('\t') {
+            Cow::Owned(expanded)
+        } else {
+            Cow::Borrowed(text)
+        }
     }
 }
 
@@ -146,6 +200,13 @@ impl Paragraph {
         known: Size<Option<f32>>,
         available: Size<AvailableSpace>,
     ) -> Size<f32> {
+        // An empty block has no size in CSS, though its layout still has one line.
+        if self.text.is_empty() {
+            return Size {
+                width: known.width.unwrap_or(0.0),
+                height: known.height.unwrap_or(0.0),
+            };
+        }
         let width = known.width.or(match available.width {
             AvailableSpace::Definite(width) => Some(width),
             AvailableSpace::MinContent => Some(self.layout.calculate_content_widths().min),
@@ -203,8 +264,11 @@ impl Paragraph {
                 let mut covered = 0;
                 while let Some(cluster) = clusters.get(next) {
                     let count = cluster.glyphs().count();
-                    // The rest of a ligature has no glyphs of its own.
-                    if covered == glyphs.len() && count > 0 {
+                    // The rest of a ligature has no glyphs of its own. It belongs to the
+                    // glyph run with the ligature's glyph, which comes before it from
+                    // left to right and after it from right to left.
+                    let next_ligature = run.is_rtl() && cluster.is_ligature_continuation();
+                    if covered == glyphs.len() && (count > 0 || next_ligature) {
                         break;
                     }
                     covered += count;
@@ -412,6 +476,117 @@ mod tests {
         assert_eq!(
             error.to_string(),
             "src/A.tsx:4:9: there is no font family \"Tset\"; available: Test"
+        );
+    }
+
+    #[test]
+    fn tabs_in_preformatted_text_advance_to_every_8th_character() {
+        for (text, expected) in [
+            ("a\tb", "a       b"),
+            ("12345678\tb", "12345678        b"),
+            ("ab\n\tc", "ab\n        c"),
+        ] {
+            let mut p = simple(r#"{"fontFamily":"Test","whiteSpace":"pre"}"#, text);
+            assert_eq!(p.text, expected, "{text:?}");
+            p.break_lines(1000.0);
+            assert_eq!(p.glyph_runs(Point::default()).1, "", "{text:?}");
+        }
+    }
+
+    #[test]
+    fn tab_columns_continue_across_runs_and_spans() {
+        let text = |root: &str, first: &str| {
+            paragraph(&format!(
+                r#"[
+                    {{"kind":"Text","parent":null,"style":{{"fontFamily":"Test","whiteSpace":"{root}"}}}},
+                    {{"kind":"Run","parent":0,"text":{first:?}}},
+                    {{"kind":"Span","parent":0,"style":{{"whiteSpace":"pre"}}}},
+                    {{"kind":"Run","parent":2,"text":"\td"}}
+                ]"#
+            ))
+            .unwrap()
+            .text
+        };
+        assert_eq!(text("pre", "abc"), "abc     d");
+        // Collapsed white space counts as what is left of it.
+        assert_eq!(text("normal", "  a   b "), "a b     d");
+    }
+
+    #[test]
+    fn empty_text_has_no_size() {
+        let empty = [
+            paragraph(r#"[{"kind":"Text","parent":null,"style":{"fontFamily":"Test"}}]"#).unwrap(),
+            simple(r#"{"fontFamily":"Test"}"#, " \n "),
+        ];
+        for mut p in empty {
+            for available in [Size::MAX_CONTENT, Size::MIN_CONTENT] {
+                assert_eq!(p.measure(FREE, available), Size::ZERO);
+            }
+            let known = Size {
+                width: Some(50.0),
+                height: None,
+            };
+            assert_eq!(p.measure(known, Size::MAX_CONTENT).width, 50.0);
+            let known = Size {
+                width: None,
+                height: Some(20.0),
+            };
+            assert_eq!(p.measure(known, Size::MAX_CONTENT).height, 20.0);
+        }
+    }
+
+    /// The text and colour of each glyph run, in visual order.
+    fn run_texts(nodes: &str) -> Vec<(String, Color)> {
+        let mut p = paragraph(nodes).unwrap();
+        p.break_lines(1000.0);
+        let (runs, _) = p.glyph_runs(Point::default());
+        runs.into_iter().map(|run| (run.text, run.color)).collect()
+    }
+
+    /// "office" with `start` in red and "ice" in black. The font has an "ffi" ligature,
+    /// which takes the colour of its first letter.
+    fn two_colors(start: &str) -> Vec<(String, Color)> {
+        run_texts(&format!(
+            r#"[
+                {{"kind":"Text","parent":null,"style":{{"fontFamily":"Test"}}}},
+                {{"kind":"Span","parent":0,"style":{{"color":"red"}}}},
+                {{"kind":"Run","parent":1,"text":"{start}"}},
+                {{"kind":"Run","parent":0,"text":"ice"}}
+            ]"#
+        ))
+    }
+
+    const RED: Color = Color::rgba(255, 0, 0, 255);
+
+    #[test]
+    fn a_ligature_keeps_all_its_letters() {
+        let mut p = simple(r#"{"fontFamily":"Test"}"#, "office");
+        p.break_lines(1000.0);
+        let (runs, _) = p.glyph_runs(Point::default());
+        assert_eq!(runs.len(), 1);
+        assert_eq!(runs[0].text, "office");
+        assert!(runs[0].glyphs.len() < 6, "no ligature");
+    }
+
+    #[test]
+    fn a_ligature_next_to_a_colour_change_keeps_its_letters() {
+        assert_eq!(
+            two_colors("off"),
+            [("offi".into(), RED), ("ce".into(), Color::BLACK)]
+        );
+    }
+
+    #[test]
+    fn right_to_left_ligatures_keep_their_letters() {
+        // U+202E overrides the direction and gets a run of its own. Right to left the
+        // font only joins the two f's.
+        assert_eq!(
+            two_colors("\u{202e}off"),
+            [
+                ("\u{202e}".into(), RED),
+                ("ice".into(), Color::BLACK),
+                ("off".into(), RED),
+            ]
         );
     }
 
