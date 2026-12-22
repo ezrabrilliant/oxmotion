@@ -1,12 +1,23 @@
+use std::sync::Arc;
+
 use oxmotion_core::{ElementKind, FontRegistration, FontSlant, SourceLocation};
-use parley::fontique::{Blob, Collection, CollectionOptions, FontInfoOverride, SourceCache};
+use parley::fontique::{
+    Blob, Collection, CollectionOptions, FontInfoOverride, GenericFamily, SourceCache,
+};
 use parley::{FontContext, FontFamilyName, FontStyle, FontWeight};
 
 use crate::SceneError;
 
-/// The fonts a project can use: files registered with `loadFont()` and, if wanted, the
-/// fonts installed on this machine. Clones share the font files' bytes, so each render
-/// thread can have its own.
+/// The family of text that doesn't set `fontFamily`. It is part of oxmotion, so such text
+/// looks the same on every machine.
+pub(crate) const DEFAULT_FAMILY: &str = "Inter";
+
+/// Inter: a variable font with weights from 100 to 900 and an optical size axis.
+static INTER: &[u8] = include_bytes!("../assets/Inter.ttf");
+
+/// The fonts a project can use: the built-in Inter, files registered with `loadFont()`
+/// and, if wanted, the fonts installed on this machine. Clones share the font files'
+/// bytes, so each render thread can have its own.
 #[derive(Clone)]
 pub struct FontLibrary {
     pub(crate) context: FontContext,
@@ -15,24 +26,37 @@ pub struct FontLibrary {
 }
 
 impl FontLibrary {
-    /// Only fonts added with `register`. Tests use this, so their output doesn't depend
-    /// on the machine.
+    /// Inter, and the fonts added with `register`. Tests use this, so their output doesn't
+    /// depend on the machine.
     pub fn without_system_fonts() -> Self {
         Self::new(false)
     }
 
-    /// Installed fonts, and the ones added with `register`.
+    /// Installed fonts too.
     pub fn with_system_fonts() -> Self {
         Self::new(true)
     }
 
     fn new(system_fonts: bool) -> Self {
+        let mut collection = Collection::new(CollectionOptions {
+            shared: false,
+            system_fonts,
+        });
+        let inter = FontInfoOverride {
+            family_name: Some(DEFAULT_FAMILY),
+            ..FontInfoOverride::default()
+        };
+        let added = collection.register_fonts(Blob::new(Arc::new(INTER)), Some(inter));
+        // A server often has no fonts at all. `sans-serif` is Inter there, so that a list
+        // such as "Brand, sans-serif" works on it.
+        for generic in [GenericFamily::SansSerif, GenericFamily::SystemUi] {
+            if collection.generic_families(generic).next().is_none() {
+                collection.set_generic_families(generic, added.iter().map(|(id, _)| *id));
+            }
+        }
         FontLibrary {
             context: FontContext {
-                collection: Collection::new(CollectionOptions {
-                    shared: false,
-                    system_fonts,
-                }),
+                collection,
                 source_cache: SourceCache::new_shared(),
             },
             loaded: Vec::new(),
@@ -106,17 +130,21 @@ impl FontLibrary {
         Ok(())
     }
 
+    /// Every family, the ones a project is most likely to mean first.
     fn available(&mut self) -> Vec<String> {
+        let mut names = self.loaded.clone();
+        if !names.iter().any(|name| same_family(name, DEFAULT_FAMILY)) {
+            names.push(DEFAULT_FAMILY.to_string());
+        }
         let mut installed: Vec<String> = self
             .context
             .collection
             .family_names()
             .map(str::to_string)
-            .filter(|name| !self.loaded.iter().any(|l| same_family(l, name)))
+            .filter(|name| !names.iter().any(|n| same_family(n, name)))
             .collect();
         installed.sort_unstable();
         installed.dedup();
-        let mut names = self.loaded.clone();
         names.extend(installed);
         names
     }
@@ -158,7 +186,8 @@ mod tests {
         assert_eq!(
             check("Quicksand"),
             Err(
-                "<Text>: there is no font family \"Quicksand\"; available: Test, Other Font".into()
+                "<Text>: there is no font family \"Quicksand\"; available: Test, Other Font, Inter"
+                    .into()
             )
         );
     }
@@ -167,12 +196,15 @@ mod tests {
     fn every_family_in_a_list_must_exist() {
         assert_eq!(
             check("Test, Missing"),
-            Err("<Text>: there is no font family \"Missing\"; available: Test, Other Font".into())
+            Err(
+                "<Text>: there is no font family \"Missing\"; available: Test, Other Font, Inter"
+                    .into()
+            )
         );
         assert_eq!(
-            check("sans-serif"),
+            check("Test, serif"),
             Err(
-                "<Text>: there is no font family \"sans-serif\"; available: Test, Other Font"
+                "<Text>: there is no font family \"serif\"; available: Test, Other Font, Inter"
                     .into()
             )
         );
@@ -192,8 +224,15 @@ mod tests {
             fonts
                 .check("Missing", ElementKind::Text, None)
                 .map_err(|e| e.to_string()),
-            Err("<Text>: there is no font family \"Missing\"; available: Test".into())
+            Err("<Text>: there is no font family \"Missing\"; available: Test, Inter".into())
         );
+    }
+
+    #[test]
+    fn inter_is_always_there_and_stands_in_for_sans_serif() {
+        for list in ["Inter", "sans-serif", "Test, sans-serif", "system-ui"] {
+            assert_eq!(check(list), Ok(()), "{list}");
+        }
     }
 
     #[test]

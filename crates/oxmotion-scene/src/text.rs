@@ -3,9 +3,10 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use oxmotion_core::{Color, ElementKind, ElementTree, FontData, Glyph, GlyphRun, Point};
+use parley::setting::Tag;
 use parley::{
-    Alignment, AlignmentOptions, FontFamily, FontWeight, LayoutContext, PositionedLayoutItem,
-    TextWrapMode, WhiteSpaceCollapse,
+    Alignment, AlignmentOptions, FontFamily, FontVariation, FontVariations, FontWeight,
+    LayoutContext, PositionedLayoutItem, TextWrapMode, WhiteSpaceCollapse,
 };
 use taffy::{AvailableSpace, Size};
 
@@ -174,6 +175,11 @@ fn parley_style(style: &TextStyle) -> parley::TextStyle<'_, 'static, TextBrush> 
         font_size: style.size,
         font_weight: FontWeight::new(style.weight),
         font_style: font_style(style.slant),
+        // Large text gets the shapes a font has for large sizes, as in browsers
+        // (`font-optical-sizing: auto`). Fonts without this axis ignore it.
+        font_variations: FontVariations::List(
+            vec![FontVariation::new(Tag::new(b"opsz"), style.size)].into(),
+        ),
         brush: TextBrush(style.color),
         line_height: match style.line_height {
             LineHeight::Normal => parley::LineHeight::NORMAL,
@@ -443,6 +449,34 @@ mod tests {
     }
 
     #[test]
+    fn text_without_a_family_uses_the_built_in_font() {
+        let run = |style: &str| {
+            let mut p = simple(style, "x");
+            p.break_lines(100.0);
+            p.glyph_runs(Point::default()).0.remove(0)
+        };
+        // Each test library numbers its fonts itself, so only the files can be compared.
+        let file = |style: &str| (*run(style).font.bytes).as_ref().len();
+        assert_eq!(file("{}"), file(r#"{"fontFamily":"Inter"}"#));
+        assert_ne!(file("{}"), file(r#"{"fontFamily":"Test"}"#));
+        let bold = run(r#"{"fontWeight":900}"#);
+        assert!(!bold.synthetic_bold);
+        assert_ne!(bold.variations, run("{}").variations);
+    }
+
+    #[test]
+    fn large_text_gets_the_shapes_for_large_sizes() {
+        let variations = |size: u32| {
+            let mut p = simple(&format!(r#"{{"fontSize":{size}}}"#), "x");
+            p.break_lines(100.0);
+            p.glyph_runs(Point::default()).0[0].variations.clone()
+        };
+        // Inter's optical sizes go from 14 to 32.
+        assert_ne!(variations(14), variations(32));
+        assert_eq!(variations(32), variations(200));
+    }
+
+    #[test]
     fn characters_without_a_glyph_are_reported() {
         let mut p = simple(r#"{"fontFamily":"Test"}"#, "a漢b字");
         p.break_lines(1000.0);
@@ -463,7 +497,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             error.to_string(),
-            "src/A.tsx:4:9: <Span>: there is no font family \"Tset\"; available: Test"
+            "src/A.tsx:4:9: <Span>: there is no font family \"Tset\"; available: Test, Inter"
         );
     }
 

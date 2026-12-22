@@ -50,9 +50,6 @@ fn prefix(location: Option<&SourceLocation>) -> String {
 const MAX_LISTED: usize = 30;
 
 fn list_families(available: &[String]) -> String {
-    if available.is_empty() {
-        return "no fonts are available, so load one with loadFont()".to_string();
-    }
     let shown = available.len().min(MAX_LISTED);
     let mut list = format!("available: {}", available[..shown].join(", "));
     if available.len() > shown {
@@ -84,10 +81,6 @@ mod tests {
         assert_eq!(
             not_found(&["Inter", "Arial"]),
             "src/Intro.tsx:12:7: <Text>: there is no font family \"Intre\"; available: Inter, Arial"
-        );
-        assert_eq!(
-            not_found(&[]),
-            "src/Intro.tsx:12:7: <Text>: there is no font family \"Intre\"; no fonts are available, so load one with loadFont()"
         );
         assert!(not_found(&["A"; 32]).ends_with("A, A and 2 more"));
     }

@@ -13,6 +13,7 @@ use taffy::prelude::{auto, length, percent};
 use crate::css::{
     Background, BoxShadow, Length, MAX_NUMBER, Parser, Position, TransformList, ValueError, parse,
 };
+use crate::fonts::DEFAULT_FAMILY;
 use properties::{AppliesTo, PROPERTIES};
 
 /// Everything layout and painting need to know about one element.
@@ -78,7 +79,7 @@ pub(crate) enum WhiteSpace {
 impl Default for TextStyle {
     fn default() -> Self {
         TextStyle {
-            family: Arc::from("sans-serif"),
+            family: Arc::from(DEFAULT_FAMILY),
             size: 16.0,
             weight: 400.0,
             slant: FontSlant::Normal,
