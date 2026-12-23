@@ -4,7 +4,6 @@ use std::ffi::OsString;
 use std::io::{self, BufRead, BufReader, Read};
 use std::path::Path;
 use std::process::{ChildStdout, Stdio};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
@@ -144,13 +143,28 @@ fn packets(
     Ok(packets)
 }
 
+/// Whether something is missing or can't be read in a file, after the picture at the time `from`.
+///
+/// It asks another FFmpeg than the one that decodes. That one says much about the pictures, in
+/// several steps for each line, and what a second thread says in between loses its beginning.
+pub(super) fn is_damaged(ffmpeg: &Ffmpeg, file: &Path, info: &Info, from: i64) -> bool {
+    let mut arguments: Vec<OsString> = Vec::new();
+    if info.can_seek {
+        arguments.extend(["-ss".into(), format!("{from}us").into()]);
+    }
+    arguments.extend(input(file));
+    arguments.extend(["-c", "copy", "-f", "null", "-"].map(OsString::from));
+    let process = ffmpeg.start(arguments, Stdio::null(), Stdio::null());
+    let errors = process.and_then(Process::errors).unwrap_or_default();
+    errors.iter().any(|line| is_damage(line, &info.format))
+}
+
 /// An FFmpeg that decodes a file, one picture after the other.
 pub(super) struct Decoder {
     process: Process,
     pixels: ChildStdout,
     /// What FFmpeg says about each picture.
     said: Receiver<Said>,
-    is_damaged: Arc<AtomicBool>,
     clock: Clock,
 }
 
@@ -206,13 +220,9 @@ impl Decoder {
         arguments.extend(output.map(OsString::from));
         arguments.extend(["-f", "rawvideo", "-"].map(OsString::from));
         let (found, said) = mpsc::channel();
-        let is_damaged = Arc::new(AtomicBool::new(false));
-        let (format, found_damage) = (info.format.clone(), Arc::clone(&is_damaged));
         let each = move |line: &str| {
             if let Some(said) = read(line) {
                 let _ = found.send(said);
-            } else if is_damage(line, &format) {
-                found_damage.store(true, Ordering::Relaxed);
             }
         };
         let mut process = ffmpeg
@@ -225,20 +235,12 @@ impl Decoder {
             process,
             pixels,
             said,
-            is_damaged,
             clock: Clock {
                 start: (!info.has_jumps).then_some(info.start),
                 first: info.first,
                 rate: info.rate,
             },
         })
-    }
-
-    /// After the last picture, whether a part of the file is missing or can't be read.
-    pub(super) fn is_damaged(&self) -> bool {
-        // Until FFmpeg has said everything.
-        while self.said.recv_timeout(SAID_WITHIN).is_ok() {}
-        self.is_damaged.load(Ordering::Relaxed)
     }
 
     /// The next picture, its time, and how long it is on. `None` after the last one.
@@ -357,10 +359,10 @@ fn value<'a>(line: &'a str, name: &str) -> Option<&'a str> {
     rest.split_whitespace().next()
 }
 
-/// Whether FFmpeg says that the file isn't as it should be:
+/// Whether an error is about the file as a whole:
 ///
 /// ```text
-/// [in#0/matroska,webm @ 00000204148a5b00] [error] File ended prematurely
+/// [in#0/matroska,webm @ 00000204148a5b00] File ended prematurely
 /// ```
 ///
 /// Before version 7, that was without `in#0/`. What is wrong with a single picture comes from
@@ -369,7 +371,7 @@ fn is_damage(line: &str, format: &str) -> bool {
     let from = line.strip_prefix('[').unwrap_or_default();
     let from = from.strip_prefix("in#0/").unwrap_or(from);
     let rest = from.strip_prefix(format).unwrap_or_default();
-    rest.starts_with(" @ ") && rest.contains("] [error] ")
+    rest.starts_with(" @ ")
 }
 
 /// What the lines say about a file, or `None` if no picture was decoded.
@@ -701,20 +703,15 @@ mod tests {
         let mkv = "matroska,webm";
         let is_damage = |line: &str| is_damage(line, mkv);
         assert!(is_damage(
-            "[in#0/matroska,webm @ 00000204148a5b00] [error] File ended prematurely"
+            "[in#0/matroska,webm @ 00000204148a5b00] File ended prematurely"
         ));
         assert!(is_damage(
-            "[matroska,webm @ 0000018e2869c5c0] [error] File ended prematurely"
+            "[matroska,webm @ 0000018e2869c5c0] File ended prematurely"
         ));
         assert!(!is_damage(
-            "[matroska,webm @ 0000018e2869c5c0] [warning] Something"
+            "[h264 @ 0000027daf5bd300] Invalid NAL unit size (1125 > 398)."
         ));
-        assert!(!is_damage(
-            "[h264 @ 0000027daf5bd300] [error] Invalid NAL unit size (1125 > 398)."
-        ));
-        assert!(!is_damage(
-            "[info]     title           : [matroska,webm @ 0] [error] x"
-        ));
+        assert!(!is_damage("[null @ 000001cf9d1f2540] matroska,webm @ x"));
     }
 
     fn packets(lines: &str) -> Packets {
