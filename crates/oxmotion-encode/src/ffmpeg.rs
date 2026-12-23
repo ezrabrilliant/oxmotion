@@ -45,7 +45,7 @@ impl Ffmpeg {
         Self::check("ffmpeg".into())
     }
 
-    fn check(program: OsString) -> Result<Self, FfmpegError> {
+    pub(crate) fn check(program: OsString) -> Result<Self, FfmpegError> {
         let broken = |message: String| FfmpegError::Broken { message };
         let output = Command::new(&program)
             .arg("-version")

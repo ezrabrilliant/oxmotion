@@ -37,6 +37,9 @@ skrifa = "0.50"
 vello_cpu = { version = "=0.5.0", default-features = false, features = ["std", "text", "png", "u8_pipeline", "multithreading"] }
 # vello_cpu's glyph renderer, for the one type vello_cpu doesn't re-export (FontEmbolden).
 glifo = { version = "=0.6.0", default-features = false }
+# Stops FFmpeg together with the programs it has started; its unsafe code stays in the
+# dependency.
+process-wrap = { version = "11.1", default-features = false, features = ["std", "job-object", "kill-on-drop"] }
 ctrlc = "3.5"
 signal-hook = { version = "0.4", default-features = false }
 clap = { version = "4.6", features = ["derive"] }

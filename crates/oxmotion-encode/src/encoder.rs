@@ -3,10 +3,14 @@ use std::ffi::OsString;
 use std::fs;
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, ExitStatus, Stdio};
+use std::process::{ChildStdin, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+use process_wrap::std::{ChildWrapper, CommandWrap};
+#[cfg(windows)]
+use process_wrap::std::{JobObject, KillOnDrop};
 
 use crate::Ffmpeg;
 
@@ -84,6 +88,9 @@ const LAST_LINES: usize = 20;
 /// How often `finish` checks whether FFmpeg has stopped, and whether it was cancelled.
 const POLL: Duration = Duration::from_millis(5);
 
+/// How long an unfinished video may stay open in another program before it is left there.
+const PATIENCE: Duration = Duration::from_secs(2);
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct VideoSettings {
     pub width: u32,
@@ -137,7 +144,7 @@ pub enum EncodeError {
 /// and never damages an older video. Only a complete video that can't get its name stays
 /// there: see `EncodeError::Replace`.
 pub struct VideoEncoder {
-    child: Child,
+    child: Box<dyn ChildWrapper>,
     /// `None` once all frames are written.
     frames: Option<ChildStdin>,
     /// Collects the last lines FFmpeg prints.
@@ -172,19 +179,18 @@ impl VideoEncoder {
         // protocol such as `take:`.
         let mut target = OsString::from("file:");
         target.push(part.as_os_str());
-        let mut child = ffmpeg
-            .command()
+        let mut command = ffmpeg.command();
+        command
             .args(arguments(settings))
             .arg(&target)
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|error| {
-                let _ = fs::remove_file(&part);
-                EncodeError::Start(error)
-            })?;
-        let messages = child.stderr.take().map(|stderr| {
+            .stderr(Stdio::piped());
+        let mut child = spawn(command).map_err(|error| {
+            let _ = fs::remove_file(&part);
+            EncodeError::Start(error)
+        })?;
+        let messages = child.stderr().take().map(|stderr| {
             std::thread::spawn(move || {
                 let mut last = VecDeque::with_capacity(LAST_LINES);
                 for line in BufReader::new(stderr).split(b'\n').map_while(Result::ok) {
@@ -198,7 +204,7 @@ impl VideoEncoder {
             })
         });
         Ok(VideoEncoder {
-            frames: child.stdin.take(),
+            frames: child.stdin().take(),
             child,
             messages,
             output: output.to_path_buf(),
@@ -271,11 +277,38 @@ impl VideoEncoder {
 impl Drop for VideoEncoder {
     fn drop(&mut self) {
         if !self.finished {
-            let _ = self.child.kill();
-            // The file can only be deleted once FFmpeg has let go of it.
+            // `kill` goes by the process id, which another program may have once FFmpeg has
+            // ended.
+            if !matches!(self.child.try_wait(), Ok(Some(_))) {
+                let _ = self.child.kill();
+            }
+            // If it couldn't be killed, it ends when there are no more frames.
+            self.frames = None;
             let _ = self.child.wait();
-            let _ = fs::remove_file(&self.part);
+            remove(&self.part);
         }
+    }
+}
+
+/// Starts FFmpeg in a way that `kill` stops all of it. On Windows, `ffmpeg.exe` may be a small
+/// program that only starts the real one, for example when Chocolatey installed it. Killing
+/// just that one would leave the real FFmpeg running, with the unfinished video open.
+fn spawn(command: Command) -> io::Result<Box<dyn ChildWrapper>> {
+    let mut command = CommandWrap::from(command);
+    #[cfg(windows)]
+    command.wrap(JobObject).wrap(KillOnDrop);
+    command.spawn()
+}
+
+/// Deletes an unfinished video. Windows can't delete a file that is open, and FFmpeg's files
+/// close a moment after it has ended. A virus scanner may look at the file too.
+fn remove(part: &Path) {
+    let start = Instant::now();
+    while let Err(error) = fs::remove_file(part) {
+        if error.kind() == io::ErrorKind::NotFound || start.elapsed() > PATIENCE {
+            return;
+        }
+        std::thread::sleep(POLL);
     }
 }
 
@@ -384,6 +417,45 @@ mod tests {
     fn an_ordinary_name_is_an_output() {
         let dir = tempfile::tempdir().unwrap();
         check_output(&dir.path().join("video.mp4")).unwrap();
+    }
+
+    /// Chocolatey's `ffmpeg.exe` only starts the real one and waits for it, as this batch
+    /// file does.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "needs FFmpeg"]
+    fn an_ffmpeg_behind_another_program_is_stopped_too() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let shim = dir.path().join("shim.cmd");
+        fs::write(&shim, "@ffmpeg.exe %*\r\n").unwrap();
+        let ffmpeg = Ffmpeg::check(shim.clone().into()).unwrap();
+        let settings = VideoSettings {
+            width: 64,
+            height: 64,
+            fps: 30.0,
+            crf: 18,
+        };
+        let mut encoder =
+            VideoEncoder::start(&ffmpeg, &settings, &dir.path().join("video.mp4")).unwrap();
+        encoder.write(&[255; 64 * 64 * 4]).unwrap();
+        // While FFmpeg has the file open, nobody gets DELETE access to it.
+        let part = encoder.part.clone();
+        let start = Instant::now();
+        while fs::OpenOptions::new()
+            .access_mode(0x0001_0000)
+            .open(&part)
+            .is_ok()
+        {
+            assert!(
+                start.elapsed() < Duration::from_secs(20),
+                "it never started"
+            );
+            std::thread::sleep(POLL);
+        }
+        drop(encoder);
+        assert!(!part.exists(), "{} is still there", part.display());
     }
 
     #[cfg(windows)]
