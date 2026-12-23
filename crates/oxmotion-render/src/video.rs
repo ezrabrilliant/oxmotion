@@ -106,8 +106,8 @@ impl Project {
         };
         // Before FFmpeg starts, because a missing frame is a mistake in the command.
         self.check_range(info, &frames)?;
-        let first_frame = *frames.start();
-        let total = frames.end() - first_frame + 1;
+        let (first_frame, last_frame) = (*frames.start(), *frames.end());
+        let total = last_frame - first_frame + 1;
 
         let settings = VideoSettings {
             width: info.width,
@@ -146,11 +146,16 @@ impl Project {
         });
         let finish = || {
             let mut finished = encoder.finish(cancelled)?;
+            if last_frame + 1 < info.duration_in_frames {
+                // If it fails, that is no problem of this video.
+                let after = self.sounds(&video.composition, last_frame + 1);
+                track = track.look_ahead(after.unwrap_or_default());
+            }
             if !track.clips().is_empty() {
                 report(Event::Sound);
                 let mut mix = self.mix(ffmpeg, track, cancelled)?;
                 finished = add_sound(finished, ffmpeg, &mut mix, cancelled)?;
-                warnings.add(mix.warning(first_frame));
+                warnings.add(mix.warnings(first_frame));
                 check(warnings)?;
             }
             Ok(finished.publish()?)

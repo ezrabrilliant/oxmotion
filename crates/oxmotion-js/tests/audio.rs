@@ -62,6 +62,9 @@ fn trimmed_frames_are_frames_of_the_file() {
     assert_eq!(render(element, 10).unwrap().sounds, []);
     let looped = sound(&element.replace("/>", "loop />"), 10);
     assert_eq!((looped.elapsed, looped.is_loop), (0.5, true));
+    // Without an end, as a project might get it from its props.
+    let endless = sound(&element.replace("{30}", "{null as any}"), 10);
+    assert_eq!(endless.end, None);
 }
 
 #[test]

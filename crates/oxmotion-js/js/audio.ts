@@ -15,9 +15,15 @@ export type AudioProps = {
   trimBefore?: number;
   /** At which frame of the file to stop. With `trimBefore={30} trimAfter={90}`, 60 frames play. */
   trimAfter?: number;
-  /** How fast it plays, from 0.0625 to 16. It sounds as high as before [default: 1]. */
+  /**
+   * How fast it plays, from 0.0625 to 16. It sounds as high as before. The speed can't change
+   * while it plays [default: 1].
+   */
   playbackRate?: number;
-  /** Whether it is silent. */
+  /**
+   * Whether it is left out. A video that plays nothing else has no sound at all then, while
+   * `volume={0}` gives it a silent one.
+   */
   muted?: boolean;
   /** Whether it starts again after its end. */
   loop?: boolean;
@@ -80,7 +86,7 @@ export function soundOf(element: OxElement, frame: number, fps: number, hint: (m
   const { src } = props;
   if (typeof src !== "string" || src === "") return fail("src", "the name of a file");
   const before = number("trimBefore", 0);
-  const after = props.trimAfter === undefined ? Infinity : number("trimAfter", 0);
+  const after = props.trimAfter == null ? Infinity : number("trimAfter", 0);
   if (after <= before) return fail("trimAfter", `more than trimBefore, which is ${before}`);
   const rate = number("playbackRate", 1);
   if (rate < RATES[0] || rate > RATES[1]) return fail("playbackRate", `from ${RATES[0]} to ${RATES[1]}`);

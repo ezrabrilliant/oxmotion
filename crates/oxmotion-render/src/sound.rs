@@ -2,6 +2,7 @@
 //! end.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::Scope;
@@ -16,13 +17,14 @@ use crate::{Project, RenderError};
 /// Finds out on a thread of its own whether the files of a video's sounds can be played. So a
 /// broken file ends the render early, and not after its last frame.
 pub(crate) struct SoundChecker {
+    is_over: Arc<AtomicBool>,
     files: Sender<Sound>,
     sent: HashSet<String>,
     problems: Receiver<SoundError>,
 }
 
 impl SoundChecker {
-    /// The thread ends when the checker is dropped.
+    /// The thread ends when the checker is dropped, without looking at the files that wait.
     pub(crate) fn start<'scope>(
         scope: &'scope Scope<'scope, '_>,
         project: &'scope Project,
@@ -30,8 +32,13 @@ impl SoundChecker {
     ) -> Result<Self, RenderError> {
         let (files, waiting) = mpsc::channel::<Sound>();
         let (found, problems) = mpsc::channel();
+        let is_over = Arc::<AtomicBool>::default();
+        let stop = Arc::clone(&is_over);
         let work = move || {
             for sound in waiting {
+                if stop.load(Ordering::Relaxed) {
+                    return;
+                }
                 if let Err(problem) = project.check_sound(ffmpeg, &sound) {
                     // The render ends with the first problem.
                     let _ = found.send(problem);
@@ -44,6 +51,7 @@ impl SoundChecker {
             .spawn_scoped(scope, work)
             .map_err(RenderError::Threads)?;
         Ok(SoundChecker {
+            is_over,
             files,
             sent: HashSet::new(),
             problems,
@@ -60,6 +68,12 @@ impl SoundChecker {
             }
         }
         self.problems.try_recv().map_or(Ok(()), Err)
+    }
+}
+
+impl Drop for SoundChecker {
+    fn drop(&mut self) {
+        self.is_over.store(true, Ordering::Relaxed);
     }
 }
 

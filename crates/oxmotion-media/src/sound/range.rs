@@ -15,15 +15,14 @@ const STEP: u64 = 10 * SAMPLE_RATE as u64;
 /// minute is 23 MB.
 const GAP: u64 = 60 * SAMPLE_RATE as u64;
 
-/// What is decoded after the end of what is needed, in seconds: a change of the speed is only
-/// exact to a few milliseconds.
-const MARGIN: f64 = 0.1;
+/// What is decoded after the end of what is needed, in seconds. To change the speed, a bit
+/// more is needed than what is heard.
+pub(super) const MARGIN: f64 = 0.1;
 
-/// A part of a file, at a speed, that one or more clips need.
+/// A part of a file that one or more clips need.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Need {
     pub(super) src: String,
-    pub(super) rate: f64,
     /// In samples of the file.
     pub(super) range: Range<u64>,
     /// The clips that need it.
@@ -39,13 +38,13 @@ pub(super) fn needs(track: &Soundtrack) -> Vec<Need> {
         .map(|(index, clip)| {
             let sound = &clip.sound;
             // A loop comes back to its start, if it is shorter than the time that it plays.
-            let first = if sound.is_loop { 0.0 } else { sound.elapsed };
+            let is_from_start = sound.is_loop || clip.lead(track.fps()) > 0.0;
+            let first = if is_from_start { 0.0 } else { sound.elapsed };
             let last = clip.elapsed(clip.volumes.len(), track.fps());
             let end = sound.end.unwrap_or(f64::INFINITY);
             let last = (sound.start + last).min(end) + MARGIN * sound.rate.max(1.0);
             Need {
                 src: sound.src.clone(),
-                rate: sound.rate,
                 range: samples(sound.start + first) / STEP * STEP
                     ..samples(last).div_ceil(STEP) * STEP,
                 clips: vec![index],
@@ -54,18 +53,12 @@ pub(super) fn needs(track: &Soundtrack) -> Vec<Need> {
         .collect();
     single.sort_by(|a, b| {
         let key = |need: &Need| (need.range.start, need.range.end);
-        (a.src.cmp(&b.src))
-            .then(a.rate.total_cmp(&b.rate))
-            .then(key(a).cmp(&key(b)))
+        (a.src.cmp(&b.src)).then(key(a).cmp(&key(b)))
     });
     let mut needs: Vec<Need> = Vec::new();
     for need in single {
         match needs.last_mut() {
-            Some(last)
-                if last.src == need.src
-                    && last.rate == need.rate
-                    && need.range.start <= last.range.end + GAP =>
-            {
+            Some(last) if last.src == need.src && need.range.start <= last.range.end + GAP => {
                 last.range.end = last.range.end.max(need.range.end);
                 last.clips.extend(need.clips);
             }
@@ -75,9 +68,11 @@ pub(super) fn needs(track: &Soundtrack) -> Vec<Need> {
     needs
 }
 
-/// The number of samples in a time of the file.
+/// The number of samples in a time of the file. For a time that no file has, it stays so small
+/// that one can calculate with it.
 pub(super) fn samples(seconds: f64) -> u64 {
-    (seconds * f64::from(SAMPLE_RATE)).round() as u64
+    const MOST: f64 = (1u64 << 53) as f64;
+    (seconds * f64::from(SAMPLE_RATE)).round().min(MOST) as u64
 }
 
 #[cfg(test)]
@@ -100,7 +95,7 @@ mod tests {
     }
 
     /// The parts that sounds of `seconds` need, in seconds, and which sounds need them.
-    fn parts(sounds: &[(Sound, u32)]) -> Vec<(String, f64, Range<u64>, Vec<usize>)> {
+    fn parts(sounds: &[(Sound, u32)]) -> Vec<(String, Range<u64>, Vec<usize>)> {
         let mut track = Soundtrack::new(10.0);
         let frames = sounds
             .iter()
@@ -118,7 +113,7 @@ mod tests {
         let seconds = |range: Range<u64>| range.start / 48_000..range.end / 48_000;
         let needs = needs(&track).into_iter();
         needs
-            .map(|need| (need.src, need.rate, seconds(need.range), need.clips))
+            .map(|need| (need.src, seconds(need.range), need.clips))
             .collect()
     }
 
@@ -128,15 +123,15 @@ mod tests {
             end: Some(63.0),
             ..sound("a", 61.0)
         };
-        assert_eq!(parts(&[(trimmed, 2)]), [("a".into(), 1.0, 60..70, vec![0])]);
+        assert_eq!(parts(&[(trimmed, 2)]), [("a".into(), 60..70, vec![0])]);
         assert_eq!(
             parts(&[(sound("a", 0.0), 12)]),
-            [("a".into(), 1.0, 0..20, vec![0])]
+            [("a".into(), 0..20, vec![0])]
         );
         // The last bit of a part can be needed for the change of the speed.
         assert_eq!(
             parts(&[(sound("a", 0.0), 10)]),
-            [("a".into(), 1.0, 0..20, vec![0])]
+            [("a".into(), 0..20, vec![0])]
         );
     }
 
@@ -153,9 +148,9 @@ mod tests {
         assert_eq!(
             parts(&sounds),
             [
-                ("a".into(), 1.0, 0..110, vec![2, 3, 1, 4]),
-                ("a".into(), 1.0, 300..310, vec![5]),
-                ("b".into(), 1.0, 0..10, vec![0]),
+                ("a".into(), 0..110, vec![2, 3, 1, 4]),
+                ("a".into(), 300..310, vec![5]),
+                ("b".into(), 0..10, vec![0]),
             ]
         );
     }
@@ -167,7 +162,7 @@ mod tests {
             elapsed: 25.0,
             ..sound("a", 5.0)
         };
-        assert_eq!(parts(&[(looped, 3)]), [("a".into(), 1.0, 0..40, vec![0])]);
+        assert_eq!(parts(&[(looped, 3)]), [("a".into(), 0..40, vec![0])]);
     }
 
     #[test]
@@ -179,10 +174,27 @@ mod tests {
         let normal = sound("a", 0.0);
         assert_eq!(
             parts(&[(fast, 6), (normal, 6)]),
-            [
-                ("a".into(), 1.0, 0..10, vec![1]),
-                ("a".into(), 4.0, 0..30, vec![0]),
-            ]
+            [("a".into(), 0..30, vec![1, 0])]
+        );
+    }
+
+    #[test]
+    fn a_sound_can_begin_before_its_first_frame() {
+        // It began half a frame earlier, at 9.97 seconds of the file.
+        let mut track = Soundtrack::new(10.0);
+        track.push(Vec::new());
+        track.push(vec![Sound {
+            elapsed: 0.05,
+            ..sound("a", 9.97)
+        }]);
+        assert_eq!(needs(&track)[0].range, 0..20 * u64::from(SAMPLE_RATE));
+    }
+
+    #[test]
+    fn a_part_that_no_file_has_is_not_too_far_away_to_calculate() {
+        assert_eq!(
+            parts(&[(sound("a", 1e300), 1), (sound("a", 0.0), 1)]).len(),
+            2
         );
     }
 }

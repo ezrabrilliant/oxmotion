@@ -8,46 +8,7 @@ use std::time::{Duration, Instant};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{ErrorKind, FromSample, OutputCallbackInfo, SampleFormat, SizedSample, StreamConfig};
-use oxmotion_render::{Mix, RenderError, SAMPLE_RATE};
-
-/// The sound of a whole video.
-pub struct Samples(pub(crate) Vec<[i16; 2]>);
-
-impl Samples {
-    /// Mixes the sound of a video, one frame after the other. `goes_on` is asked before each one.
-    pub(crate) fn read(
-        mix: &mut Mix,
-        goes_on: impl Fn() -> bool,
-    ) -> Result<Option<Self>, RenderError> {
-        let mut samples = Vec::new();
-        while let Some(frame) = mix.next_frame()? {
-            if !goes_on() {
-                return Err(RenderError::Cancelled);
-            }
-            let whole = |value: f32| (value * f32::from(i16::MAX)).round() as i16;
-            samples.extend(frame.iter().map(|sample| sample.map(whole)));
-        }
-        Ok((!samples.is_empty()).then_some(Samples(samples)))
-    }
-
-    /// The sound at a place between two samples. The last one is followed by the first, as in the
-    /// window.
-    fn at(&self, place: f64) -> [f32; 2] {
-        let length = self.0.len();
-        let index = place as usize;
-        let share = (place - index as f64) as f32;
-        let near = [length - 1, 0, 1, 2].map(|offset| self.0[(index + offset) % length]);
-        std::array::from_fn(|channel| {
-            // A curve through the two samples in the middle, which looks at the other two for its
-            // direction (Catmull-Rom).
-            let [a, b, c, d] = near.map(|s| f32::from(s[channel]) / f32::from(i16::MAX));
-            let slope = c - a;
-            let bend = 2.0 * a - 5.0 * b + 4.0 * c - d;
-            let twist = 3.0 * (b - c) + d - a;
-            b + 0.5 * share * (slope + share * (bend + share * twist))
-        })
-    }
-}
+use oxmotion_render::{Recording, SAMPLE_RATE};
 
 /// Keeps the output device open while it is needed.
 pub struct Speaker {
@@ -74,7 +35,7 @@ struct State {
 /// What is to be heard.
 #[derive(Clone, Default)]
 struct Now {
-    sound: Option<Arc<Samples>>,
+    sound: Option<Arc<Recording>>,
     /// Where the video was at some time, in seconds. It plays since then.
     place: Option<(Instant, f64)>,
 }
@@ -109,7 +70,7 @@ impl Speaker {
 
     /// Says what is on now: the sound of the video, and at which second the video is if it
     /// plays.
-    pub fn follow(&self, sound: Option<Arc<Samples>>, second: Option<f64>) {
+    pub fn follow(&self, sound: Option<Arc<Recording>>, second: Option<f64>) {
         let now = Now {
             sound,
             place: second.map(|second| (Instant::now(), second)),
@@ -253,7 +214,7 @@ fn build<T: SizedSample + FromSample<f32>>(
         voice.aim(now.sound.as_ref(), second, rate);
         for sample in data.chunks_mut(channels) {
             for (channel, value) in sample.iter_mut().zip(spread(voice.next(), channels)) {
-                *channel = T::from_sample(value);
+                *channel = for_device(value);
             }
         }
     };
@@ -272,6 +233,13 @@ fn build<T: SizedSample + FromSample<f32>>(
         }
     };
     device.build_output_stream(config, fill, fail, None)
+}
+
+/// A value as the device wants it. What is too loud is cut off.
+fn for_device<T: SizedSample + FromSample<f32>>(value: f32) -> T {
+    /// The highest value of a device with 24 bits. A bit more would become the lowest one.
+    const HIGHEST: f32 = 1.0 - f32::EPSILON;
+    T::from_sample(value.clamp(-1.0, HIGHEST))
 }
 
 /// Left and right on the first two of a device's channels, or both on its only one.
@@ -293,10 +261,74 @@ const CLOSE: f64 = 0.01;
 /// jumping would click.
 const FADE: f64 = 0.005;
 
+/// How many samples are read at once, about a tenth of a second.
+const AHEAD: usize = 4096;
+
+/// A sound of which a bit was read in advance. Its file was just written, so the system still
+/// has it in memory, and reading takes a few microseconds.
+struct Playing {
+    sound: Arc<Recording>,
+    near: Vec<[f32; 2]>,
+    /// The place of the first one in `near`.
+    first: u64,
+}
+
+impl Playing {
+    fn new(sound: Arc<Recording>) -> Self {
+        Playing {
+            sound,
+            near: Vec::new(),
+            first: 0,
+        }
+    }
+
+    /// The sound at a place between two samples. The last one is followed by the first, as in the
+    /// window.
+    fn at(&mut self, place: f64) -> [f32; 2] {
+        let length = self.sound.length();
+        let index = place as u64;
+        let share = (place - index as f64) as f32;
+        let before = (index + length - 1) % length;
+        let offset = (before + length - self.first) % length;
+        let mut offset = usize::try_from(offset).unwrap_or(usize::MAX);
+        if offset >= self.near.len().saturating_sub(3) {
+            self.read(before);
+            offset = 0;
+        }
+        std::array::from_fn(|channel| {
+            // A curve through the two samples in the middle, which looks at the other two for its
+            // direction (Catmull-Rom).
+            let [a, b, c, d] = std::array::from_fn(|i| self.near[offset + i][channel]);
+            let slope = c - a;
+            let bend = 2.0 * a - 5.0 * b + 4.0 * c - d;
+            let twist = 3.0 * (b - c) + d - a;
+            b + 0.5 * share * (slope + share * (bend + share * twist))
+        })
+    }
+
+    /// Reads what comes from a place on.
+    fn read(&mut self, first: u64) {
+        self.first = first;
+        self.near.resize(AHEAD, [0.0; 2]);
+        let mut place = first;
+        let mut rest = self.near.as_mut_slice();
+        while !rest.is_empty() {
+            let left = usize::try_from(self.sound.length() - place).unwrap_or(usize::MAX);
+            let (now, later) = rest.split_at_mut(left.min(rest.len()));
+            if self.sound.read(place, now).is_err() {
+                // There is nobody to tell in here.
+                now.fill([0.0; 2]);
+            }
+            rest = later;
+            place = 0;
+        }
+    }
+}
+
 /// Reads a sound where the picture is.
 #[derive(Default)]
 struct Voice {
-    sound: Option<Arc<Samples>>,
+    playing: Option<Playing>,
     /// The next sample. It isn't a whole number if the device has another rate.
     place: f64,
     step: f64,
@@ -305,13 +337,13 @@ struct Voice {
     gain: f32,
     fade: f32,
     /// Where to go on once nothing is heard any more.
-    jump: Option<(Arc<Samples>, f64)>,
+    jump: Option<(Arc<Recording>, f64)>,
 }
 
 impl Voice {
     /// Prepares for samples whose first one is heard when the video is at `second`, or `None` if
     /// it doesn't play. The device plays `rate` of them in a second.
-    fn aim(&mut self, sound: Option<&Arc<Samples>>, second: Option<f64>, rate: f64) {
+    fn aim(&mut self, sound: Option<&Arc<Recording>>, second: Option<f64>, rate: f64) {
         self.step = f64::from(SAMPLE_RATE) / rate;
         self.fade = (1.0 / (FADE * rate)) as f32;
         self.jump = None;
@@ -319,9 +351,10 @@ impl Voice {
             self.is_on = false;
             return;
         };
-        let length = sound.0.len() as f64;
+        let length = sound.length() as f64;
         let wanted = (second * f64::from(SAMPLE_RATE)) % length;
-        let is_same = self.sound.as_ref().is_some_and(|s| Arc::ptr_eq(s, sound));
+        let playing = self.playing.as_ref();
+        let is_same = playing.is_some_and(|playing| Arc::ptr_eq(&playing.sound, sound));
         // Around the end of the video, the shorter way leads through its start.
         let distance = wanted - self.place;
         let distance = distance - (distance / length).round() * length;
@@ -339,19 +372,19 @@ impl Voice {
             let Some((sound, place)) = self.jump.take() else {
                 return [0.0; 2];
             };
-            self.place = place % sound.0.len() as f64;
-            self.sound = Some(sound);
+            self.place = place % sound.length() as f64;
+            self.playing = Some(Playing::new(sound));
             self.is_on = true;
         }
-        let Some(sound) = &self.sound else {
+        let Some(playing) = &mut self.playing else {
             return [0.0; 2];
         };
         self.gain = match self.is_on {
             true => (self.gain + self.fade).min(1.0),
             false => (self.gain - self.fade).max(0.0),
         };
-        let sample = sound.at(self.place).map(|value| value * self.gain);
-        self.place = (self.place + self.step) % sound.0.len() as f64;
+        let sample = playing.at(self.place).map(|value| value * self.gain);
+        self.place = (self.place + self.step) % playing.sound.length() as f64;
         if let Some((_, place)) = &mut self.jump {
             *place += self.step;
         }
@@ -363,21 +396,43 @@ impl Voice {
 mod tests {
     use super::*;
 
+    fn recording(samples: impl IntoIterator<Item = [f32; 2]>) -> Arc<Recording> {
+        let mut recording = Recording::new().unwrap();
+        let samples: Vec<_> = samples.into_iter().collect();
+        recording.write(&samples).unwrap();
+        Arc::new(recording)
+    }
+
+    #[test]
+    fn a_sound_that_is_too_loud_is_cut_off() {
+        for (value, there) in [(1.5, 0x7f_ffff), (1.0, 0x7f_ffff), (-1.5, -0x80_0000)] {
+            let device = for_device::<cpal::I24>(value).inner();
+            assert!((device - there).abs() <= 1, "{value}: {device}");
+        }
+        assert_eq!(for_device::<i16>(1.0), i16::MAX);
+    }
+
     /// A second in which each sample says where it is.
-    fn ramp() -> Arc<Samples> {
-        let samples = (0..SAMPLE_RATE as i32).map(|i| [(i / 2) as i16, -(i / 2) as i16]);
-        Arc::new(Samples(samples.collect()))
+    fn ramp() -> Arc<Recording> {
+        let place = |i| i as f32 / SAMPLE_RATE as f32;
+        recording((0..SAMPLE_RATE).map(|i| [place(i), -place(i)]))
     }
 
     /// The place that a sample of `ramp` says, in seconds.
     fn place([left, right]: [f32; 2]) -> f64 {
         assert!((left + right).abs() < 1e-3);
-        f64::from(left) * f64::from(i16::MAX) * 2.0 / f64::from(SAMPLE_RATE)
+        f64::from(left)
     }
 
     /// Plays for a while from `start` on, in blocks as a device asks for them. The device's
     /// clock is `speed` times as fast as that of the picture. Returns the last sample.
-    fn play(voice: &mut Voice, sound: &Arc<Samples>, start: f64, seconds: f64, speed: f64) -> f64 {
+    fn play(
+        voice: &mut Voice,
+        sound: &Arc<Recording>,
+        start: f64,
+        seconds: f64,
+        speed: f64,
+    ) -> f64 {
         const RATE: f64 = 48_000.0;
         let blocks = (seconds * RATE / 480.0) as usize;
         let mut last = [0.0; 2];
@@ -460,10 +515,26 @@ mod tests {
         assert!(jump.fold(0.0, f32::max) < 0.01);
 
         // Another sound, as after a file was saved, at the same place.
-        let other = Arc::new(Samples(vec![[1000, -1000]; 48_000]));
+        let other = recording(std::iter::repeat_n([0.03, -0.03], 48_000));
         voice.aim(Some(&other), Some(0.72), 48_000.0);
         let last = (0..960).map(|_| voice.next()).last().unwrap();
-        assert!((last[0] - 1000.0 / 32767.0).abs() < 1e-6);
+        assert!((last[0] - 0.03).abs() < 1e-6);
+    }
+
+    /// A sound can be shorter than what is read at once.
+    #[test]
+    fn a_short_sound_is_repeated() {
+        for length in [1, 2, 3, 5, 5000] {
+            let mut playing = Playing::new(recording((0..length).map(|i| [i as f32; 2])));
+            for place in 0..3 * length {
+                let place = place % length;
+                assert_eq!(playing.at(place as f64), [place as f32; 2]);
+            }
+        }
+        let mut playing = Playing::new(recording([[0.0; 2], [1.0; 2], [2.0; 2], [3.0; 2]]));
+        assert_eq!(playing.at(1.5), [1.5; 2]);
+        // Between the last one and the first one.
+        assert_eq!(playing.at(3.5), [1.5; 2]);
     }
 
     #[test]

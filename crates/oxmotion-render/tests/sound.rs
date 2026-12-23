@@ -179,3 +179,43 @@ fn a_sound_can_be_made_by_hand() {
     track.push(vec![sound]);
     assert_eq!(track.clips()[0].volumes, [1.0]);
 }
+
+/// The volume moves on to that of the next frame, also if that isn't in the video.
+#[test]
+#[ignore = "needs FFmpeg"]
+fn a_part_of_a_video_ends_like_the_whole_one() {
+    let dir = project(r#"<Audio src={staticFile("tone.wav")} volume={(f) => (f < 16 ? 0 : 1)} />"#);
+    let status = Command::new("ffmpeg")
+        .args(["-v", "error", "-f", "lavfi", "-i", "sine=duration=1"])
+        .arg(dir.path().join("public/tone.wav"))
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let output = dir.path().join("part.mp4");
+    let video = Video {
+        frames: Some(0..=15),
+        ..Video::new("Main", &output)
+    };
+    let ffmpeg = Ffmpeg::find().unwrap();
+    let mut warnings = WarningLog::default();
+    let cancelled = AtomicBool::new(false);
+    load(dir.path())
+        .render_video(&video, &ffmpeg, &cancelled, &mut warnings, |_| {})
+        .unwrap();
+    let decoded = Command::new("ffmpeg")
+        .args(["-v", "error", "-i"])
+        .arg(output)
+        .args(["-f", "f32le", "-ac", "1", "-"])
+        .output()
+        .unwrap();
+    let (samples, _) = decoded.stdout.as_chunks::<4>();
+    let samples = samples.iter().map(|&bytes| f32::from_le_bytes(bytes));
+    let peaks: Vec<f32> = samples
+        .collect::<Vec<_>>()
+        .chunks(1600)
+        .map(|frame| frame.iter().fold(0.0, |peak: f32, v| peak.max(v.abs())))
+        .collect();
+    // FFmpeg's tone has a level of 1/8, and its AAC makes the sudden end a bit louder.
+    assert!(peaks[13] < 0.01, "{peaks:?}");
+    assert!((0.1..0.25).contains(&peaks[15]), "{peaks:?}");
+}

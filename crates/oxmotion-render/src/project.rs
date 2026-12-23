@@ -120,6 +120,11 @@ impl Project {
         })
     }
 
+    /// What a frame plays, without drawing it.
+    pub(crate) fn sounds(&self, composition: &str, frame: u32) -> Result<Vec<Sound>, RenderError> {
+        crate::on_render_thread(|| self.renderer()?.sounds(composition, frame))
+    }
+
     /// Finds out whether a sound can be played, without decoding all of it.
     pub(crate) fn check_sound(&self, ffmpeg: &Ffmpeg, sound: &Sound) -> Result<(), SoundError> {
         self.options.sounds.check(ffmpeg, &self.root, sound)

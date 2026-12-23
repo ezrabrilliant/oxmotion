@@ -481,7 +481,8 @@ outro.mp3    frames 121–149 → starts at 4.03 s, at second 4.03 of the file, 
 **Mixing: FFmpeg decodes, Rust mixes.**
 1. FFmpeg decodes only the range of the source that the clips use, to raw PCM: f32, 48 kHz,
    stereo. It finds the range by counting samples (`atrim`), because a seek with `-ss` is up to
-   50 ms off. A constant `playbackRate` uses `atempo`, which keeps the pitch.
+   50 ms off. A constant `playbackRate` keeps the pitch; Rust changes the speed while it
+   mixes, because `atempo` loses the start of a file.
 2. Rust adds the clips together. Volume is set per frame and ramped linearly across that
    frame's samples, so there are no clicks. If several sounds together go above 0 dBFS, oxmotion
    warns and hard-clips.
@@ -494,8 +495,8 @@ the others.
 
 **In the preview.** After each reload, a background **timeline pass** runs only the JS and
 expand pass for every frame (no layout, no drawing). The result goes through the same
-stitcher and mixer into memory, and plays through `cpal`. The sound follows the clock of the
-picture.
+stitcher and mixer into a temporary file, and plays through `cpal`. The sound follows the
+clock of the picture.
 
 ### 8.4 Video (`<Video>`)
 

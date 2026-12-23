@@ -1,11 +1,14 @@
+use std::io;
 use std::ops::Range;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
-use oxmotion_core::Warning;
+use oxmotion_core::{SAMPLE_RATE, Sound, Warning};
 
-use super::decode::Decoded;
 use super::error::{SoundError, SoundProblem};
-use super::range::samples;
+use super::range::{MARGIN, samples};
+use super::recording::Recording;
+use super::stretch::{Source, Stretch};
 use super::track::{Clip, Soundtrack};
 
 /// How much too loud several sounds have to be together until it is worth a warning. Many files
@@ -17,7 +20,7 @@ const TOO_LOUD: f32 = 1.12;
 pub(super) struct Part {
     /// Where it begins, in samples of the file.
     pub(super) start: u64,
-    pub(super) decoded: Arc<Decoded>,
+    pub(super) decoded: Arc<Recording>,
 }
 
 /// Adds up the sounds of a video, one frame after the other.
@@ -33,64 +36,115 @@ pub struct Mix {
     loudest: Option<(f32, u32)>,
 }
 
-/// Where the samples of a clip come from.
+/// Plays a clip.
 struct Voice {
-    decoded: Arc<Decoded>,
-    /// The part of `decoded` that it plays, once or again and again.
+    range: ClipRange,
+    /// The number of samples of the range that have played at the start of the video. It is
+    /// negative if the clip begins later.
+    start: f64,
+    rate: f64,
+    /// There is none while nothing is heard.
+    stretch: Option<Stretch>,
+}
+
+/// The part of a file that a clip plays, once or again and again.
+struct ClipRange {
+    decoded: Arc<Recording>,
+    /// In samples of `decoded`.
     range: Range<u64>,
     is_loop: bool,
-    /// How many samples of the range have played when the clip begins.
-    elapsed: u64,
+}
+
+impl ClipRange {
+    fn new(sound: &Sound, part: Part) -> Self {
+        let decoded = |seconds: f64| samples(seconds).saturating_sub(part.start);
+        let start = decoded(sound.start);
+        // Not all of a long file is decoded. Then the clip is over before it gets there.
+        let end = sound
+            .end
+            .map_or(u64::MAX, decoded)
+            .min(part.decoded.length());
+        ClipRange {
+            range: start..end.max(start),
+            is_loop: sound.is_loop,
+            decoded: part.decoded,
+        }
+    }
+
+    fn length(&self) -> u64 {
+        self.range.end - self.range.start
+    }
+
+    /// Whether the file is over before the part begins.
+    fn start_is_after_the_end(&self) -> bool {
+        self.range.start >= self.decoded.length()
+    }
+}
+
+impl Source for ClipRange {
+    fn read(&self, place: i64, samples: &mut [[f32; 2]]) -> io::Result<()> {
+        let before = usize::try_from(place.min(0).unsigned_abs()).unwrap_or(usize::MAX);
+        let (before, samples) = samples.split_at_mut(before.min(samples.len()));
+        before.fill([0.0; 2]);
+        let mut place = place.max(0) as u64;
+        let length = self.length();
+        if self.is_loop && length > 0 {
+            place %= length;
+        }
+        let count = |left: u64| usize::try_from(left).unwrap_or(usize::MAX);
+        let left = count(length.saturating_sub(place)).min(samples.len());
+        let (now, later) = samples.split_at_mut(left);
+        self.decoded.read(self.range.start + place, now)?;
+        if !self.is_loop || length == 0 {
+            later.fill([0.0; 2]);
+            return Ok(());
+        }
+        // The next round, until all of the part is there. The rounds after it are the same.
+        let next = count(place).min(later.len());
+        self.decoded.read(self.range.start, &mut later[..next])?;
+        for index in left + next..samples.len() {
+            samples[index] = samples[index - length as usize];
+        }
+        Ok(())
+    }
 }
 
 impl Voice {
     fn new(clip: &Clip, part: Part, fps: f64) -> Self {
         let sound = &clip.sound;
-        // A decoded sample is `rate` samples of the file.
-        let decoded = |seconds: f64| (samples(seconds) as f64 / sound.rate).round() as u64;
-        let before = (part.start as f64 / sound.rate).round() as u64;
-        let start = decoded(sound.start).saturating_sub(before);
-        let length = part.decoded.length;
-        // Not all of a long file is decoded. Then the clip is over before it gets there.
-        let end = match sound.end {
-            Some(end) => decoded(end).saturating_sub(before).min(length),
-            None => length,
-        };
-        let is_all_there =
-            sound.end.is_some() || start + decoded(clip.elapsed(clip.volumes.len(), fps)) > length;
+        let start = sound.elapsed - f64::from(clip.first_frame) / fps * sound.rate;
         Voice {
-            range: start..end.max(start),
-            is_loop: sound.is_loop && is_all_there,
-            elapsed: decoded(sound.elapsed),
-            decoded: part.decoded,
+            range: ClipRange::new(sound, part),
+            start: start * f64::from(SAMPLE_RATE),
+            rate: sound.rate,
+            stretch: None,
         }
     }
 
-    /// Reads what the clip plays from its sample `position` on. Returns whether there is
-    /// anything.
-    fn read(&self, position: u64, samples: &mut [[f32; 2]]) -> std::io::Result<bool> {
-        let length = self.range.end - self.range.start;
-        let mut position = self.elapsed + position;
-        if length == 0 || (position >= length && !self.is_loop) {
+    /// Plays on from a sample of the video. Returns whether there is anything.
+    fn read(&mut self, sample: u64, samples: &mut [[f32; 2]]) -> io::Result<bool> {
+        let place = |sample: u64| self.start + sample as f64 * self.rate;
+        let length = self.range.length() as f64;
+        // With another speed, it can end a bit late.
+        let end = length + MARGIN * f64::from(SAMPLE_RATE) * self.rate.max(1.0);
+        if length == 0.0 || (place(sample) > end && !self.range.is_loop) {
             return Ok(false);
         }
-        let mut rest = samples;
-        while !rest.is_empty() {
-            if self.is_loop {
-                position %= length;
-            }
-            let left = usize::try_from(length.saturating_sub(position)).unwrap_or(usize::MAX);
-            if left == 0 {
-                rest.fill([0.0; 2]);
-                break;
-            }
-            let (now, later) = rest.split_at_mut(left.min(rest.len()));
-            self.decoded.read(self.range.start + position, now)?;
-            position += now.len() as u64;
-            rest = later;
-        }
+        let begin = nearest_sample(-self.start / self.rate).max(sample);
+        let before = usize::try_from(begin - sample).unwrap_or(usize::MAX);
+        let (before, samples) = samples.split_at_mut(before.min(samples.len()));
+        before.fill([0.0; 2]);
+        let place = place(begin);
+        let stretch = self.stretch.get_or_insert_with(Stretch::new);
+        stretch.read(&self.range, place, self.rate, samples)?;
         Ok(true)
     }
+}
+
+/// The sample that is nearest to a time, which is given in samples. A time that isn't exact
+/// doesn't make a difference.
+fn nearest_sample(time: f64) -> u64 {
+    (time - 0.5 - 1e-3).ceil().max(0.0) as u64
 }
 
 impl Mix {
@@ -115,33 +169,33 @@ impl Mix {
             return Ok(None);
         }
         self.frame += 1;
-        let position = self.track.samples_before(frame);
-        let count = (self.track.samples_before(frame + 1) - position) as usize;
+        let start = self.track.samples_before(frame);
+        let count = (self.track.samples_before(frame + 1) - start) as usize;
         self.sum.clear();
         self.sum.resize(count, [0.0; 2]);
+        self.own.resize(count, [0.0; 2]);
         let mut playing = 0;
-        for (clip, voice) in self.track.clips().iter().zip(&self.voices) {
-            let index = frame.checked_sub(clip.first_frame);
-            let Some(volume) = index.and_then(|index| clip.volumes.get(index as usize)) else {
+        for (clip, voice) in self.track.clips().iter().zip(&mut self.voices) {
+            let Some((volume, next)) = clip.volume(frame, self.track.fps()) else {
                 continue;
             };
-            // The volume changes evenly until the next frame. A jump at each frame would be
-            // heard as a buzz.
-            let index = (frame - clip.first_frame) as usize;
-            let next = clip.volumes.get(index + 1).unwrap_or(volume);
-            if *volume <= 0.0 && *next <= 0.0 {
+            if volume <= 0.0 && next <= 0.0 {
+                voice.stretch = None;
                 continue;
             }
-            self.own.resize(count, [0.0; 2]);
-            let start = self.track.samples_before(clip.first_frame);
             let is_there = voice
-                .read(position - start, &mut self.own)
+                .read(start, &mut self.own)
                 .map_err(|error| SoundError {
                     location: clip.sound.source.clone(),
                     problem: SoundProblem::Storage(error),
                 })?;
             if !is_there {
                 continue;
+            }
+            if clip.cut > 0.0 && clip.is_last(frame) {
+                let end = f64::from(frame + 1) / self.track.fps() - clip.cut;
+                let end = nearest_sample(end * f64::from(SAMPLE_RATE)).saturating_sub(start);
+                self.own[count.min(end as usize)..].fill([0.0; 2]);
             }
             playing += 1;
             let step = (next - volume) / count as f32;
@@ -164,40 +218,84 @@ impl Mix {
         Ok(Some(&self.sum))
     }
 
-    /// Whether the sounds were too loud together so far. `first_frame` is the number of the
-    /// first frame in the composition.
-    pub fn warning(&self, first_frame: u32) -> Option<Warning> {
-        let (peak, frame) = self.loudest?;
-        let decibels = 20.0 * peak.log10();
-        let frame = first_frame + frame;
-        Some(Warning {
-            message: format!(
-                "the sounds are too loud together, by up to {decibels:.0} dB in frame {frame}, so they sound distorted there; play some of them with a lower volume"
-            ),
-            group: Some("sound.loud".into()),
-            hint: false,
-            source: None,
-        })
+    /// Writes the whole sound into a file, or nothing if there are no frames. It stops early
+    /// once `cancelled` is true.
+    pub fn record(&mut self, cancelled: &AtomicBool) -> Result<Option<Recording>, SoundError> {
+        let storage = |error| SoundError {
+            location: None,
+            problem: SoundProblem::Storage(error),
+        };
+        let mut recording = Recording::new().map_err(storage)?;
+        while let Some(samples) = self.next_frame()? {
+            if cancelled.load(Ordering::Relaxed) {
+                break;
+            }
+            recording.write(samples).map_err(storage)?;
+        }
+        Ok((recording.length() > 0).then_some(recording))
+    }
+
+    /// What doesn't sound as intended, as far as it was mixed. `first_frame` is the number of
+    /// the first frame in the composition.
+    pub fn warnings(&self, first_frame: u32) -> Vec<Warning> {
+        let mut warnings = Vec::new();
+        for (clip, voice) in self.track.clips().iter().zip(&self.voices) {
+            if clip.sound.start > 0.0 && voice.range.start_is_after_the_end() {
+                let src = &clip.sound.src;
+                warnings.push(Warning {
+                    message: format!(
+                        "the sound {src:?} is over before `trimBefore`, so nothing of it is heard"
+                    ),
+                    group: None,
+                    hint: false,
+                    source: clip.sound.source.clone(),
+                });
+            }
+        }
+        if let Some(clip) = self.track.jumping() {
+            let src = &clip.sound.src;
+            let frame = first_frame + clip.first_frame;
+            warnings.push(Warning {
+                message: format!(
+                    "the sound {src:?} is at an unexpected place of its file in each frame from frame {frame} on, so it buzzes; its `playbackRate` and `trimBefore` can't change while it plays"
+                ),
+                group: None,
+                hint: false,
+                source: clip.sound.source.clone(),
+            });
+        }
+        if let Some((peak, frame)) = self.loudest {
+            let decibels = 20.0 * peak.log10();
+            let frame = first_frame + frame;
+            warnings.push(Warning {
+                message: format!(
+                    "the sounds are too loud together, by up to {decibels:.0} dB in frame {frame}, so they sound distorted there; play some of them with a lower volume"
+                ),
+                group: Some("sound.loud".into()),
+                hint: false,
+                source: None,
+            });
+        }
+        warnings
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::io::Write;
-
-    use oxmotion_core::Sound;
-
+    use super::super::stretch::tests::hits;
     use super::*;
 
+    /// A file with the same on both sides, or its negative on the right.
+    fn file(length: u64, right: f32, value: impl Fn(u64) -> f32) -> Arc<Recording> {
+        let samples = (0..length).map(value).map(|value| [value, value * right]);
+        let mut file = Recording::new().unwrap();
+        file.write(&samples.collect::<Vec<_>>()).unwrap();
+        Arc::new(file)
+    }
+
     /// A file whose samples are 0.001, 0.002, … on the left, and their negative on the right.
-    fn ramp(length: u64) -> Arc<Decoded> {
-        let mut file = tempfile::tempfile().unwrap();
-        for i in 1..=length {
-            let value = i as f32 / 1000.0;
-            file.write_all(&value.to_le_bytes()).unwrap();
-            file.write_all(&(-value).to_le_bytes()).unwrap();
-        }
-        Arc::new(Decoded::new(file, length))
+    fn ramp(length: u64) -> Arc<Recording> {
+        file(length, -1.0, |i| (i + 1) as f32 / 1000.0)
     }
 
     /// A sound whose times are given in samples.
@@ -304,22 +402,14 @@ mod tests {
     fn the_volume_changes_evenly_between_frames() {
         let mut track = Soundtrack::new(4800.0);
         for (frame, volume) in [0.0, 1.0, 1.0, 0.0, 0.0].into_iter().enumerate() {
+            // One value again and again, so that only the volume changes.
             track.push(vec![Sound {
                 volume,
+                is_loop: true,
                 ..sound(99, Some(100), frame as u64 * 10)
             }]);
         }
-        // One value again and again, so that only the volume changes.
-        let part = whole(100);
-        let looped = |clip: &Clip| Voice {
-            is_loop: true,
-            ..Voice::new(clip, part.clone(), 4800.0)
-        };
-        let voices = track.clips().iter().map(looped).collect();
-        let mut mix = Mix {
-            voices,
-            ..Mix::new(track, vec![part.clone()])
-        };
+        let mut mix = Mix::new(track, vec![whole(100)]);
         let mut left = Vec::new();
         while let Some(samples) = mix.next_frame().unwrap() {
             left.extend(samples.iter().map(|s| (s[0] * 1000.0).round() as i32));
@@ -335,12 +425,12 @@ mod tests {
         let one = sound(900, None, 0);
         let (left, single) = mix(2, &[(0..2, sound(1100, None, 0))], &whole(2000));
         assert_eq!(left, [1000; 20]);
-        assert_eq!(single.warning(0), None);
+        assert_eq!(single.warnings(0), []);
         let (left, both) = mix(3, &[(0..3, one.clone()), (1..2, one)], &whole(2000));
         assert_eq!(left[..10], (901..=910).collect::<Vec<i32>>());
         assert_eq!(left[10..20], [1000; 10]);
         assert_eq!(
-            both.warning(30).unwrap().message,
+            both.warnings(30)[0].message,
             "the sounds are too loud together, by up to 5 dB in frame 31, so they sound distorted there; play some of them with a lower volume"
         );
     }
@@ -370,5 +460,120 @@ mod tests {
             count += samples.len();
         }
         assert_eq!(count, 4_800_000);
+    }
+
+    /// Rounds of 14.5 samples, each of which starts with a 1.
+    #[test]
+    fn a_sound_can_start_and_end_between_two_frames() {
+        let mut track = Soundtrack::new(4800.0);
+        for frame in 0..=6 {
+            let elapsed = f64::from(frame) * 10.0 % 14.5;
+            let sounds = vec![Sound {
+                elapsed: elapsed / 48_000.0,
+                ..sound(0, None, 0)
+            }];
+            if frame < 6 {
+                track.push(sounds);
+            } else {
+                track = track.look_ahead(sounds);
+            }
+        }
+        let parts = vec![whole(100); track.clips().len()];
+        let mut mix = Mix::new(track, parts);
+        let mut left = Vec::new();
+        while let Some(samples) = mix.next_frame().unwrap() {
+            left.extend(samples.iter().map(|s| (s[0] * 1000.0).round() as i32));
+        }
+        let starts: Vec<usize> = (0..left.len()).filter(|&i| left[i] == 1).collect();
+        assert_eq!(starts, [0, 14, 29, 43, 58]);
+        // Nothing is heard twice or not at all.
+        for two in left.windows(2) {
+            assert!(two[1] == two[0] + 1 || two[1] == 1, "{left:?}");
+        }
+    }
+
+    /// At twice the speed, the first of the ten samples that play before the frame are the first
+    /// five of the video that aren't silent.
+    #[test]
+    fn a_fast_sound_can_start_between_two_frames() {
+        let mut track = Soundtrack::new(4800.0);
+        track.push(Vec::new());
+        track.push(vec![Sound {
+            rate: 2.0,
+            ..sound(0, None, 10)
+        }]);
+        let mut mix = Mix::new(track, vec![whole(2000)]);
+        let first = mix.next_frame().unwrap().unwrap();
+        let left = first.iter().map(|s| (s[0] * 1000.0).round() as i32);
+        assert_eq!(left.collect::<Vec<_>>(), [0, 0, 0, 0, 0, 1, 2, 3, 4, 5]);
+    }
+
+    #[test]
+    fn a_fast_sound_goes_on_at_the_right_place_after_silence() {
+        let mut track = Soundtrack::new(4800.0);
+        for (frame, volume) in [1.0, 0.0, 0.0, 0.0, 1.0].into_iter().enumerate() {
+            track.push(vec![Sound {
+                rate: 2.0,
+                volume,
+                ..sound(0, None, frame as u64 * 20)
+            }]);
+        }
+        let mut mix = Mix::new(track, vec![whole(900)]);
+        for _ in 0..3 {
+            mix.next_frame().unwrap();
+        }
+        // It gets louder, from the sample at which it would be if it had been heard.
+        let samples = mix.next_frame().unwrap().unwrap();
+        for (index, [left, _]) in samples.iter().enumerate() {
+            let volume = index as f32 / 10.0;
+            let there = (61 + index) as f32 / 1000.0;
+            assert!((left - volume * there).abs() < 1e-6, "{index}: {left}");
+        }
+    }
+
+    #[test]
+    fn a_loop_at_another_speed_does_not_drift() {
+        // A hit at the start of each second.
+        let decoded = file(48_000, 1.0, |i| {
+            let time = i as f32 / 48_000.0;
+            (-60.0 * time).exp() * (time * 6000.0).cos()
+        });
+        for rate in [0.7, 1.0, 1.3, 2.0] {
+            let mut track = Soundtrack::new(30.0);
+            for frame in 0..590 {
+                track.push(vec![Sound {
+                    elapsed: f64::from(frame) / 30.0 * rate,
+                    rate,
+                    is_loop: true,
+                    ..sound(0, None, 0)
+                }]);
+            }
+            let part = Part {
+                start: 0,
+                decoded: decoded.clone(),
+            };
+            let mut mix = Mix::new(track, vec![part]);
+            let mut left = Vec::new();
+            while let Some(samples) = mix.next_frame().unwrap() {
+                left.extend(samples.iter().map(|s| s[0]));
+            }
+            let hits = hits(&left);
+            let count = (590.0 / 30.0 * rate).ceil() as usize;
+            assert_eq!(hits.len(), count, "{rate}: {hits:?}");
+            for (round, hit) in hits.iter().enumerate() {
+                let late = *hit as f64 / 48.0 - round as f64 * 1000.0 / rate;
+                assert!(late.abs() < 20.0, "{rate}, round {round}: {late} ms");
+            }
+        }
+    }
+
+    #[test]
+    fn a_part_after_the_end_of_the_file_is_reported() {
+        let (left, late) = mix(1, &[(0..1, sound(100, None, 0))], &whole(50));
+        assert_eq!(left, [0; 10]);
+        assert_eq!(
+            late.warnings(0)[0].message,
+            "the sound \"a\" is over before `trimBefore`, so nothing of it is heard"
+        );
     }
 }

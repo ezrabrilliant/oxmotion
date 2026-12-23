@@ -35,7 +35,7 @@ pub use oxmotion_encode::EncodeError;
 pub use oxmotion_ffmpeg::{Ffmpeg, FfmpegError, ProcessError};
 pub use oxmotion_js::{Console, JsError, LoadOptions};
 pub use oxmotion_media::{
-    AssetError, Clip, Mix, Pictures, SoundError, SoundProblem, Sounds, Soundtrack,
+    AssetError, Clip, Mix, Pictures, Recording, SoundError, SoundProblem, Sounds, Soundtrack,
 };
 pub use oxmotion_raster::{Driver, Gpu, GpuError, RasterError};
 pub use oxmotion_scene::{INTER, INTER_LICENSE, SceneError};

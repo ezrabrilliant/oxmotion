@@ -130,8 +130,7 @@ fn mono_and_stereo_are_equally_loud() {
     }
 }
 
-/// FFmpeg blurs a beep that plays at another speed, as much before as after it. So its middle has
-/// to be in time.
+/// A beep of 10 ms lasts about as long at any speed, but its middle has to be in time.
 #[test]
 #[ignore = "needs FFmpeg"]
 fn a_changed_speed_keeps_the_time() {
@@ -227,4 +226,21 @@ fn files_without_a_sound_are_errors() {
         assert!(error.to_string().starts_with(expected), "{error}");
         assert_eq!(error.to_string().lines().count(), 1, "{error}");
     }
+}
+
+/// Files are decoded in another order than they play, and only some of them at the same time.
+#[test]
+#[ignore = "needs FFmpeg"]
+fn the_first_of_several_problems_is_reported() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut track = Soundtrack::new(FPS);
+    for name in ('a'..='z').rev() {
+        let name = format!("{name}.wav");
+        std::fs::write(dir.path().join(&name), "not a sound").unwrap();
+        track.push(vec![sound(&name)]);
+    }
+    let ffmpeg = Ffmpeg::find().unwrap();
+    let mix = Sounds::default().mix(&ffmpeg, dir.path(), track, &AtomicBool::new(false));
+    let error = mix.err().unwrap().to_string();
+    assert!(error.contains("z.wav"), "{error}");
 }

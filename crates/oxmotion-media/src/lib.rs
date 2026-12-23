@@ -10,4 +10,4 @@ mod version;
 
 pub use asset::{AssetError, read_asset};
 pub use pictures::{PictureError, Pictures};
-pub use sound::{Clip, Mix, SoundError, SoundProblem, Sounds, Soundtrack, find_sound};
+pub use sound::{Clip, Mix, Recording, SoundError, SoundProblem, Sounds, Soundtrack, find_sound};
