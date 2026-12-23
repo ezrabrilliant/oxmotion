@@ -12,6 +12,7 @@ mod image;
 mod location;
 mod log;
 mod path;
+mod sound;
 mod tree;
 
 pub use composition::CompositionInfo;
@@ -30,4 +31,5 @@ pub use kurbo;
 pub use location::SourceLocation;
 pub use log::{LogLevel, LogMessage};
 pub use path::{FillRule, Path};
+pub use sound::{SAMPLE_RATE, Sound};
 pub use tree::{ElementKind, ElementTree, FrameOutput, Node, StyleValue, TreeError, Warning};

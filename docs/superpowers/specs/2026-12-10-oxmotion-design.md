@@ -46,7 +46,7 @@ and encodes it with FFmpeg. There is no browser, no Chrome and no Node.js.
  Intro.tsx
     │  oxc: strip types, compile JSX                          (once per save)
     ▼
- JS module ── QuickJS ──▶ element tree + audio records for frame N   (every frame)
+ JS module ── QuickJS ──▶ element tree + sounds for frame N          (every frame)
                               │
                               ▼   ── Rust from here down ──
                      styles (CSS parse, cached) · layout (taffy) · text (parley)
@@ -135,7 +135,7 @@ caching.
   1. A tree that contains only native elements (`Fill`, `Box`, `Text`, …). It is handed to
      Rust **once per frame as a flat node array** (type, parent index, props), not walked
      object by object across the JS/Rust boundary.
-  2. **Audio records** for every `<Audio>`/`<Video>` in the tree (section 8.3).
+  2. **What it plays:** the sounds of every `<Audio>`/`<Video>` in the tree (section 8.3).
   3. Warnings.
 
 ### 3.5 Purity
@@ -450,21 +450,21 @@ worker's parley context points to the shared font data.
 ### 8.3 Audio
 
 **Collecting.** During the expand pass, every `<Audio>` (and every `<Video>` that isn't
-muted) in the frame's tree produces a record:
+muted) in the frame's tree says what it plays:
 
 ```
-AudioRecord { key, src, mediaTime, volume, playbackRate }
+Sound { src, start, end, elapsed, rate, loop, volume, source }
 ```
 
-- `key` identifies the element across frames: its path in the tree, or its JSX `key` if
-  one is set.
+- `start` and `end` are the part of the file, and `elapsed` says how much of it has played, all
+  in seconds of the file.
 - `volume` is the value for this frame. A `(f) => number` volume is evaluated in JS during
   the expand pass.
 
-**Stitching into clips.** After the render, records are grouped into clips. Records with the
-same `key` on consecutive frames whose `mediaTime` advances by `playbackRate / fps` form one
-clip. A jump in media time, such as a `<Loop>` restarting, starts a new clip. Example at
-30 fps:
+**Stitching into clips.** The sounds of consecutive frames are joined. A sound goes on if the
+next frame has the same file, part and rate, and its `elapsed` has advanced by `rate / fps`.
+Elements aren't followed: two sounds that could go on in the same place sound the same. A jump
+in time, such as a `<Loop>` restarting, starts a new clip. Example at 30 fps:
 
 ```tsx
 <Sequence from={45}>
@@ -475,27 +475,27 @@ clip. A jump in media time, such as a `<Loop>` restarting, starts a new clip. Ex
 
 ```
 whoosh.mp3   frames 45–149 → starts at 1.50 s, volume ramps 0 → 1 over frames 45–55
-outro.mp3    frames 121–149 → starts at 4.03 s, volume 1
+outro.mp3    frames 121–149 → starts at 4.03 s, at second 4.03 of the file, volume 1
 ```
 
 **Mixing: FFmpeg decodes, Rust mixes.**
-1. FFmpeg decodes only the range of the source that each clip uses, to raw PCM: f32,
-   48 kHz, stereo. A constant `playbackRate` uses FFmpeg's `atempo`, which keeps the pitch.
+1. FFmpeg decodes only the range of the source that the clips use, to raw PCM: f32, 48 kHz,
+   stereo. It finds the range by counting samples (`atrim`), because a seek with `-ss` is up to
+   50 ms off. A constant `playbackRate` uses `atempo`, which keeps the pitch.
 2. Rust adds the clips together. Volume is set per frame and ramped linearly across that
-   frame's samples, so there are no clicks. If the mix goes above 0 dBFS, oxmotion warns
-   and hard-clips.
-3. The mix is written as a temporary WAV file. A final FFmpeg pass muxes it into the video
-   with `-c:v copy -c:a aac -b:a 192k`, so the video is not re-encoded. A video with no
-   audio records skips this step.
+   frame's samples, so there are no clicks. If several sounds together go above 0 dBFS, oxmotion
+   warns and hard-clips.
+3. A final FFmpeg pass reads the mix from stdin and adds it to the video with `-c:v copy -c:a
+   aac -b:a 192k`, so the video is not re-encoded. A video that plays nothing skips this step.
 
 Mixing happens in Rust, not with FFmpeg's `amix`, for two reasons. FFmpeg can't call a JS
 `volume` function. And `amix` normalizes by default, so adding a track lowers the volume of
 the others.
 
 **In the preview.** After each reload, a background **timeline pass** runs only the JS and
-expand pass for every frame (no layout, no drawing). Its records go through the same
-stitcher, and the result plays through `cpal`. During playback the picture follows the audio
-clock.
+expand pass for every frame (no layout, no drawing). The result goes through the same
+stitcher and mixer into memory, and plays through `cpal`. The sound follows the clock of the
+picture.
 
 ### 8.4 Video (`<Video>`)
 
@@ -556,11 +556,11 @@ clip.mp4 ─▶ ffmpeg: -ss start · fps=<comp fps> · scale ≤ comp size · rg
   become textures of the window. So the preview shows exactly the pixels of the export. If no
   usable GPU exists, or it fails later, the processor draws, and the window says so.
 - **Playback:** threads draw up to a second of video in advance while it plays. Playback
-  follows the clock (the audio clock, from milestone 3 on) and drops frames rather than
+  follows the system's clock, as the sound does (section 8.3), and drops frames rather than
   drifting; a counter shows how many were dropped. Up to 1 GiB of frames stays in memory, so
   a short video is drawn only once.
 - **Controls:** a composition list, play/pause (Space), step one frame (← and →), the first
-  and the last frame (Home and End) and a scrubber. F5 loads the project again, for folders
+  and the last frame (Home and End), a scrubber and, for videos with sound, mute (M). F5 loads the project again, for folders
   that don't report changes.
 - **Messages:** warnings, and what `console.log` prints while the project loads and in the
   frame that is on.
@@ -722,7 +722,7 @@ pixel blob.
   the MP4 and reads each barcode back. The result must be exactly 0, 1, 2, …, 89.
 - **ffprobe checks:** frame count, fps, size, duration, pixel format, and whether an audio
   stream exists.
-- **Audio onset.** The test generates a 1 kHz tone with FFmpeg's `sine` source, so the repo
+- **Audio onset.** The test generates a 1 kHz tone with FFmpeg, so the repo
   has no binary audio fixtures. It places the tone with `<Sequence from={30}>` at 30 fps,
   and the decoded output must start at 1.000 s ± 1 ms with the expected level.
 - **Error messages:** the cases in section 12 are snapshotted word for word.
@@ -794,15 +794,17 @@ oxmotion/
 ├─ Cargo.toml             workspace; pins wgpu 30 and vello_* 0.5 in one place
 ├─ rust-toolchain.toml
 ├─ crates/
-│  ├─ oxmotion-core/      shared plain types: ElementTree, DisplayList, AudioRecord, FrameBuffer, SourceLocation
+│  ├─ oxmotion-core/      shared plain types: ElementTree, DisplayList, Sound, FrameBuffer, SourceLocation
 │  ├─ oxmotion-js/        oxc transform, module loader (oxc_resolver), JsEngine trait + QuickJS,
 │  │  └─ js/              JSX runtime and expand pass; js/ holds the built-in "oxmotion" module in TS
 │  ├─ oxmotion-scene/     CSS parsing + cache, styles, taffy layout, parley text → DisplayList
 │  ├─ oxmotion-raster/    Rasterizer trait: cpu (vello_cpu), gpu (vello_gpu); the painter both share
-│  ├─ oxmotion-media/     shared assets: images, SVG, fonts, video decoder per source, audio decode + mixer
-│  ├─ oxmotion-encode/    FFmpeg discovery and version check, raw-video sink, final mux
+│  ├─ oxmotion-ffmpeg/    FFmpeg discovery and version check, starting and stopping it
+│  ├─ oxmotion-media/     shared assets: images, SVG, fonts, video decoder per source; clip stitcher,
+│  │                      audio decode and mixer
+│  ├─ oxmotion-encode/    raw-video sink, final mux
 │  ├─ oxmotion-render/    orchestrator and embeddable Rust API: worker pool, reorder window,
-│  │                      timeline pass, clip stitcher
+│  │                      timeline pass
 │  ├─ oxmotion-preview/   the window, the threads that load and draw, the file watcher, cpal playback
 │  └─ oxmotion/           the CLI binary: new · preview · render · still   (cargo install oxmotion)
 │     └─ template/        what `oxmotion new` writes
@@ -823,7 +825,8 @@ oxmotion (CLI) ─┬─▶ oxmotion-preview ─▶ oxmotion-render
 - Only `oxmotion-render` depends on every crate. It is also the Rust API for embedding
   oxmotion, for example in a server that renders personalised videos.
 - `oxmotion-scene` and `oxmotion-raster` do no I/O, so their tests use in-memory data.
-- Only `oxmotion-media` and `oxmotion-encode` start FFmpeg processes.
+- Only `oxmotion-media` and `oxmotion-encode` start FFmpeg processes, both through
+  `oxmotion-ffmpeg`.
 - `oxmotion-core` holds only plain data types and has no heavy dependencies. Crates share
   types through it instead of depending on each other.
 

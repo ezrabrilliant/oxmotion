@@ -9,13 +9,12 @@ repository.workspace = true
 
 [dependencies]
 oxmotion-core.workspace = true
+oxmotion-ffmpeg.workspace = true
 image.workspace = true
 moxcms.workspace = true
+tempfile.workspace = true
 thiserror.workspace = true
 usvg.workspace = true
-
-[dev-dependencies]
-tempfile.workspace = true
 
 [lints]
 workspace = true

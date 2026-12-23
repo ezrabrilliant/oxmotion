@@ -1,5 +1,5 @@
-//! Loads a project, draws its frames on threads of its own, and loads it again when it
-//! changed. It has no window, so tests can use it alone.
+//! Loads a project, draws its frames and mixes its sound on threads of its own, and loads it
+//! again when it changed. It has no window, so tests can use it alone.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
@@ -10,12 +10,13 @@ use std::time::Duration;
 
 use eframe::egui::ColorImage;
 use oxmotion_render::{
-    CompositionInfo, Console, Driver, FrameBuffer, FrameRenderer, Gpu, JsError, LoadOptions,
-    LogMessage, Pictures, Project, RasterError, RenderError, RenderOptions, WarningLog,
-    render_thread,
+    CompositionInfo, Console, Driver, Ffmpeg, FrameBuffer, FrameRenderer, Gpu, JsError,
+    LoadOptions, LogMessage, Pictures, Project, RasterError, RenderError, RenderOptions, Sounds,
+    Warning, WarningLog, render_thread,
 };
 
 use crate::frames::{Frames, Picture, later, until};
+use crate::speaker::Samples;
 
 /// The most memory for frames that were drawn: about 120 of them at 1920x1080.
 const MAX_FRAME_BYTES: usize = 1 << 30;
@@ -70,6 +71,9 @@ struct State {
     gpu: Option<Gpu>,
     /// The newest version of the project that could be loaded.
     loaded: Option<Loaded>,
+    /// The sound of a composition. After a file was saved, the old one stays until the new one
+    /// is mixed, so that the music doesn't stop each time.
+    sound: Option<(String, MixedSound)>,
     /// Why the files can't be loaded as they are now.
     error: Option<Arc<str>>,
     /// Stops the JS of the project that is being loaded.
@@ -78,6 +82,9 @@ struct State {
     /// of date.
     epoch: u64,
 }
+
+/// The sound of a whole video, `None` if it plays nothing, or why it can't be played.
+pub type MixedSound = Result<Option<Arc<Samples>>, Arc<str>>;
 
 struct Loaded {
     /// The epoch in which it was loaded.
@@ -100,6 +107,16 @@ struct View {
     /// How many threads draw frames of this size.
     threads: usize,
     frames: Frames,
+    /// Whether its sound is mixed, or was.
+    is_mixed: bool,
+    /// Whether nobody needs its sound any more.
+    is_over: Arc<AtomicBool>,
+}
+
+impl Drop for View {
+    fn drop(&mut self) {
+        self.is_over.store(true, Ordering::Relaxed);
+    }
 }
 
 impl View {
@@ -162,6 +179,14 @@ struct Job {
     frame: u32,
 }
 
+/// The sound of a composition for a thread to mix.
+struct SoundJob {
+    generation: u64,
+    project: Arc<Project>,
+    composition: String,
+    is_over: Arc<AtomicBool>,
+}
+
 impl Session {
     /// Opens a project. `changed` is called on other threads whenever there is something new
     /// to show.
@@ -182,6 +207,7 @@ impl Session {
                 drawing,
                 gpu,
                 loaded: None,
+                sound: None,
                 error: None,
                 loading: Arc::default(),
                 epoch: 0,
@@ -195,6 +221,7 @@ impl Session {
             threads: Vec::new(),
         };
         session.spawn(|shared| shared.load())?;
+        session.spawn(|shared| shared.mix())?;
         let cores = std::thread::available_parallelism().map_or(1, usize::from);
         for index in 0..(cores - 1).max(1) {
             session.spawn(move |shared| shared.draw(index))?;
@@ -224,6 +251,14 @@ impl Session {
             error: state.error.clone(),
             logs: loaded.map(|l| l.logs.clone()).unwrap_or_default(),
             warnings: loaded.map(|l| l.warnings.clone()).unwrap_or_default(),
+        }
+    }
+
+    /// The sound of a composition that is on. It is `None`, like silence, until it is mixed.
+    pub fn sound(&self, composition: &str) -> MixedSound {
+        match &self.shared.lock().sound {
+            Some((id, sound)) if id == composition => sound.clone(),
+            _ => Ok(None),
         }
     }
 
@@ -260,6 +295,8 @@ impl Session {
                 playing,
                 threads: loaded.project.default_concurrency(info),
                 frames: Frames::new(MAX_FRAME_BYTES),
+                is_mixed: false,
+                is_over: Arc::default(),
             });
         }
         let view = loaded.view.as_mut()?;
@@ -304,6 +341,9 @@ impl Drop for Session {
         state.loading.store(true, Ordering::Relaxed);
         if let Some(loaded) = &state.loaded {
             loaded.stop.store(true, Ordering::Relaxed);
+            if let Some(view) = &loaded.view {
+                view.is_over.store(true, Ordering::Relaxed);
+            }
         }
         drop(state);
         self.shared.wake.notify_all();
@@ -330,6 +370,7 @@ impl Shared {
     fn load(&self) {
         // Those whose files stay the same are kept when the project is loaded again.
         let pictures = Pictures::default();
+        let sounds = Sounds::default();
         let mut retries = 0;
         loop {
             let mut state = self.lock();
@@ -359,6 +400,7 @@ impl Shared {
                     },
                     gpu,
                     pictures: pictures.clone(),
+                    sounds: sounds.clone(),
                     ..RenderOptions::default()
                 };
                 Project::load(&self.source.root, &self.source.entry, options).map_err(|error| {
@@ -402,6 +444,67 @@ impl Shared {
                 // Its frames are out of date, also those that take forever.
                 old.stop.store(true, Ordering::Relaxed);
             }
+            (self.changed)();
+        }
+    }
+
+    /// The thread that mixes the sound.
+    fn mix(&self) {
+        // Looking for it takes a while, so it is remembered once it is found.
+        let mut ffmpeg = None;
+        loop {
+            let mut state = self.lock();
+            let job = loop {
+                if state.closed {
+                    return;
+                }
+                match state.next_sound() {
+                    Some(job) => break job,
+                    None => state = self.wait(state),
+                }
+            };
+            drop(state);
+
+            let mut warning = None;
+            let mut is_unreadable = false;
+            let sound = guarded(|| {
+                let text = |error: RenderError| {
+                    is_unreadable = is_read_error(&error);
+                    error.to_string()
+                };
+                let track = job.project.soundtrack(&job.composition, &job.is_over);
+                let track = track.map_err(text)?;
+                if track.clips().is_empty() {
+                    return Ok(None);
+                }
+                let ffmpeg = match &ffmpeg {
+                    Some(ffmpeg) => ffmpeg,
+                    None => ffmpeg.insert(Ffmpeg::find().map_err(|error| error.to_string())?),
+                };
+                let mixed = job.project.mix(ffmpeg, track, &job.is_over);
+                let mut mixed = mixed.map_err(|error| error.to_string())?;
+                let goes_on = || !job.is_over.load(Ordering::Relaxed);
+                let samples = Samples::read(&mut mixed, goes_on);
+                warning = mixed.warning(0);
+                samples.map_err(|error| error.to_string())
+            });
+            let mut state = self.lock();
+            if job.is_over.load(Ordering::Relaxed) {
+                continue;
+            }
+            // Freeing it takes a while.
+            let mut old = None;
+            if is_unreadable {
+                // The thread that loads the project tries it again, and says what is wrong.
+                state.stale |= state.is_newest(job.generation);
+            } else {
+                let sound = sound.map(|sound| sound.map(Arc::new)).map_err(Arc::from);
+                old = state.sound.replace((job.composition, sound));
+                state.warn(job.generation, warning);
+            }
+            drop(state);
+            drop(old);
+            self.wake.notify_all();
             (self.changed)();
         }
     }
@@ -493,14 +596,39 @@ impl State {
         })
     }
 
+    /// The sound to mix next.
+    fn next_sound(&mut self) -> Option<SoundJob> {
+        // As in `next_job`, the renderer reads the files itself.
+        if self.error.is_some() || self.stale {
+            return None;
+        }
+        let loaded = self.loaded.as_mut()?;
+        let view = loaded.view.as_mut().filter(|view| !view.is_mixed)?;
+        view.is_mixed = true;
+        Some(SoundJob {
+            generation: loaded.generation,
+            project: Arc::clone(&loaded.project),
+            composition: view.composition.id.clone(),
+            is_over: Arc::clone(&view.is_over),
+        })
+    }
+
+    fn warn(&mut self, generation: u64, warnings: impl IntoIterator<Item = Warning>) {
+        let mut warnings = warnings.into_iter().peekable();
+        if let Some(loaded) = self.loaded.as_mut()
+            && loaded.generation == generation
+            && warnings.peek().is_some()
+        {
+            Arc::make_mut(&mut loaded.warnings).add(warnings);
+        }
+    }
+
     /// Stores a frame, unless something else is on by now.
-    fn keep(&mut self, job: &Job, picture: Picture, warnings: Vec<oxmotion_render::Warning>) {
+    fn keep(&mut self, job: &Job, picture: Picture, warnings: Vec<Warning>) {
+        self.warn(job.generation, warnings);
         let Some(loaded) = self.loaded.as_mut() else {
             return;
         };
-        if loaded.generation == job.generation && !warnings.is_empty() {
-            Arc::make_mut(&mut loaded.warnings).add(warnings);
-        }
         if let Some(view) = loaded.view.as_mut().filter(|view| view.epoch == job.epoch) {
             let duration = view.composition.duration_in_frames;
             view.frames.put(job.frame, picture, view.position, duration);
@@ -590,7 +718,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::testing::{TWO, TestProject, wait_for};
+    use crate::testing::{TWO, TestProject, wait_for, with_sound};
 
     fn start(source: Source) -> Session {
         Session::start(source, || {}).unwrap()
@@ -711,6 +839,73 @@ mod tests {
         session.reload();
         let blue = frame(&session, "Second", 0, Some(red.key));
         assert_eq!(color(&blue), Color32::BLUE);
+    }
+
+    /// Waits for a sound that isn't `old`, and which is on in the meantime.
+    fn sound(session: &Session, old: Option<&Arc<Samples>>) -> Arc<Samples> {
+        wait_for("sound", || {
+            show(session, "First", 0, None, None);
+            let sound = session.sound("First").unwrap();
+            if let Some(old) = old {
+                let sound = sound.as_ref().expect("the old sound stays");
+                return (!Arc::ptr_eq(sound, old)).then(|| Arc::clone(sound));
+            }
+            sound
+        })
+    }
+
+    #[test]
+    #[ignore = "needs FFmpeg"]
+    fn the_sound_is_mixed_and_follows_the_files() {
+        let project = TestProject::new(&with_sound(""));
+        project.save_sound(8000);
+        let session = start(project.source());
+        let first = sound(&session, None);
+        // The whole video, which is as long as the sound.
+        assert_eq!(first.0.len(), 48_000);
+        assert_eq!(first.0[24_000], [8000, 8000]);
+
+        project.save(&with_sound("volume={0.5}"));
+        session.reload();
+        let quiet = sound(&session, Some(&first));
+        assert_eq!(quiet.0[24_000], [4000, 4000]);
+
+        project.save_sound(6000);
+        session.reload();
+        assert_eq!(sound(&session, Some(&quiet)).0[24_000], [3000, 3000]);
+
+        wait_for("silence", || {
+            show(&session, "Second", 0, None, None);
+            // Once the second one is mixed, the first one is gone.
+            session.sound("First").unwrap().is_none().then_some(())
+        });
+        assert!(session.sound("Second").unwrap().is_none());
+    }
+
+    #[test]
+    #[ignore = "needs FFmpeg"]
+    fn a_sound_that_cannot_be_played_does_not_stop_the_pictures() {
+        let project = TestProject::new(&with_sound(""));
+        std::fs::write(project.root().join("sound.wav"), "not a sound").unwrap();
+        let session = start(project.source());
+        frame(&session, "First", 3, None);
+        let error = wait_for("error", || session.sound("First").err());
+        let expected = "src/index.tsx:5:16: <Audio>: can't read the sound of sound.wav: ";
+        assert!(error.starts_with(expected), "{error}");
+        assert_eq!(session.status().error, None);
+    }
+
+    #[test]
+    fn a_video_that_plays_nothing_is_silent() {
+        let project = TestProject::new(&with_sound("muted"));
+        project.save_sound(8000);
+        let session = start(project.source());
+        frame(&session, "First", 0, None);
+        wait_for("mixed sound", || {
+            session.shared.lock().sound.is_some().then_some(())
+        });
+        // It doesn't need FFmpeg to know that.
+        assert!(session.sound("First").unwrap().is_none());
     }
 
     #[test]

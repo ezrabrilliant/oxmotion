@@ -3,8 +3,11 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use oxmotion_core::{CompositionInfo, LogMessage};
-use oxmotion_encode::{EncodeError, Ffmpeg, VideoEncoder, VideoSettings};
+use oxmotion_encode::{EncodeError, VideoEncoder, VideoSettings};
+use oxmotion_ffmpeg::Ffmpeg;
+use oxmotion_media::Soundtrack;
 
+use crate::sound::{SoundChecker, add_sound};
 use crate::{Project, RenderError, WarningLog};
 
 /// A video to write.
@@ -53,6 +56,9 @@ pub enum Event {
     Log(LogMessage),
     /// A frame was written.
     Progress(Progress),
+    /// All frames are written, and the sound is mixed now. It doesn't come for a video that
+    /// plays nothing.
+    Sound,
 }
 
 /// How far a render is.
@@ -72,8 +78,8 @@ impl Project {
         threads(cores, self.uses_gpu().then_some(size))
     }
 
-    /// Renders a video and encodes it as H.264. `report` is called for every message and
-    /// after every frame.
+    /// Renders a video and encodes it as H.264, and what it plays as AAC. `report` is called for
+    /// every message and after every frame.
     ///
     /// What is worth telling the user is added to `warnings`, also when the render fails.
     /// If it fails or is cancelled, `video.output` stays as it was. A complete video that
@@ -100,7 +106,8 @@ impl Project {
         };
         // Before FFmpeg starts, because a missing frame is a mistake in the command.
         self.check_range(info, &frames)?;
-        let total = frames.end() - frames.start() + 1;
+        let first_frame = *frames.start();
+        let total = frames.end() - first_frame + 1;
 
         let settings = VideoSettings {
             width: info.width,
@@ -110,28 +117,46 @@ impl Project {
         };
         let mut encoder = VideoEncoder::start(ffmpeg, &settings, &video.output)?;
         let mut written = 0;
-        let rendered = self.render_frames(
-            &video.composition,
-            frames,
-            video
-                .concurrency
-                .unwrap_or_else(|| self.default_concurrency(info)),
-            cancelled,
-            |frame| {
-                for message in frame.logs {
-                    report(Event::Log(message));
-                }
-                warnings.add(frame.warnings);
-                let pixels = frame.pixels?;
+        let mut track = Soundtrack::new(info.fps);
+        let concurrency = video
+            .concurrency
+            .unwrap_or_else(|| self.default_concurrency(info));
+        let rendered = std::thread::scope(|scope| {
+            let mut files = SoundChecker::start(scope, self, ffmpeg)?;
+            self.render_frames(
+                &video.composition,
+                frames,
+                concurrency,
+                cancelled,
+                |frame| {
+                    for message in frame.logs {
+                        report(Event::Log(message));
+                    }
+                    warnings.add(frame.warnings);
+                    let pixels = frame.pixels?;
+                    check(warnings)?;
+                    files.check(&frame.sounds)?;
+                    encoder.write(&pixels.pixels)?;
+                    track.push(frame.sounds);
+                    written += 1;
+                    report(Event::Progress(Progress { written, total }));
+                    Ok::<_, RenderError>(())
+                },
+            )
+        });
+        let finish = || {
+            let mut finished = encoder.finish(cancelled)?;
+            if !track.clips().is_empty() {
+                report(Event::Sound);
+                let mut mix = self.mix(ffmpeg, track, cancelled)?;
+                finished = add_sound(finished, ffmpeg, &mut mix, cancelled)?;
+                warnings.add(mix.warning(first_frame));
                 check(warnings)?;
-                encoder.write(&pixels.pixels)?;
-                written += 1;
-                report(Event::Progress(Progress { written, total }));
-                Ok::<_, RenderError>(())
-            },
-        );
+            }
+            Ok(finished.publish()?)
+        };
         rendered
-            .and_then(|()| Ok(encoder.finish(cancelled)?))
+            .and_then(|()| finish())
             .map_err(|error| match error {
                 // Says where the video is, so it isn't replaced.
                 RenderError::Encode(EncodeError::Replace { .. }) => error,

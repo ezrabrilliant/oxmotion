@@ -12,6 +12,7 @@ repository = "https://github.com/ezrabrilliant/oxmotion"
 [workspace.dependencies]
 oxmotion-core = { path = "crates/oxmotion-core" }
 oxmotion-encode = { path = "crates/oxmotion-encode" }
+oxmotion-ffmpeg = { path = "crates/oxmotion-ffmpeg" }
 oxmotion-js = { path = "crates/oxmotion-js" }
 oxmotion-media = { path = "crates/oxmotion-media" }
 oxmotion-preview = { path = "crates/oxmotion-preview" }
@@ -66,6 +67,8 @@ egui_kittest = { version = "=0.38.1", features = ["eframe", "wgpu"] }
 epaint_default_fonts = { version = "=0.38.1", default-features = false }
 # Watches the project's files for the preview.
 notify = "9.0.1"
+# Plays the sound in the preview.
+cpal = "0.18.2"
 clap = { version = "4.6", features = ["derive"] }
 png = "0.18"
 serde = { version = "1", features = ["derive"] }

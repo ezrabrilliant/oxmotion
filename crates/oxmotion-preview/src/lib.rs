@@ -6,6 +6,7 @@ mod frames;
 mod look;
 mod playback;
 mod session;
+mod speaker;
 #[cfg(test)]
 mod testing;
 mod watch;
@@ -13,7 +14,8 @@ mod watch;
 use eframe::egui::ViewportBuilder;
 
 pub use app::App;
-pub use session::{Drawing, Found, ReadProps, Ready, Session, Source, Status};
+pub use session::{Drawing, Found, MixedSound, ReadProps, Ready, Session, Source, Status};
+pub use speaker::Samples;
 
 /// The licence of Hack, the font that the window shows code in. It has to come with every
 /// program that contains the font.

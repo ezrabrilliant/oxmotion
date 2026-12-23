@@ -539,7 +539,7 @@ fn compositions_and_frames_must_exist() {
 fn without_ffmpeg_nothing_starts() {
     let dir = write_project(BARCODE);
     let output = run(command(dir.path(), &["render", "Barcode"]).env("PATH", ""));
-    let expected = "error: oxmotion needs FFmpeg 6 or newer to write videos, but there is no ffmpeg on the PATH. Install it with";
+    let expected = "error: oxmotion needs FFmpeg 6 or newer for videos and sound, but there is no ffmpeg on the PATH. Install it with";
     assert!(output.stderr.starts_with(expected), "{}", output.stderr);
     assert_eq!(output.code, 2);
     assert_eq!(files(dir.path()), ["src"]);

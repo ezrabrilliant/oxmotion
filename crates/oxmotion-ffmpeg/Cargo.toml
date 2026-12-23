@@ -1,0 +1,15 @@
+[package]
+name = "oxmotion-ffmpeg"
+description = "Finds the FFmpeg program and runs it, for oxmotion"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+process-wrap.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

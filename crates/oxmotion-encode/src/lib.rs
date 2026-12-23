@@ -1,7 +1,9 @@
-//! Encodes frames as H.264 video with the FFmpeg program.
+//! Encodes frames as H.264 video, and adds sound to it, with the FFmpeg program.
 
 mod encoder;
-mod ffmpeg;
+mod part;
+mod sound;
 
 pub use encoder::{EncodeError, VideoEncoder, VideoSettings};
-pub use ffmpeg::{Ffmpeg, FfmpegError};
+pub use part::FinishedVideo;
+pub use sound::SoundWriter;

@@ -11,7 +11,8 @@ use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
-use oxmotion_encode::{Ffmpeg, VideoEncoder, VideoSettings};
+use oxmotion_encode::{VideoEncoder, VideoSettings};
+use oxmotion_ffmpeg::Ffmpeg;
 use oxmotion_render::{Driver, Gpu, Project, RenderError, RenderOptions};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -64,7 +65,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     for frame in &kept {
         encoder.write(frame)?;
     }
-    encoder.finish(&running)?;
+    encoder.finish(&running)?.publish()?;
     println!("{:.3}", start.elapsed().as_secs_f64());
     Ok(())
 }

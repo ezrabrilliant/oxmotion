@@ -8,7 +8,8 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-process-wrap.workspace = true
+oxmotion-core.workspace = true
+oxmotion-ffmpeg.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]

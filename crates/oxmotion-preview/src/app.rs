@@ -12,7 +12,8 @@ use oxmotion_render::{CompositionInfo, LogLevel, LogMessage};
 
 use crate::look::{self, ACCENT, DIM, ERROR, ERROR_PANEL, LINE, RAISED, STAGE, TEXT, WARNING};
 use crate::playback::{Playback, timecode};
-use crate::session::{Drawing, Ready, Session, Source, Status};
+use crate::session::{Drawing, MixedSound, Ready, Session, Source, Status};
+use crate::speaker::Speaker;
 use crate::watch::Watcher;
 
 /// The preview. It loads the project on threads of its own, and again when a file changes.
@@ -31,6 +32,13 @@ pub struct App {
     /// Whether the messages are open. Until somebody decides, they open by themselves when
     /// there is one.
     messages: Option<bool>,
+    speaker: Speaker,
+    /// The sound of the composition that is on.
+    sound: MixedSound,
+    is_muted: bool,
+    /// Whether the pointer holds the timeline. The video stands still then, and the sound does
+    /// too.
+    is_held: bool,
 }
 
 /// The frame in the window. It stays until the next one is ready.
@@ -62,6 +70,10 @@ impl App {
             shown: None,
             dropped: 0,
             messages: None,
+            speaker: Speaker::new()?,
+            sound: Ok(None),
+            is_muted: false,
+            is_held: false,
         })
     }
 
@@ -149,6 +161,10 @@ impl App {
             };
             !input.events.iter().any(is_first)
         });
+        // Holding it down switches the sound only if it is pressed an odd number of times.
+        if pressed(Key::M) % 2 == 1 {
+            self.is_muted = !self.is_muted;
+        }
         if pressed(Key::Space) > 0 && !is_repeated {
             self.toggle(now);
         }
@@ -180,6 +196,11 @@ impl App {
         let before = self.playback.frame();
         let now = ui.input(|input| input.time);
         let position = self.playback.update(now, info.fps, duration);
+        self.sound = self.session.sound(&info.id);
+        let second = self.playback.seconds(now);
+        let second = second.filter(|_| !self.is_muted && !self.is_held);
+        let samples = self.sound.clone().unwrap_or_default();
+        self.speaker.follow(samples, second);
         let played = self.playback.played();
         let old = self.shown.take().filter(|old| old.composition == info.id);
         let old_frame = old.as_ref().map(|old| old.key.1);
@@ -246,6 +267,7 @@ impl App {
             };
             if icon_button(ui, name, "Space", icon).clicked() {
                 self.toggle(now);
+                ui.request_repaint();
             }
             if icon_button(ui, "Previous frame", "Left arrow", Icon::Back).clicked() {
                 self.playback.step(-1, duration);
@@ -279,10 +301,23 @@ impl App {
                 if ui.selectable_label(is_open, text).clicked() {
                     self.messages = Some(!is_open);
                 }
+                if matches!(self.sound, Ok(Some(_))) {
+                    ui.add_space(8.0);
+                    let (name, icon) = match self.is_muted {
+                        true => ("Unmute", Icon::Muted),
+                        false => ("Mute", Icon::Sound),
+                    };
+                    if icon_button(ui, name, "M", icon).clicked() {
+                        self.is_muted = !self.is_muted;
+                        ui.request_repaint();
+                    }
+                }
             });
         });
         ui.add_space(4.0);
-        if let Some(frame) = scrubber(ui, frame, duration) {
+        let (chosen, is_held) = scrubber(ui, frame, duration);
+        self.is_held = is_held;
+        if let Some(frame) = chosen {
             self.seek(frame, now);
             ui.request_repaint();
         }
@@ -345,7 +380,12 @@ impl App {
                 false => ("warning", WARNING, place, warning.message.clone()),
             }
         });
-        warnings.chain(logs).collect()
+        let sound_error = self.sound.as_ref().err().cloned();
+        let sound_error = sound_error.or(self.speaker.error()).map(|error| {
+            let text = format!("nothing can be heard: {error}");
+            ("sound", WARNING, None, text)
+        });
+        warnings.chain(sound_error).chain(logs).collect()
     }
 }
 
@@ -427,6 +467,8 @@ enum Icon {
     Pause,
     Back,
     Forward,
+    Sound,
+    Muted,
 }
 
 /// A button with a picture. Its name is for screen readers and, with its key, for the hint.
@@ -462,12 +504,32 @@ fn icon_button(ui: &mut Ui, name: &str, key: &str, icon: Icon) -> Response {
             triangle(5.0, -2.5);
             bar(-4.5, 2.0);
         }
+        Icon::Sound | Icon::Muted => {
+            // The magnet and the horn, and either waves or a cross in front of them.
+            let magnet = Rect::from_min_max(at(-8.0, -2.5), at(-4.0, 2.5));
+            painter.rect_filled(magnet, 0.5, color);
+            let horn = vec![at(-5.0, -2.5), at(0.0, -6.5), at(0.0, 6.5), at(-5.0, 2.5)];
+            painter.add(egui::Shape::convex_polygon(horn, color, Stroke::NONE));
+            let stroke = Stroke::new(1.5, color);
+            if matches!(icon, Icon::Muted) {
+                painter.line_segment([at(3.0, -2.5), at(8.0, 2.5)], stroke);
+                painter.line_segment([at(3.0, 2.5), at(8.0, -2.5)], stroke);
+            } else {
+                for radius in [3.5, 7.0] {
+                    let wave = (-4..=4).map(|i| {
+                        let angle = i as f32 * 0.2;
+                        at(0.5 + radius * angle.cos(), radius * angle.sin())
+                    });
+                    painter.add(egui::Shape::line(wave.collect(), stroke));
+                }
+            }
+        }
     }
     response.on_hover_text(format!("{name} ({key})"))
 }
 
-/// The timeline. Returns the frame that the pointer chose.
-fn scrubber(ui: &mut Ui, frame: u32, duration: u32) -> Option<u32> {
+/// The timeline. Returns the frame that the pointer chose, and whether it holds the timeline.
+fn scrubber(ui: &mut Ui, frame: u32, duration: u32) -> (Option<u32>, bool) {
     let size = vec2(ui.available_width(), 20.0);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
     response.widget_info(|| WidgetInfo::slider(true, f64::from(frame), "Frame"));
@@ -491,10 +553,12 @@ fn scrubber(ui: &mut Ui, frame: u32, duration: u32) -> Option<u32> {
     focus_ring(ui, &response);
 
     let is_held = response.is_pointer_button_down_on();
-    let pointer = response.interact_pointer_pos().filter(|_| is_held)?;
-    let share = ((pointer.x - track.left()) / track.width()).clamp(0.0, 1.0);
-    let chosen = (f64::from(share) * f64::from(last)).round() as u32;
-    (chosen != frame).then_some(chosen)
+    let pointer = response.interact_pointer_pos().filter(|_| is_held);
+    let chosen = pointer.map(|pointer| {
+        let share = ((pointer.x - track.left()) / track.width()).clamp(0.0, 1.0);
+        (f64::from(share) * f64::from(last)).round() as u32
+    });
+    (chosen.filter(|chosen| *chosen != frame), is_held)
 }
 
 fn focus_ring(ui: &Ui, response: &Response) {
@@ -562,7 +626,7 @@ mod tests {
     use egui_kittest::kittest::Queryable;
 
     use super::*;
-    use crate::testing::{TWO, TestProject, wait_for};
+    use crate::testing::{TWO, TestProject, wait_for, with_sound};
 
     /// A window whose clock moves by a tenth of a second at each step, as the test projects
     /// have 10 frames per second.
@@ -749,6 +813,30 @@ mod tests {
         window.run_steps(2);
         assert_eq!(window.state().playback.frame(), 1);
         assert_eq!(focused(&window), before);
+    }
+
+    #[test]
+    #[ignore = "needs FFmpeg"]
+    fn the_sound_can_be_switched_off() {
+        let project = TestProject::new(&with_sound(""));
+        project.save_sound(1);
+        let mut window = open(&project);
+        wait_for_frame(&mut window, "First", 0);
+        wait_for("button", || {
+            window.step();
+            window.query_by_label("Mute").map(drop)
+        });
+        window.key_press(Key::M);
+        window.step();
+        window.get_by_label("Unmute").click();
+        window.step();
+        window.step();
+        assert!(!window.state().is_muted);
+        window.get_by_label("Mute");
+        // The other video has no sound.
+        window.get_by_label("Second").click();
+        wait_for_frame(&mut window, "Second", 0);
+        assert!(window.query_by_label("Mute").is_none());
     }
 
     #[test]

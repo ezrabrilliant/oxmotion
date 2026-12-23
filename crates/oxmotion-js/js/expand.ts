@@ -16,6 +16,7 @@ import {
   type Source,
   type Warning,
 } from "./element.ts";
+import { Audio, AUDIO_PROPS, soundOf, type Sound } from "./audio.ts";
 import { PICTURES } from "./pictures.ts";
 import { Composition, getComposition, type Registered } from "./registry.ts";
 import { installRandom } from "./random.ts";
@@ -46,6 +47,7 @@ type FrameState = {
   frames: number[];
   composition: Registered;
   nodes: FlatNode[];
+  sounds: Sound[];
   warnings: Warning[];
   path: string[];
 };
@@ -92,10 +94,10 @@ const SERIES_PROPS = ["children"];
 const SERIES_SEQUENCE_PROPS = ["durationInFrames", "offset", "name", "children"];
 const NATIVE_PROPS = ["style", "children"];
 
-/** @internal Called by Rust for every frame. Returns { nodes, warnings } as JSON. */
+/** @internal Called by Rust for every frame. Returns { nodes, sounds, warnings } as JSON. */
 export function renderFrame(compositionIndex: number, frame: number): string {
   const composition = getComposition(compositionIndex);
-  const s: FrameState = { frames: [frame], composition, nodes: [], warnings: [], path: [] };
+  const s: FrameState = { frames: [frame], composition, nodes: [], sounds: [], warnings: [], path: [] };
   current = s;
   failure = null;
   installRandom(frame, () =>
@@ -108,7 +110,7 @@ export function renderFrame(compositionIndex: number, frame: number): string {
     // The root element stands where the <Composition> was written.
     const root = createElement(composition.component, composition.props, null, composition.source);
     expand(root, null, "root", null);
-    return JSON.stringify({ nodes: s.nodes, warnings: s.warnings });
+    return JSON.stringify({ nodes: s.nodes, sounds: s.sounds, warnings: s.warnings });
   } finally {
     current = null;
   }
@@ -152,6 +154,8 @@ function expand(node: unknown, parent: number | null, parentKind: ParentKind, ow
     expandLoop(node, parent, parentKind);
   } else if (type === Series) {
     expandSeries(node, parent, parentKind);
+  } else if (type === Audio) {
+    emitSound(node);
   } else if (type === SeriesSequence) {
     throw new Error(`<Series.Sequence> must be directly inside <Series>${at(source)}`);
   } else if (type === Composition) {
@@ -169,6 +173,7 @@ function expand(node: unknown, parent: number | null, parentKind: ParentKind, ow
 
 /** What HTML's elements are called here. */
 const OTHER_NAMES: ReadonlyMap<string, string> = new Map([
+  ["audio", "<Audio>"],
   ["img", "<Img>"],
   ["path", "<Path>"],
   ["span", "<Span>"],
@@ -336,6 +341,16 @@ function emitNative(element: OxElement, parent: number | null, parentKind: Paren
   const own = pictureProps.filter((name) => name in props).map((name): [string, unknown] => [name, joined(props[name])]);
   const values = normalizeValues(Object.fromEntries(own), `<${kind}> `, "prop.", source);
   if (Object.keys(values).length > 0) node.props = values;
+}
+
+/** An <Audio>, which can be anywhere, also in a <Text>: it takes no space. */
+function emitSound(element: OxElement): void {
+  const s = current as FrameState;
+  const { props, source } = element;
+  s.warnings.push(...unknownProps("<Audio>", props, AUDIO_PROPS, source));
+  const hint = (message: string) => s.warnings.push({ ...warning(message, source), group: "volume", hint: true });
+  const sound = soundOf(element, useCurrentFrame(), s.composition.fps, hint);
+  if (sound !== null) s.sounds.push(source ? { ...sound, source: location(source) } : sound);
 }
 
 /** A list of numbers as CSS and SVG write it. Any other value stays what it is. */

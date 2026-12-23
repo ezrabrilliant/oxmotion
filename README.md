@@ -5,7 +5,7 @@
 oxmotion isn't fast because your code becomes Rust.
 It's fast because there's no browser in the way.
 
-> **Status: early development.** Silent videos made of shapes, text, images and SVG files work today, with a live preview and export on the CPU or the GPU. Audio and video come next. Star or watch the repo to follow along.
+> **Status: early development.** Videos made of shapes, text, images, SVG files and sound work today, with a live preview and export on the CPU or the GPU. Video files come next. Star or watch the repo to follow along.
 
 ## The idea
 
@@ -45,7 +45,7 @@ Remotion ran with the fastest of six settings that we tried for each video, and 
 
 ## Try it
 
-You need [Rust](https://rustup.rs), a C compiler, which builds the JavaScript engine, and [FFmpeg](https://ffmpeg.org) 6 or newer. In a clone of this repo:
+You need [Rust](https://rustup.rs), a C compiler, which builds the JavaScript engine, and [FFmpeg](https://ffmpeg.org) 6 or newer. On Linux, you also need the headers of ALSA, the sound system: `sudo apt install libasound2-dev pkg-config` on Debian and Ubuntu. In a clone of this repo:
 
 ```sh
 cargo install --locked --path crates/oxmotion
@@ -61,7 +61,7 @@ oxmotion preview
 
 ![The preview window: a list of compositions, the video, and the controls to play it](docs/preview.png)
 
-Change `src/Intro.tsx` and save it: the window shows the new version right away, at the same frame. If there is a mistake in the code, it says where, and the last good picture stays. Space plays and stops, and the arrow keys go frame by frame.
+Change `src/Intro.tsx` and save it: the window shows the new version right away, at the same frame. If there is a mistake in the code, it says where, and the last good picture stays. Space plays and stops, the arrow keys go frame by frame, and M switches the sound off.
 
 To make the video:
 
@@ -80,6 +80,17 @@ All three commands take `--props`, so one composition makes many videos: `--prop
 For titles of any length, `fitText(title, style, { width: 1600 })` returns the largest `fontSize` with which the text fits in one line, and `measureText(text, style)` how wide and high a text is.
 
 Images and SVG files go in `public/` as well: `<Img src={staticFile("photo.jpg")} />` and `<Svg src={staticFile("logo.svg")} style={{ width: 200 }} />`. SVG files stay sharp at any size, and `color` in their style sets what they draw in `currentColor`. oxmotion draws their shapes, gradients, patterns, clips, masks, blurs and shadows. For what it can't draw, such as text that wasn't turned into paths, it prints a warning.
+
+Music and other sounds are elements too. They play while they are there, so a `<Sequence>` starts and ends them:
+
+```tsx
+<Audio src={staticFile("music.mp3")} volume={(frame) => interpolate(frame, [0, 30], [0, 0.6])} />
+<Sequence from={45}>
+  <Audio src={staticFile("whoosh.wav")} />
+</Sequence>
+```
+
+`trimBefore` and `trimAfter` play only a part of a file, `playbackRate` changes the speed but not the pitch, and `loop` starts it again. Any file works that FFmpeg can read, also the sound of a video.
 
 The preview draws on the GPU if there is one. With `--gpu`, the other two commands do too: `oxmotion render Intro --gpu`. That can pay off for heavy frames with many blurs and shadows. Simple videos are as fast or faster without it, because there FFmpeg or your own code takes most of the time. `--gpu` needs a graphics card or a built-in GPU, with a driver for DirectX 12 or Vulkan on Windows, for Vulkan on Linux, or for Metal on macOS. Virtual machines, containers and servers often have none; there, leave `--gpu` out.
 
@@ -102,9 +113,9 @@ The preview draws on the GPU if there is one. With `--gpu`, the other two comman
 
 ## Planned for v0.1
 
-Today: `useCurrentFrame`, `interpolate`, `interpolateColors`, `spring`, `random`, `noise2D`, `measureText` and `fitText`; `<Sequence>`, `<Series>` and `<Loop>`; `<Fill>`, `<Box>`, `<Text>`, `<Img>`, `<Svg>` and `<Path>`; flexbox, gradients, shadows, transforms, clip paths, blur and blend modes; the preview; and MP4 export on the CPU or the GPU.
+Today: `useCurrentFrame`, `interpolate`, `interpolateColors`, `spring`, `random`, `noise2D`, `measureText` and `fitText`; `<Sequence>`, `<Series>` and `<Loop>`; `<Fill>`, `<Box>`, `<Text>`, `<Img>`, `<Svg>`, `<Path>` and `<Audio>`; flexbox, gradients, shadows, transforms, clip paths, blur and blend modes; the preview; and MP4 export on the CPU or the GPU.
 
-- `<Audio>`, `<Video>`
+- `<Video>`
 
 ## License
 

@@ -14,13 +14,13 @@ pub struct Ffmpeg {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum FfmpegError {
     #[error(
-        "oxmotion needs FFmpeg {OLDEST} or newer to write videos, but there is no ffmpeg on the PATH. {}",
+        "oxmotion needs FFmpeg {OLDEST} or newer for videos and sound, but there is no ffmpeg on the PATH. {}",
         install_hint()
     )]
     Missing,
 
     #[error(
-        "oxmotion needs FFmpeg {OLDEST} or newer to write videos, but the ffmpeg on the PATH is version {version}. {}",
+        "oxmotion needs FFmpeg {OLDEST} or newer for videos and sound, but the ffmpeg on the PATH is version {version}. {}",
         install_hint()
     )]
     TooOld { version: String },
@@ -45,7 +45,8 @@ impl Ffmpeg {
         Self::check("ffmpeg".into())
     }
 
-    pub(crate) fn check(program: OsString) -> Result<Self, FfmpegError> {
+    /// Checks the version of a program that isn't on the PATH, or has another name.
+    pub fn check(program: OsString) -> Result<Self, FfmpegError> {
         let broken = |message: String| FfmpegError::Broken { message };
         let output = Command::new(&program)
             .arg("-version")
@@ -147,7 +148,7 @@ mod tests {
         let error = Ffmpeg::check("oxmotion-has-no-such-program".into()).unwrap_err();
         assert_eq!(error, FfmpegError::Missing);
         let message = error.to_string();
-        assert!(message.starts_with("oxmotion needs FFmpeg 6 or newer to write videos, but there is no ffmpeg on the PATH. Install it with"), "{message}");
+        assert!(message.starts_with("oxmotion needs FFmpeg 6 or newer for videos and sound, but there is no ffmpeg on the PATH. Install it with"), "{message}");
     }
 
     #[test]

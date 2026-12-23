@@ -8,6 +8,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+cpal.workspace = true
 eframe.workspace = true
 epaint_default_fonts.workspace = true
 notify.workspace = true

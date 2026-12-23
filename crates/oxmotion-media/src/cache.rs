@@ -5,10 +5,11 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 use crate::PictureError;
-use crate::asset::{locate, unreadable};
+use crate::asset::unreadable;
+use crate::version::Version;
 
 /// What was used so recently is still in use: the next frames need it, too.
 pub(crate) const IN_USE: Duration = Duration::from_secs(2);
@@ -58,14 +59,6 @@ struct Slot<T> {
 struct Loaded<T> {
     version: Version,
     content: Arc<T>,
-}
-
-/// What differs once a file has changed.
-#[derive(Clone, PartialEq, Eq)]
-struct Version {
-    file: PathBuf,
-    modified: Option<SystemTime>,
-    bytes: u64,
 }
 
 impl<T> Clone for Cache<T> {
@@ -195,20 +188,13 @@ fn load<T: Content>(
     path: &str,
     before: Option<Loaded<T>>,
 ) -> Result<Loaded<T>, PictureError> {
-    let file = locate(root, path)?;
-    let unreadable = |error: io::Error| unreadable(path, &error);
     // This comes before the file is read. If it changes in between, its version is out of date,
     // so it is read again the next time.
-    let metadata = fs::metadata(&file).map_err(unreadable)?;
-    let version = Version {
-        modified: metadata.modified().ok(),
-        bytes: metadata.len(),
-        file,
-    };
+    let version = Version::find(root, path)?;
     if let Some(before) = before.filter(|before| before.version == version) {
         return Ok(before);
     }
-    let bytes = read(&version.file).map_err(unreadable)?;
+    let bytes = read(&version.file).map_err(|error| unreadable(path, &error))?;
     Ok(Loaded {
         content: Arc::new(T::read(path, bytes)?),
         version,

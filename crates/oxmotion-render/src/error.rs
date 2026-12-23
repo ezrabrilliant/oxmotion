@@ -1,7 +1,7 @@
 use oxmotion_core::SourceLocation;
 use oxmotion_encode::EncodeError;
 use oxmotion_js::JsError;
-use oxmotion_media::AssetError;
+use oxmotion_media::{AssetError, SoundError};
 use oxmotion_raster::RasterError;
 use oxmotion_scene::SceneError;
 
@@ -27,6 +27,9 @@ pub enum RenderError {
 
     #[error("frame {frame}: {error}")]
     Raster { frame: u32, error: RasterError },
+
+    #[error(transparent)]
+    Sound(#[from] SoundError),
 
     #[error(transparent)]
     Encode(#[from] EncodeError),

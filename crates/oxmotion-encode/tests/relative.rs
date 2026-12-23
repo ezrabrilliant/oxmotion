@@ -4,7 +4,8 @@
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 
-use oxmotion_encode::{Ffmpeg, VideoEncoder, VideoSettings};
+use oxmotion_encode::{VideoEncoder, VideoSettings};
+use oxmotion_ffmpeg::Ffmpeg;
 
 #[test]
 #[ignore = "needs FFmpeg"]
@@ -31,7 +32,7 @@ fn relative_names_are_written_as_given() {
         let result =
             VideoEncoder::start(&ffmpeg, &settings, Path::new(name)).and_then(|mut encoder| {
                 encoder.write(&[255; 64 * 64 * 4])?;
-                encoder.finish(&AtomicBool::new(false))
+                encoder.finish(&AtomicBool::new(false))?.publish()
             });
         results.push((*name, result.map_err(|error| error.to_string())));
     }

@@ -113,6 +113,7 @@ pub fn run(args: RenderArgs) -> Result<(), CliError> {
                     print_error(format_args!("{message}\n"));
                 }
                 Event::Progress(progress) => line.show(progress),
+                Event::Sound => line.show_sound(),
             },
         );
     match rendered {
@@ -165,6 +166,13 @@ impl ProgressLine {
         print_error(format_args!(
             "\rframe {written} of {total}  {speed:.0} frames/s   "
         ));
+    }
+
+    /// Stands behind the last frame.
+    fn show_sound(&self) {
+        if self.shown.is_some() {
+            print_error("adding the sound");
+        }
     }
 
     /// Keeps the last line on the screen, and moves below it.

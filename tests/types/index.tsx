@@ -2,6 +2,7 @@
 // file: `cargo xtask types`. Each `@ts-expect-error` is an error itself if there is none.
 
 import {
+  Audio,
   Box,
   Composition,
   Easing,
@@ -25,6 +26,7 @@ import {
   random,
   spring,
   staticFile,
+  type AudioProps,
   type BoxStyle,
   type ImgProps,
   type Node,
@@ -51,6 +53,7 @@ const size: Size = { width: 3 };
 const Arrow = (props: Omit<PathProps, "d">) => <Path d="M0 0H9" {...props} />;
 const Round = ({ src }: ImgProps) => <Img src={src} style={{ borderRadius: "50%", objectFit: "cover" }} />;
 const Icon = ({ src, style }: SvgProps) => <Svg src={src} style={{ width: 24, ...style }} />;
+const Music = (props: Omit<AudioProps, "src">) => <Audio src={staticFile("a.mp3")} loop {...props} />;
 const steps = [0, 1] as const;
 const heading: TextStyle = { fontWeight: 800, letterSpacing: "-0.02em" };
 const Late = async () => <Dot />;
@@ -87,6 +90,9 @@ export const right = [
   <Text style={{ ...heading, fontSize: Math.min(90, fitText("a", heading, { width: 900 })) }}>a</Text>,
   <Box style={{ ...measureText(3), left: measureText("a", heading).width }} />,
   fitText("a", undefined, { width: 900 }).toFixed(1),
+  <Audio src={staticFile("a.mp3")} />,
+  <Audio src="a.mp3" trimBefore={3} trimAfter={9} playbackRate={2} volume={0.5} muted={false} />,
+  <Text>a<Music volume={(frame) => interpolate(frame, [0, 9], [0, 1])} /></Text>,
 ];
 console.log("typed", 1);
 
@@ -161,6 +167,14 @@ export const wrong = [
   <Svg src="a.svg" viewBox="0 0 9 9" />,
   // @ts-expect-error an image has no children
   <Img src="a.png"><Dot /></Img>,
+  // @ts-expect-error no file
+  <Audio volume={1} />,
+  // @ts-expect-error a sound isn't seen
+  <Audio src="a.mp3" style={{ width: 90 }} />,
+  // @ts-expect-error a volume is a number
+  <Audio src="a.mp3" volume={(frame) => `${frame}%`} />,
+  // @ts-expect-error a sound has no children
+  <Audio src="a.mp3"><Dot /></Audio>,
   // @ts-expect-error no outline
   <Path fill="red" />,
   // @ts-expect-error a picture has no children

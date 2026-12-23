@@ -9,6 +9,7 @@ export { Fragment } from "./element.ts";
 export { Composition } from "./registry.ts";
 export { useCurrentFrame, useVideoConfig } from "./expand.ts";
 export { Loop, Sequence, Series } from "./timing.ts";
+export { Audio } from "./audio.ts";
 
 // Native elements. Rust lays them out and draws them, and knows them by these names.
 const native = <Style>(name: string) => name as unknown as NativeElement<Style>;
@@ -46,6 +47,7 @@ export { loadFont, staticFile } from "./fonts.ts";
 export type { Node } from "./element.ts";
 export type { BoxStyle, PictureStyle, SpanStyle, SvgStyle, TextStyle } from "./style.ts";
 export type { ImgProps, PathProps, SvgProps } from "./pictures.ts";
+export type { AudioProps } from "./audio.ts";
 export type { CompositionProps } from "./registry.ts";
 export type { VideoConfig } from "./expand.ts";
 export type { LoopProps, SequenceProps, SeriesProps, SeriesSequenceProps } from "./timing.ts";

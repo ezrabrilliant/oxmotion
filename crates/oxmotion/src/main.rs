@@ -15,7 +15,9 @@ use std::io::Write;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
-use oxmotion_render::{Console, EncodeError, JsError, RenderError};
+use oxmotion_render::{
+    Console, EncodeError, JsError, ProcessError, RenderError, SoundError, SoundProblem,
+};
 
 /// Programmatic video in TSX, rendered natively.
 #[derive(Parser)]
@@ -62,8 +64,14 @@ impl From<RenderError> for CliError {
             // The output, FFmpeg and the threads are on this machine, so the user
             // changes them and not the project.
             | RenderError::Encode(
-                EncodeError::Output { .. } | EncodeError::Replace { .. } | EncodeError::Start(_),
+                EncodeError::Output { .. }
+                | EncodeError::Replace { .. }
+                | EncodeError::Ffmpeg(ProcessError::Start(_)),
             )
+            | RenderError::Sound(SoundError {
+                problem: SoundProblem::Storage(_) | SoundProblem::Ffmpeg(ProcessError::Start(_)),
+                ..
+            })
             | RenderError::Threads(_) => CliError::Usage(message),
             RenderError::Cancelled => CliError::Cancelled,
             RenderError::Raster { error, .. } => match gpu::advice(&error) {
@@ -120,7 +128,8 @@ mod tests {
 
     #[test]
     fn problems_of_the_machine_are_environment_errors() {
-        let start = RenderError::Encode(EncodeError::Start(io::Error::other("no such file")));
+        let start =
+            RenderError::Encode(ProcessError::Start(io::Error::other("no such file")).into());
         let threads = RenderError::Threads(io::Error::other("out of threads"));
         let raster = |error| RenderError::Raster { frame: 12, error };
         let lost = raster(RasterError::Gpu {

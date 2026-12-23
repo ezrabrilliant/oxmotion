@@ -4,7 +4,7 @@ use std::fmt::Write as _;
 
 use serde::{Deserialize, Serialize};
 
-use crate::SourceLocation;
+use crate::{Sound, SourceLocation};
 
 /// The native elements a frame is made of. `Run` is a piece of text inside a
 /// `Text` or `Span`; users never write it, the JSX runtime creates it from strings.
@@ -101,6 +101,9 @@ pub struct Warning {
 pub struct FrameOutput {
     #[serde(flatten)]
     pub tree: ElementTree,
+    /// What the frame plays.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sounds: Vec<Sound>,
     #[serde(default)]
     pub warnings: Vec<Warning>,
 }

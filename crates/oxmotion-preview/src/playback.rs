@@ -50,6 +50,15 @@ impl Playback {
         self.playing.map(|start| start.passed)
     }
 
+    /// While it plays: how many seconds of the video come before `now`. Unlike the frame, this
+    /// changes all the time.
+    pub fn seconds(&self, now: f64) -> Option<f64> {
+        let start = self.playing?;
+        let (fps, duration) = self.video?;
+        let since = (now - start.time).max(0.0);
+        Some((f64::from(start.from) / fps + since) % (f64::from(duration) / fps))
+    }
+
     /// Moves to the frame that is on at `now`, in a video of `duration` frames that starts
     /// again after its end. If the video is another one than before, because its file was
     /// saved, it goes on from the same frame, or from the last one if there are fewer now.
@@ -123,6 +132,21 @@ mod tests {
         playback.toggle(9.0);
         assert_eq!(playback.update(20.0, 30.0, 90), 30);
         assert_eq!(playback.played(), None);
+    }
+
+    #[test]
+    fn the_sound_gets_the_time_between_frames() {
+        let mut playback = Playback::default();
+        playback.update(0.0, 10.0, 30);
+        assert_eq!(playback.seconds(0.0), None);
+        playback.seek(20, 0.0);
+        playback.toggle(1.0);
+        let second = |playback: &Playback, now| (playback.seconds(now).unwrap() * 1e6).round();
+        assert_eq!(second(&playback, 1.25), 2_250_000.0);
+        // It has started again.
+        assert_eq!(second(&playback, 2.05), 50_000.0);
+        playback.seek(5, 3.0);
+        assert_eq!(second(&playback, 3.0), 500_000.0);
     }
 
     #[test]

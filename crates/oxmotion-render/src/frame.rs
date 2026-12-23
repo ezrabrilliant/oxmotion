@@ -1,15 +1,15 @@
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
 use oxmotion_core::{
     Color, CompositionInfo, DisplayList, Drawing, ElementTree, FontRegistration, FrameBuffer,
-    Image, LogMessage, StyleValue, Warning,
+    Image, LogMessage, Sound, StyleValue, Warning,
 };
 use oxmotion_js::{Console, JsEngine, JsError, LoadOptions, QuickJsEngine, TextMeasurer};
-use oxmotion_media::Pictures;
+use oxmotion_media::{Pictures, SoundError, Sounds, find_sound};
 use oxmotion_raster::{CpuRasterizer, Gpu, GpuRasterizer, Rasterizer};
 use oxmotion_scene::{FontLibrary, PictureFiles, SceneBuilder};
 
@@ -31,6 +31,8 @@ pub struct RenderOptions {
     /// Where decoded images and drawings are kept. If you load a project again and again, give
     /// it the same one each time, so that only the files that have changed are read again.
     pub pictures: Pictures,
+    /// The same for decoded sounds.
+    pub sounds: Sounds,
 }
 
 impl Default for RenderOptions {
@@ -41,6 +43,7 @@ impl Default for RenderOptions {
             gpu: None,
             raster_threads: 0,
             pictures: Pictures::default(),
+            sounds: Sounds::default(),
         }
     }
 }
@@ -52,6 +55,11 @@ pub struct FrameRenderer {
     console: Console,
     scenes: SharedScenes,
     rasterizer: Box<dyn Rasterizer>,
+    root: PathBuf,
+    /// What the last frame plays.
+    sounds: Vec<Sound>,
+    /// The files with sounds that are there.
+    found: HashSet<String>,
 }
 
 /// The JS engine has it too, to measure text with the same fonts and caches.
@@ -103,6 +111,7 @@ impl FrameRenderer {
         files: Files,
         rasterizer: Box<dyn Rasterizer>,
     ) -> Self {
+        let root = files.root.clone();
         let scenes = SceneBuilder::new(fonts).with_files(files);
         let scenes = Rc::new(RefCell::new(scenes));
         engine.set_text_measurer(Box::new(Measurer(Rc::clone(&scenes))));
@@ -111,6 +120,9 @@ impl FrameRenderer {
             console,
             scenes,
             rasterizer,
+            root,
+            sounds: Vec::new(),
+            found: HashSet::new(),
         }
     }
 
@@ -127,6 +139,11 @@ impl FrameRenderer {
     /// failed.
     pub fn take_logs(&mut self) -> Vec<LogMessage> {
         self.console.take()
+    }
+
+    /// What the last frame plays. It is empty if the frame failed.
+    pub fn take_sounds(&mut self) -> Vec<Sound> {
+        std::mem::take(&mut self.sounds)
     }
 
     /// Draws one frame. What is worth telling the user is added to `warnings`, also when
@@ -150,8 +167,10 @@ impl FrameRenderer {
         frame: u32,
         warnings: &mut Vec<Warning>,
     ) -> Result<(ElementTree, DisplayList), RenderError> {
+        self.sounds.clear();
         let mut output = self.engine.render_frame(composition, frame)?;
         warnings.append(&mut output.warnings);
+        self.find_sounds(&output.sounds)?;
         let (width, height) = self
             .compositions()
             .iter()
@@ -165,7 +184,29 @@ impl FrameRenderer {
             .borrow_mut()
             .build(&output.tree, width, height, warnings)
             .map_err(|error| RenderError::Scene { frame, error })?;
+        self.sounds = output.sounds;
         Ok((output.tree, list))
+    }
+
+    /// What a frame plays, without its layout and without drawing it.
+    pub(crate) fn sounds(
+        &mut self,
+        composition: &str,
+        frame: u32,
+    ) -> Result<Vec<Sound>, RenderError> {
+        Ok(self.engine.render_frame(composition, frame)?.sounds)
+    }
+
+    /// A sound whose file is missing is an error in the frame that plays it, as a picture is.
+    /// Whether FFmpeg can read the file is only known once the video is written.
+    fn find_sounds(&mut self, sounds: &[Sound]) -> Result<(), SoundError> {
+        for sound in sounds {
+            if !self.found.contains(&sound.src) {
+                find_sound(&self.root, sound)?;
+                self.found.insert(sound.src.clone());
+            }
+        }
+        Ok(())
     }
 }
 

@@ -5,7 +5,9 @@ use std::path::Path;
 use std::process::Command;
 use std::sync::atomic::AtomicBool;
 
-use oxmotion_encode::{EncodeError, Ffmpeg, VideoEncoder, VideoSettings};
+use oxmotion_core::SAMPLE_RATE;
+use oxmotion_encode::{EncodeError, VideoEncoder, VideoSettings};
+use oxmotion_ffmpeg::{Ffmpeg, ProcessError};
 
 const SIZE: usize = 64;
 
@@ -27,6 +29,10 @@ fn frame(color: [u8; 4]) -> Vec<u8> {
 
 fn start(output: &Path) -> Result<VideoEncoder, EncodeError> {
     VideoEncoder::start(&Ffmpeg::find().unwrap(), &settings(), output)
+}
+
+fn finish(encoder: VideoEncoder) -> Result<(), EncodeError> {
+    encoder.finish(&CONTINUE)?.publish()
 }
 
 fn files(folder: &Path) -> Vec<String> {
@@ -66,7 +72,7 @@ fn colours_survive_and_transparency_becomes_black() {
     }
     // Half transparent red, premultiplied.
     encoder.write(&frame([128, 0, 0, 128])).unwrap();
-    encoder.finish(&CONTINUE).unwrap();
+    finish(encoder).unwrap();
     assert_eq!(files(output.parent().unwrap()), ["video.mp4"]);
 
     let expected = opaque.into_iter().chain([[128, 0, 0]]);
@@ -95,7 +101,7 @@ fn an_unfinished_video_leaves_the_old_one_alone() {
 
     let mut encoder = start(&output).unwrap();
     encoder.write(&frame([255; 4])).unwrap();
-    encoder.finish(&CONTINUE).unwrap();
+    finish(encoder).unwrap();
     assert_eq!(files(dir.path()), ["video.mp4"]);
     assert_eq!(colors(&output).len(), 1);
 }
@@ -123,9 +129,9 @@ fn two_encoders_with_one_output_do_not_share_a_file() {
             assert!(close, "{actual:?} isn't close to {color:?}");
         }
     };
-    red.finish(&CONTINUE).unwrap();
+    finish(red).unwrap();
     check(3, [255, 0, 0]);
-    blue.finish(&CONTINUE).unwrap();
+    finish(blue).unwrap();
     check(5, [0, 0, 255]);
     assert_eq!(files(dir.path()), ["video.mp4"]);
 }
@@ -142,18 +148,18 @@ fn a_failure_shows_what_ffmpeg_printed() {
     let mut encoder = VideoEncoder::start(&Ffmpeg::find().unwrap(), &wrong, &output).unwrap();
     // FFmpeg may stop before or after it has read the first frames.
     let error = match (0..50).try_for_each(|_| encoder.write(&frame([255; 4]))) {
-        Ok(()) => encoder.finish(&CONTINUE).unwrap_err(),
+        Ok(()) => finish(encoder).unwrap_err(),
         Err(error) => {
             // After a failed write, neither another frame nor the end of the video is accepted.
             assert!(matches!(
                 encoder.write(&frame([255; 4])),
                 Err(EncodeError::Pipe(_))
             ));
-            assert!(encoder.finish(&CONTINUE).is_err());
+            assert!(finish(encoder).is_err());
             error
         }
     };
-    let EncodeError::Failed { status, messages } = &error else {
+    let EncodeError::Ffmpeg(ProcessError::Failed { status, messages }) = &error else {
         panic!("{error}");
     };
     assert!(!status.success());
@@ -220,7 +226,7 @@ fn a_finished_video_that_cannot_get_its_name_is_kept() {
     // A folder that appears during the render can't be replaced on any system.
     std::fs::create_dir(&output).unwrap();
     std::fs::write(output.join("file"), "").unwrap();
-    let error = encoder.finish(&CONTINUE).unwrap_err();
+    let error = finish(encoder).unwrap_err();
     let EncodeError::Replace { part, .. } = &error else {
         panic!("{error}");
     };
@@ -247,8 +253,73 @@ fn a_cancelled_finish_leaves_the_old_video_alone() {
     let cancelled = AtomicBool::new(true);
     assert!(matches!(
         encoder.finish(&cancelled),
-        Err(EncodeError::Cancelled)
+        Err(EncodeError::Ffmpeg(ProcessError::Cancelled))
     ));
+    assert_eq!(files(dir.path()), ["video.mp4"]);
+    assert_eq!(std::fs::read_to_string(&output).unwrap(), "the old video");
+}
+
+/// The first channel of a video's sound, decoded like a player would.
+fn left(video: &Path) -> Vec<f32> {
+    let output = Command::new("ffmpeg")
+        .args(["-v", "error", "-i"])
+        .arg(video)
+        .args([
+            "-map", "0:a", "-f", "f32le", "-ar", "48000", "-ac", "2", "-",
+        ])
+        .output()
+        .unwrap();
+    let value = |bytes: &[u8; 8]| f32::from_le_bytes(bytes[..4].try_into().unwrap());
+    output.stdout.as_chunks::<8>().0.iter().map(value).collect()
+}
+
+#[test]
+#[ignore = "needs FFmpeg"]
+fn a_sound_is_added_to_the_finished_video() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = dir.path().join("video.mp4");
+    let mut encoder = start(&output).unwrap();
+    for _ in 0..30 {
+        encoder.write(&frame([255, 0, 0, 255])).unwrap();
+    }
+    let video = encoder.finish(&CONTINUE).unwrap();
+    let mut writer = video.add_sound(&Ffmpeg::find().unwrap()).unwrap();
+    // Half a second of silence, and then a tone of 440 Hz.
+    let rate = SAMPLE_RATE as usize;
+    let sample = |i: usize| {
+        let phase = i as f32 / rate as f32 * 440.0 * std::f32::consts::TAU;
+        if i < rate / 2 { 0.0 } else { 0.5 * phase.sin() }
+    };
+    let samples: Vec<[f32; 2]> = (0..rate).map(|i| [sample(i), 0.0]).collect();
+    for block in samples.chunks(1600) {
+        writer.write(block).unwrap();
+    }
+    writer.finish(&CONTINUE).unwrap().publish().unwrap();
+
+    assert_eq!(files(dir.path()), ["video.mp4"]);
+    assert_eq!(colors(&output).len(), 30);
+    let sound = left(&output);
+    let first = sound.iter().position(|value| value.abs() > 0.1).unwrap();
+    assert!(first.abs_diff(rate / 2) < rate / 1000, "{first}");
+    let peak = sound
+        .iter()
+        .fold(0.0, |peak: f32, value| peak.max(value.abs()));
+    assert!((0.45..0.55).contains(&peak), "{peak}");
+}
+
+#[test]
+#[ignore = "needs FFmpeg"]
+fn a_dropped_sound_leaves_the_old_video_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = dir.path().join("video.mp4");
+    std::fs::write(&output, "the old video").unwrap();
+    let mut encoder = start(&output).unwrap();
+    encoder.write(&frame([255; 4])).unwrap();
+    let video = encoder.finish(&CONTINUE).unwrap();
+    let mut writer = video.add_sound(&Ffmpeg::find().unwrap()).unwrap();
+    writer.write(&[[0.0; 2]; 1600]).unwrap();
+    assert_eq!(files(dir.path()).len(), 3);
+    drop(writer);
     assert_eq!(files(dir.path()), ["video.mp4"]);
     assert_eq!(std::fs::read_to_string(&output).unwrap(), "the old video");
 }

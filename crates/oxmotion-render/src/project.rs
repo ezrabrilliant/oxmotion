@@ -2,8 +2,10 @@ use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use oxmotion_core::{CompositionInfo, FrameBuffer, LogMessage, Warning};
+use oxmotion_core::{CompositionInfo, FrameBuffer, LogMessage, Sound, Warning};
+use oxmotion_ffmpeg::Ffmpeg;
 use oxmotion_js::{JsEngine, JsError, QuickJsEngine};
+use oxmotion_media::{Mix, SoundError, Soundtrack};
 use oxmotion_scene::FontLibrary;
 
 use crate::frame::{load_fonts, render_thread};
@@ -29,6 +31,8 @@ pub struct RenderedFrame {
     /// Its number in the composition.
     pub frame: u32,
     pub pixels: Result<FrameBuffer, RenderError>,
+    /// What it plays. It is empty if the frame failed.
+    pub sounds: Vec<Sound>,
     /// What is worth telling the user, also when the frame failed.
     pub warnings: Vec<Warning>,
     /// What the frame printed with `console.log`, also when it failed.
@@ -85,6 +89,51 @@ impl Project {
             self.options.clone(),
             self.fonts.clone(),
         )
+    }
+
+    /// What a composition plays in all its frames, without drawing them. A frame that fails is
+    /// silent, except if it takes too long: that ends the work, because the others may do so too.
+    pub fn soundtrack(
+        &self,
+        composition: &str,
+        cancelled: &AtomicBool,
+    ) -> Result<Soundtrack, RenderError> {
+        let info = self.composition(composition)?;
+        let mut track = Soundtrack::new(info.fps);
+        crate::on_render_thread(|| {
+            let mut renderer = self.renderer()?;
+            for frame in 0..info.duration_in_frames {
+                if cancelled.load(Ordering::Relaxed) {
+                    return Err(RenderError::Cancelled);
+                }
+                match renderer.sounds(composition, frame) {
+                    Ok(sounds) => track.push(sounds),
+                    Err(RenderError::Js(error @ (JsError::Stopped | JsError::Timeout { .. }))) => {
+                        return Err(RenderError::Js(error));
+                    }
+                    Err(_) => track.push(Vec::new()),
+                }
+                // Nobody reads them, and there can be a lot.
+                renderer.take_logs();
+            }
+            Ok(track)
+        })
+    }
+
+    /// Finds out whether a sound can be played, without decoding all of it.
+    pub(crate) fn check_sound(&self, ffmpeg: &Ffmpeg, sound: &Sound) -> Result<(), SoundError> {
+        self.options.sounds.check(ffmpeg, &self.root, sound)
+    }
+
+    /// Decodes what a soundtrack plays, and starts to mix it.
+    pub fn mix(
+        &self,
+        ffmpeg: &Ffmpeg,
+        track: Soundtrack,
+        cancelled: &AtomicBool,
+    ) -> Result<Mix, RenderError> {
+        let sounds = &self.options.sounds;
+        Ok(sounds.mix(ffmpeg, &self.root, track, cancelled)?)
     }
 
     /// Renders `frames` on several threads, and calls `each` on this thread with every
@@ -158,14 +207,16 @@ impl Project {
             };
             let pixels =
                 loaded.and_then(|renderer| renderer.render(composition, frame, &mut warnings));
+            let (sounds, logs) = match &mut renderer {
+                Some(renderer) => (renderer.take_sounds(), renderer.take_logs()),
+                None => Default::default(),
+            };
             RenderedFrame {
                 frame,
                 pixels,
+                sounds,
                 warnings,
-                logs: renderer
-                    .as_mut()
-                    .map(FrameRenderer::take_logs)
-                    .unwrap_or_default(),
+                logs,
             }
         });
     }
