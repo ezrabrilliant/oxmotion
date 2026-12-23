@@ -98,21 +98,10 @@ fn filters(channels: u16, range: &Range<u64>) -> String {
 /// What went wrong with a file.
 fn problem(error: ProcessError, path: &str) -> SoundProblem {
     let path = path.to_string();
-    match error {
-        ProcessError::Failed { messages, .. } if messages.contains("matches no streams") => {
-            SoundProblem::Silent { path }
-        }
-        ProcessError::Failed { messages, .. } => {
-            // The first line says what is wrong, and the others what doesn't work because of it.
-            let first = messages.lines().next().unwrap_or("ffmpeg failed");
-            // `[in#0 @ 000001b43fb85840] Error opening input: …`
-            let text = first.split_once("] ").map_or(first, |(_, text)| text);
-            SoundProblem::Broken {
-                path,
-                message: text.to_string(),
-            }
-        }
-        error => SoundProblem::Ffmpeg(error),
+    match error.reason().map(str::to_string) {
+        Some(_) if error.is_no_stream() => SoundProblem::Silent { path },
+        Some(message) => SoundProblem::Broken { path, message },
+        None => SoundProblem::Ffmpeg(error),
     }
 }
 

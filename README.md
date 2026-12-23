@@ -92,6 +92,15 @@ Music and other sounds are elements too. They play while they are there, so a `<
 
 `trimBefore` and `trimAfter` play only a part of a file, `playbackRate` changes the speed but not the pitch, and `loop` starts it again. Any file works that FFmpeg can read, also the sound of a video.
 
+Videos work the same way, and take a style like images do:
+
+```tsx
+<Video src={staticFile("clip.mp4")} style={{ width: 960, borderRadius: 24 }} />
+<Video src={staticFile("background.webm")} loop muted style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+```
+
+They play their sound too, unless they are `muted`. After its end, a video keeps showing its last picture. A video can have any frame rate, WebM and MOV files can be transparent, and HDR videos, as phones record them, become normal ones. GIFs are videos as well.
+
 The preview draws on the GPU if there is one. With `--gpu`, the other two commands do too: `oxmotion render Intro --gpu`. That can pay off for heavy frames with many blurs and shadows. Simple videos are as fast or faster without it, because there FFmpeg or your own code takes most of the time. `--gpu` needs a graphics card or a built-in GPU, with a driver for DirectX 12 or Vulkan on Windows, for Vulkan on Linux, or for Metal on macOS. Virtual machines, containers and servers often have none; there, leave `--gpu` out.
 
 `console.log` prints to the messages of the preview, and to the terminal when you render, with the frame and the line in your code: `[log] src/Intro.tsx:8:3: frame 12: 0.8`.
@@ -113,9 +122,9 @@ The preview draws on the GPU if there is one. With `--gpu`, the other two comman
 
 ## Planned for v0.1
 
-Today: `useCurrentFrame`, `interpolate`, `interpolateColors`, `spring`, `random`, `noise2D`, `measureText` and `fitText`; `<Sequence>`, `<Series>` and `<Loop>`; `<Fill>`, `<Box>`, `<Text>`, `<Img>`, `<Svg>`, `<Path>` and `<Audio>`; flexbox, gradients, shadows, transforms, clip paths, blur and blend modes; the preview; and MP4 export on the CPU or the GPU.
+Today: `useCurrentFrame`, `interpolate`, `interpolateColors`, `spring`, `random`, `noise2D`, `measureText` and `fitText`; `<Sequence>`, `<Series>` and `<Loop>`; `<Fill>`, `<Box>`, `<Text>`, `<Img>`, `<Svg>`, `<Path>`, `<Audio>` and `<Video>`; flexbox, gradients, shadows, transforms, clip paths, blur and blend modes; the preview; and MP4 export on the CPU or the GPU.
 
-- `<Video>`
+- Packages from npm
 
 ## License
 

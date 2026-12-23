@@ -36,6 +36,7 @@ fn sound(src: &str) -> Sound {
         rate: 1.0,
         is_loop: false,
         volume: 1.0,
+        is_of_video: false,
         source: None,
     }
 }
@@ -243,4 +244,88 @@ fn the_first_of_several_problems_is_reported() {
     let mix = Sounds::default().mix(&ffmpeg, dir.path(), track, &AtomicBool::new(false));
     let error = mix.err().unwrap().to_string();
     assert!(error.contains("z.wav"), "{error}");
+}
+
+/// A beep at second 1 of 3, with pictures for so many seconds.
+fn make_video(folder: &Path, name: &str, seconds: u32) {
+    let color = format!("color=red:s=64x64:r=30:d={seconds}");
+    let beep = beep("stereo");
+    let inputs = ["-f", "lavfi", "-i", &color, "-f", "lavfi", "-i", &beep];
+    make(folder, name, &inputs);
+}
+
+#[test]
+#[ignore = "needs FFmpeg"]
+fn the_loop_of_a_video_is_as_long_as_its_pictures() {
+    let dir = tempfile::tempdir().unwrap();
+    make_video(dir.path(), "short.mp4", 2);
+    make_video(dir.path(), "long.mp4", 4);
+    let sounds = Sounds::default();
+    let looped = |src: &str, start: f64, end: Option<f64>| {
+        let video = Sound {
+            is_of_video: true,
+            is_loop: true,
+            start,
+            end,
+            ..sound(src)
+        };
+        play(dir.path(), &sounds, &video, 9).unwrap()
+    };
+    let all = looped("short.mp4", 0.0, None);
+    assert_beeps(&all, &[1000.0, 3000.0, 5000.0, 7000.0], 1.0, "short");
+    let all = looped("long.mp4", 0.0, None);
+    assert_beeps(&all, &[1000.0, 5000.0], 1.0, "long");
+    let part = looped("long.mp4", 0.5, Some(3.5));
+    assert_beeps(&part, &[500.0, 3500.0, 6500.0], 1.0, "a part");
+    let part = looped("long.mp4", 0.5, Some(9.0));
+    assert_beeps(&part, &[500.0, 4000.0, 7500.0], 1.0, "to the end");
+    // The sound alone has its own length.
+    let sound = Sound {
+        is_loop: true,
+        ..sound("long.mp4")
+    };
+    let samples = play(dir.path(), &sounds, &sound, 9).unwrap();
+    assert_beeps(&samples, &[1000.0, 4000.0, 7000.0], 1.0, "a sound");
+}
+
+#[test]
+#[ignore = "needs FFmpeg"]
+fn videos_do_not_need_a_sound() {
+    let dir = tempfile::tempdir().unwrap();
+    let color = ["-f", "lavfi", "-i", "color=red:s=64x64:d=1"];
+    make(dir.path(), "silent.mp4", &color);
+    make_video(dir.path(), "beep.mp4", 1);
+    let video = |src: &str, start: f64| Sound {
+        is_of_video: true,
+        start,
+        ..sound(src)
+    };
+    let sounds = Sounds::default();
+    let ffmpeg = Ffmpeg::find().unwrap();
+    let silent = video("silent.mp4", 0.0);
+    sounds.check(&ffmpeg, dir.path(), &silent).unwrap();
+    let mix = |frame: Vec<Sound>| {
+        let mut track = Soundtrack::new(FPS);
+        track.push(frame);
+        let cancelled = AtomicBool::new(false);
+        sounds.mix(&ffmpeg, dir.path(), track, &cancelled)
+    };
+    assert!(mix(vec![silent.clone()]).unwrap().is_empty());
+    assert!(
+        !mix(vec![silent.clone(), video("beep.mp4", 0.0)])
+            .unwrap()
+            .is_empty()
+    );
+    // A sound that is over earlier than the pictures is nothing to warn about.
+    let mut over = mix(vec![video("beep.mp4", 5.0)]).unwrap();
+    assert_eq!(over.next_frame().unwrap().unwrap()[0], [0.0; 2]);
+    assert!(over.warnings(0).is_empty());
+    // An <Audio> with the same file needs one.
+    let error = mix(vec![silent, sound("silent.mp4")]).err().unwrap();
+    assert_eq!(
+        error.to_string(),
+        "<Audio>: there is no sound in silent.mp4"
+    );
+    let error = mix(vec![video("none.mp4", 0.0)]).err().unwrap();
+    assert_eq!(error.to_string(), "<Video>: none.mp4 doesn't exist");
 }

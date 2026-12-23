@@ -18,6 +18,7 @@ pub enum ElementKind {
     Path,
     Img,
     Svg,
+    Video,
 }
 
 impl ElementKind {
@@ -30,7 +31,7 @@ impl ElementKind {
     pub fn is_picture(self) -> bool {
         matches!(
             self,
-            ElementKind::Path | ElementKind::Img | ElementKind::Svg
+            ElementKind::Path | ElementKind::Img | ElementKind::Svg | ElementKind::Video
         )
     }
 }

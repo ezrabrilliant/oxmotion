@@ -15,7 +15,11 @@ pub fn style_declarations() -> String {
         ("BoxStyle", "`<Fill>` and `<Box>`", ElementKind::Box),
         ("TextStyle", "`<Text>`", ElementKind::Text),
         ("SpanStyle", "`<Span>`", ElementKind::Span),
-        ("PictureStyle", "`<Img>` and `<Path>`", ElementKind::Path),
+        (
+            "PictureStyle",
+            "`<Img>`, `<Video>` and `<Path>`",
+            ElementKind::Path,
+        ),
         ("SvgStyle", "`<Svg>`", ElementKind::Svg),
     ] {
         let _ = writeln!(

@@ -12,7 +12,7 @@ use eframe::egui::ColorImage;
 use oxmotion_render::{
     CompositionInfo, Console, Driver, Ffmpeg, FrameBuffer, FrameRenderer, Gpu, JsError,
     LoadOptions, LogMessage, Pictures, Project, RasterError, Recording, RenderError, RenderOptions,
-    Sounds, Warning, WarningLog, render_thread,
+    Sounds, Videos, Warning, WarningLog, render_thread,
 };
 
 use crate::frames::{Frames, Picture, later, until};
@@ -370,6 +370,7 @@ impl Shared {
         // Those whose files stay the same are kept when the project is loaded again.
         let pictures = Pictures::default();
         let sounds = Sounds::default();
+        let videos = Videos::default();
         let mut retries = 0;
         loop {
             let mut state = self.lock();
@@ -400,6 +401,7 @@ impl Shared {
                     gpu,
                     pictures: pictures.clone(),
                     sounds: sounds.clone(),
+                    videos: videos.clone(),
                     ..RenderOptions::default()
                 };
                 Project::load(&self.source.root, &self.source.entry, options).map_err(|error| {
@@ -482,6 +484,9 @@ impl Shared {
                 };
                 let mixed = job.project.mix(ffmpeg, track, &job.is_over);
                 let mut mixed = mixed.map_err(|error| error.to_string())?;
+                if mixed.is_empty() {
+                    return Ok(None);
+                }
                 let recording = mixed.record(&job.is_over);
                 warnings = mixed.warnings(0);
                 recording.map_err(|error| error.to_string())

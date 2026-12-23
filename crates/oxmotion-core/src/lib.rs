@@ -14,6 +14,7 @@ mod log;
 mod path;
 mod sound;
 mod tree;
+mod video;
 
 pub use composition::CompositionInfo;
 pub use dash::{Dashed, Lengths, dashed};
@@ -33,3 +34,4 @@ pub use log::{LogLevel, LogMessage};
 pub use path::{FillRule, Path};
 pub use sound::{SAMPLE_RATE, Sound};
 pub use tree::{ElementKind, ElementTree, FrameOutput, Node, StyleValue, TreeError, Warning};
+pub use video::{Moment, VideoPicture};

@@ -8,7 +8,7 @@ use oxmotion_core::{Color, Drawing, Image};
 
 use crate::AssetError;
 use crate::cache::{Cache, Content};
-use crate::decode::decode;
+use crate::decode::{GIF, VIDEO, decode};
 use crate::svg::Svg;
 
 /// The memory for images: about 8 photos of 12 megapixels, and 32 if a video needs that many
@@ -26,6 +26,9 @@ pub enum PictureError {
 
     #[error("{path} is {name}; only PNG, JPEG and WebP images can be used")]
     Format { path: String, name: &'static str },
+
+    #[error("{path} is {name}; use <Video> instead of <Img>")]
+    IsVideo { path: String, name: &'static str },
 
     #[error("{path} is an SVG drawing; use <Svg> instead of <Img>")]
     IsSvg { path: String },
@@ -98,7 +101,12 @@ impl Pictures {
 
 impl Content for Image {
     fn read(path: &str, file: Vec<u8>) -> Result<Self, PictureError> {
-        decode(path, &file)
+        decode(path, &file).map_err(|error| match error {
+            PictureError::Format { path, name } if matches!(name, GIF | VIDEO) => {
+                PictureError::IsVideo { path, name }
+            }
+            error => error,
+        })
     }
 
     fn bytes(&self) -> usize {
@@ -136,6 +144,22 @@ mod tests {
         });
         assert!(found.iter().all(|image| Arc::ptr_eq(image, &found[0])));
         assert_eq!(first_pixel(&found[0]), [1, 2, 3, 255]);
+    }
+
+    #[test]
+    fn a_video_is_no_image() {
+        let dir = tempfile::tempdir().unwrap();
+        let files: [(&str, &[u8]); 3] = [
+            ("a GIF file", b"GIF89a"),
+            ("a video", b"\0\0\0\x20ftypisom"),
+            ("a video", b"\x1a\x45\xdf\xa3"),
+        ];
+        for (name, file) in files {
+            fs::write(dir.path().join("a"), file).unwrap();
+            let error = Pictures::default().image(dir.path(), "a").unwrap_err();
+            let expected = format!("a is {name}; use <Video> instead of <Img>");
+            assert_eq!(error.to_string(), expected);
+        }
     }
 
     #[test]

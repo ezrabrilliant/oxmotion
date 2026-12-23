@@ -173,6 +173,7 @@ fn a_sound_can_be_made_by_hand() {
         rate: 1.0,
         is_loop: false,
         volume: 1.0,
+        is_of_video: false,
         source: None,
     };
     let mut track = oxmotion_render::Soundtrack::new(30.0);

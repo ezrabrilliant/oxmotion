@@ -59,11 +59,12 @@ impl ClipRange {
     fn new(sound: &Sound, part: Part) -> Self {
         let decoded = |seconds: f64| samples(seconds).saturating_sub(part.start);
         let start = decoded(sound.start);
-        // Not all of a long file is decoded. Then the clip is over before it gets there.
-        let end = sound
-            .end
-            .map_or(u64::MAX, decoded)
-            .min(part.decoded.length());
+        let mut end = sound.end.map_or(u64::MAX, decoded);
+        // Not all of a long file is decoded. Then the clip is over before it gets there. The
+        // loop of a video is as long as its pictures, with silence if the sound is shorter.
+        if !(sound.is_loop && sound.is_of_video) {
+            end = end.min(part.decoded.length());
+        }
         ClipRange {
             range: start..end.max(start),
             is_loop: sound.is_loop,
@@ -162,6 +163,11 @@ impl Mix {
         }
     }
 
+    /// Whether there is nothing to play, because it was all of videos without a sound.
+    pub fn is_empty(&self) -> bool {
+        self.voices.is_empty()
+    }
+
     /// The samples of the next frame, from -1 to 1, or `None` after the last one.
     pub fn next_frame(&mut self) -> Result<Option<&[[f32; 2]]>, SoundError> {
         let frame = self.frame;
@@ -185,10 +191,7 @@ impl Mix {
             }
             let is_there = voice
                 .read(start, &mut self.own)
-                .map_err(|error| SoundError {
-                    location: clip.sound.source.clone(),
-                    problem: SoundProblem::Storage(error),
-                })?;
+                .map_err(|error| SoundError::new(&clip.sound, error.into()))?;
             if !is_there {
                 continue;
             }
@@ -223,6 +226,7 @@ impl Mix {
     pub fn record(&mut self, cancelled: &AtomicBool) -> Result<Option<Recording>, SoundError> {
         let storage = |error| SoundError {
             location: None,
+            is_of_video: false,
             problem: SoundProblem::Storage(error),
         };
         let mut recording = Recording::new().map_err(storage)?;
@@ -240,7 +244,9 @@ impl Mix {
     pub fn warnings(&self, first_frame: u32) -> Vec<Warning> {
         let mut warnings = Vec::new();
         for (clip, voice) in self.track.clips().iter().zip(&self.voices) {
-            if clip.sound.start > 0.0 && voice.range.start_is_after_the_end() {
+            // The sound of a video can end before its pictures.
+            let has_to_sound = clip.sound.start > 0.0 && !clip.sound.is_of_video;
+            if has_to_sound && voice.range.start_is_after_the_end() {
                 let src = &clip.sound.src;
                 warnings.push(Warning {
                     message: format!(
@@ -309,6 +315,7 @@ mod tests {
             rate: 1.0,
             is_loop: false,
             volume: 1.0,
+            is_of_video: false,
             source: None,
         }
     }

@@ -1,6 +1,6 @@
 // The "oxmotion" module: everything a video imports.
 import type { NativeElement, OxElement } from "./element.ts";
-import type { ImgProps, PathProps, SvgProps } from "./pictures.ts";
+import type { ImgProps, PathProps, SvgProps, VideoProps } from "./pictures.ts";
 // This module has only types and doesn't exist here: Rust writes its declarations from the
 // table of style properties (`style_declarations` in oxmotion-scene).
 import type { BoxStyle, SpanStyle, TextStyle } from "./style.ts";
@@ -27,6 +27,11 @@ export const Span: NativeElement<SpanStyle> = native("Span");
 export const Img: (props: ImgProps) => OxElement = picture("Img");
 /** A drawing from an SVG file, which is sharp at any size. */
 export const Svg: (props: SvgProps) => OxElement = picture("Svg");
+/**
+ * A video file, with its sound. It starts with its `<Sequence>`: put it into one to start it
+ * later. After its end, its last picture stays.
+ */
+export const Video: (props: VideoProps) => OxElement = picture("Video");
 /** A shape or line from an SVG path. */
 export const Path: (props: PathProps) => OxElement = picture("Path");
 
@@ -46,7 +51,7 @@ export { loadFont, staticFile } from "./fonts.ts";
 // Types, for props and helpers of your own.
 export type { Node } from "./element.ts";
 export type { BoxStyle, PictureStyle, SpanStyle, SvgStyle, TextStyle } from "./style.ts";
-export type { ImgProps, PathProps, SvgProps } from "./pictures.ts";
+export type { ImgProps, PathProps, SvgProps, VideoProps } from "./pictures.ts";
 export type { AudioProps } from "./audio.ts";
 export type { CompositionProps } from "./registry.ts";
 export type { VideoConfig } from "./expand.ts";

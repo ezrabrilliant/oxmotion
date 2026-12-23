@@ -261,11 +261,11 @@ fn unknown_property(name: &str) -> String {
 
 /// Why a property does nothing on this kind of element, if so.
 fn misplaced(applies_to: AppliesTo, kind: ElementKind) -> Option<&'static str> {
-    use ElementKind::{Box, Fill, Img, Path, Span, Svg, Text};
+    use ElementKind::{Box, Fill, Img, Path, Span, Svg, Text, Video};
     match (applies_to, kind) {
-        (AppliesTo::Boxes, Fill | Box | Text | Path | Img | Svg)
+        (AppliesTo::Boxes, Fill | Box | Text | Path | Img | Svg | Video)
         | (AppliesTo::Containers, Fill | Box)
-        | (AppliesTo::Pictures, Path | Img | Svg)
+        | (AppliesTo::Pictures, Path | Img | Svg | Video)
         | (AppliesTo::Paragraphs, Text)
         | (AppliesTo::Characters, Text | Span)
         | (AppliesTo::Colored, Text | Span | Svg) => None,
@@ -274,15 +274,22 @@ fn misplaced(applies_to: AppliesTo, kind: ElementKind) -> Option<&'static str> {
         }
         (AppliesTo::Paragraphs, Span) => Some("set it on the <Text> around the <Span>"),
         (AppliesTo::Containers, Text) => Some("a <Text> has no child boxes to arrange"),
-        (AppliesTo::Containers, Path | Img | Svg) => Some("a picture has no children to arrange"),
+        (AppliesTo::Containers, Path | Img | Svg | Video) => {
+            Some("a picture has no children to arrange")
+        }
         (AppliesTo::Paragraphs | AppliesTo::Characters | AppliesTo::Colored, Path) => {
             Some("a <Path> has no text, and its colours are the props fill and stroke")
         }
         (AppliesTo::Paragraphs | AppliesTo::Characters | AppliesTo::Colored, Img) => {
             Some("an <Img> has no text")
         }
+        (AppliesTo::Paragraphs | AppliesTo::Characters | AppliesTo::Colored, Video) => {
+            Some("a <Video> has no text")
+        }
         (AppliesTo::Paragraphs | AppliesTo::Characters, Svg) => Some("an <Svg> has no text"),
-        (AppliesTo::Pictures, Fill | Box | Text) => Some("only <Img>, <Svg> and <Path> have one"),
+        (AppliesTo::Pictures, Fill | Box | Text) => {
+            Some("only <Img>, <Svg>, <Video> and <Path> have one")
+        }
         (AppliesTo::Colored, _) => {
             Some("set it on the <Text> or <Svg>; it isn't inherited from boxes")
         }

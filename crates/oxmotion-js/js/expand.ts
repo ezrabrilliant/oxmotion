@@ -16,7 +16,8 @@ import {
   type Source,
   type Warning,
 } from "./element.ts";
-import { Audio, AUDIO_PROPS, soundOf, type Sound } from "./audio.ts";
+import { Audio } from "./audio.ts";
+import { CLIP_PROPS, clipOf, type Clip, type Sound } from "./clip.ts";
 import { PICTURES } from "./pictures.ts";
 import { Composition, getComposition, type Registered } from "./registry.ts";
 import { installRandom } from "./random.ts";
@@ -40,7 +41,7 @@ type FlatNode = {
   text?: string;
   source?: Location;
 };
-type NativeKind = "Fill" | "Box" | "Text" | "Span" | "Img" | "Svg" | "Path";
+type NativeKind = "Fill" | "Box" | "Text" | "Span" | "Img" | "Svg" | "Path" | "Video";
 type ParentKind = "root" | NativeKind;
 
 type FrameState = {
@@ -155,7 +156,7 @@ function expand(node: unknown, parent: number | null, parentKind: ParentKind, ow
   } else if (type === Series) {
     expandSeries(node, parent, parentKind);
   } else if (type === Audio) {
-    emitSound(node);
+    emitAudio(node);
   } else if (type === SeriesSequence) {
     throw new Error(`<Series.Sequence> must be directly inside <Series>${at(source)}`);
   } else if (type === Composition) {
@@ -178,6 +179,7 @@ const OTHER_NAMES: ReadonlyMap<string, string> = new Map([
   ["path", "<Path>"],
   ["span", "<Span>"],
   ["svg", "<Path> for a shape and <Svg> for a file"],
+  ["video", "<Video>"],
 ]);
 
 /** Records where an error was first seen: the innermost component it passed through. */
@@ -338,19 +340,31 @@ function emitNative(element: OxElement, parent: number | null, parentKind: Paren
     return;
   }
   s.warnings.push(...unknownProps(`<${kind}>`, props, ["style", ...pictureProps], source));
+  if (kind === "Video") {
+    const { src, start, end, elapsed, isLoop } = emitSound(element, kind);
+    node.props = { src, start, ...(end === undefined ? {} : { end }), elapsed, ...(isLoop ? { loop: 1 } : {}) };
+    return;
+  }
   const own = pictureProps.filter((name) => name in props).map((name): [string, unknown] => [name, joined(props[name])]);
   const values = normalizeValues(Object.fromEntries(own), `<${kind}> `, "prop.", source);
   if (Object.keys(values).length > 0) node.props = values;
 }
 
 /** An <Audio>, which can be anywhere, also in a <Text>: it takes no space. */
-function emitSound(element: OxElement): void {
+function emitAudio(element: OxElement): void {
   const s = current as FrameState;
-  const { props, source } = element;
-  s.warnings.push(...unknownProps("<Audio>", props, AUDIO_PROPS, source));
+  s.warnings.push(...unknownProps("<Audio>", element.props, CLIP_PROPS, element.source));
+  emitSound(element, "Audio");
+}
+
+/** Adds what an <Audio> or <Video> plays, and returns which part of its file is on. */
+function emitSound(element: OxElement, kind: "Audio" | "Video"): Clip {
+  const s = current as FrameState;
+  const { source } = element;
   const hint = (message: string) => s.warnings.push({ ...warning(message, source), group: "volume", hint: true });
-  const sound = soundOf(element, useCurrentFrame(), s.composition.fps, hint);
+  const { clip, sound } = clipOf(element, kind, useCurrentFrame(), s.composition.fps, hint);
   if (sound !== null) s.sounds.push(source ? { ...sound, source: location(source) } : sound);
+  return clip;
 }
 
 /** A list of numbers as CSS and SVG write it. Any other value stays what it is. */

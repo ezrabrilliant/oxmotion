@@ -7,8 +7,8 @@ mod path;
 use std::sync::Arc;
 
 use oxmotion_core::{
-    Color, DisplayItem, Drawing, ElementKind, ElementTree, Image, Node, Point, Rect, RoundedRect,
-    Transform, Warning,
+    Color, DisplayItem, Drawing, ElementKind, ElementTree, Image, Moment, Node, Point, Rect,
+    RoundedRect, StyleValue, Transform, VideoPicture, Warning,
 };
 use taffy::{MaybeMath, MaybeResolve, ResolveOrZero, Size, SizingMode};
 
@@ -39,6 +39,9 @@ pub trait PictureFiles {
 
     /// The drawing in the SVG file `src`, with this `currentColor`.
     fn drawing(&self, src: &str, color: Color) -> Result<Arc<Drawing>, String>;
+
+    /// What the video file `src` shows at a moment.
+    fn video(&self, src: &str, moment: &Moment) -> Result<VideoPicture, String>;
 }
 
 /// What one picture element draws.
@@ -92,6 +95,11 @@ impl PictureReader {
                     let drawing = self.file(&props, |files, src| files.drawing(src, color))?;
                     Some(drawing::picture(drawing, &mut props))
                 }
+                ElementKind::Video => {
+                    let moment = props.moment();
+                    let video = self.file(&props, |files, src| files.video(src, &moment))?;
+                    Some(image::video(video, &mut props))
+                }
                 _ => None,
             })
         };
@@ -111,6 +119,7 @@ impl PictureReader {
             (None, _) => {
                 let example = match props.node.kind {
                     ElementKind::Svg => "name.svg",
+                    ElementKind::Video => "name.mp4",
                     _ => "name.png",
                 };
                 Err(format!(
@@ -192,7 +201,14 @@ impl Picture {
         };
         match &self.content {
             Content::Path(path) => path.draw(&transform.then_inner(&place), items),
-            Content::Image(image) => image::draw(image, place, area, *transform, items),
+            Content::Image(image) => {
+                // From the pixels of the image, which are wider than high in some videos.
+                let pixel = Transform::scale(
+                    f64::from(self.size.width) / f64::from(image.width()),
+                    f64::from(self.size.height) / f64::from(image.height()),
+                );
+                image::draw(image, place.then_inner(&pixel), area, *transform, items);
+            }
             Content::Drawing(drawing) => drawing::draw(drawing, place, area, transform, items),
         }
     }
@@ -274,6 +290,20 @@ impl<'a> Props<'a> {
         Some(self.node.props.get(name)?.css_text())
     }
 
+    /// Which moment of its file a `<Video>` shows.
+    fn moment(&self) -> Moment {
+        let number = |name| match self.node.props.get(name) {
+            Some(StyleValue::Number(number)) => Some(*number),
+            _ => None,
+        };
+        Moment {
+            start: number("start").unwrap_or(0.0),
+            end: number("end"),
+            elapsed: number("elapsed").unwrap_or(0.0),
+            is_loop: number("loop").is_some(),
+        }
+    }
+
     /// The prop that `value` reads, or `None` if it isn't set or can't be read.
     fn read<T>(
         &mut self,
@@ -345,6 +375,19 @@ mod tests {
                 problems: vec!["contains text, which isn't drawn".to_string()],
             }))
         }
+
+        /// A picture of 20×20 pixels that are twice as wide as high.
+        fn video(&self, src: &str, moment: &Moment) -> Result<VideoPicture, String> {
+            if src != "a.mp4" {
+                return Err(format!("{src} doesn't exist"));
+            }
+            Ok(VideoPicture {
+                image: Arc::new(Image::new(src, 20, 20, vec![255; 20 * 20 * 4])),
+                width: 40,
+                height: 20,
+                problem: (moment.start > 0.0).then(|| format!("shows {moment:?}")),
+            })
+        }
     }
 
     /// The display list of an `<Img>` with this JSON inside of its node, in the corner of a
@@ -369,6 +412,69 @@ mod tests {
     /// Like `image`, for the image that exists and a style without its braces.
     fn styled(style: &str) -> String {
         image(&format!(r#""props":{{"src":"a.png"}},"style":{{{style}}}"#)).unwrap()
+    }
+
+    /// The display list and the warnings of a `<Video>`, as `image` does it.
+    fn video(node: &str) -> Result<(String, Vec<String>), String> {
+        let nodes = format!(
+            r#"[
+                {{"kind":"Box","parent":null,"style":{{"alignItems":"flex-start"}}}},
+                {{"kind":"Video","parent":0,{node}}}
+            ]"#
+        );
+        let mut warnings = Vec::new();
+        let scene = SceneBuilder::new(test_fonts())
+            .with_files(Files)
+            .build(&tree(&nodes), 200, 100, &mut warnings)
+            .map_err(|error| error.to_string())?;
+        let text = scene.to_text();
+        let items = text.strip_prefix("frame 200x100\n").unwrap().to_string();
+        Ok((items, warnings.into_iter().map(|w| w.message).collect()))
+    }
+
+    #[test]
+    fn a_video_shows_its_whole_picture_with_the_right_shape() {
+        let styled = |style: &str| {
+            let node = format!(r#""props":{{"src":"a.mp4"}},"style":{{{style}}}"#);
+            let (items, warnings) = video(&node).unwrap();
+            assert_eq!(warnings, [""; 0], "{style}");
+            items
+        };
+        assert_eq!(
+            styled(""),
+            "fill 0 0 40x20  image(\"a.mp4\" 20x20 matrix(2 0 0 1 0 0))\n"
+        );
+        // Bars at the top and the bottom, unlike an image, which is stretched.
+        assert_eq!(
+            styled(r#""width":80,"height":80"#),
+            "fill 0 20 80x40  image(\"a.mp4\" 20x20 matrix(4 0 0 2 0 20))\n"
+        );
+        assert_eq!(
+            styled(r#""width":80,"height":80,"objectFit":"cover""#),
+            "fill 0 0 80x80  image(\"a.mp4\" 20x20 matrix(8 0 0 4 -40 0))\n"
+        );
+        assert_eq!(
+            styled(r#""width":80,"height":80,"objectFit":"fill","borderRadius":8"#),
+            "fill 0 0 80x80 r=8  image(\"a.mp4\" 20x20 matrix(4 0 0 4 0 0))\n"
+        );
+    }
+
+    #[test]
+    fn a_video_gets_its_moment_and_says_what_is_wrong() {
+        let (_, warnings) =
+            video(r#""props":{"src":"a.mp4","start":1.5,"end":4,"elapsed":2.25,"loop":1}"#)
+                .unwrap();
+        let moment = "Moment { start: 1.5, end: Some(4.0), elapsed: 2.25, is_loop: true }";
+        assert_eq!(warnings, [format!("<Video> src: shows {moment}")]);
+        let (_, warnings) = video(r#""props":{"src":"a.mp4","start":1}"#).unwrap();
+        let moment = "Moment { start: 1.0, end: None, elapsed: 0.0, is_loop: false }";
+        assert_eq!(warnings, [format!("<Video> src: shows {moment}")]);
+        let error = |node| video(node).unwrap_err();
+        assert_eq!(
+            error(r#""props":{"src":"b.mp4"}"#),
+            "<Video>: b.mp4 doesn't exist"
+        );
+        assert!(error(r#""props":{}"#).contains("name.mp4"));
     }
 
     #[test]

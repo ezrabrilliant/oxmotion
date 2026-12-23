@@ -1,5 +1,6 @@
 // Elements that are pictures. Rust draws them from their props, and they have no children.
 
+import { CLIP_PROPS, type ClipProps } from "./clip.ts";
 // Written by Rust, like the other styles (see index.ts).
 import type { PictureStyle, SvgStyle } from "./style.ts";
 
@@ -14,6 +15,12 @@ export type SvgProps = {
   src: string;
   /** Its `color` is the colour of everything that the file draws in `currentColor`. */
   style?: SvgStyle;
+};
+
+export type VideoProps = ClipProps & {
+  /** A file with moving pictures, such as an MP4, MOV, WebM or GIF: `staticFile("clip.mp4")`. */
+  src: string;
+  style?: PictureStyle;
 };
 
 export type PathProps = {
@@ -77,4 +84,5 @@ export const PICTURES: ReadonlyMap<string, readonly string[]> = new Map([
   ["Img", Object.keys(IMG)],
   ["Svg", Object.keys(SVG)],
   ["Path", Object.keys(PATH)],
+  ["Video", CLIP_PROPS],
 ]);

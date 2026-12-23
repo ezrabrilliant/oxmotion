@@ -230,7 +230,7 @@ These are native elements, not HTML.
 | `<Svg>` | An SVG file, parsed with `usvg` and converted to display-list paths |
 | `<Path>` | An inline vector path (`d`, `fill`, `stroke`, `strokeWidth`, `strokeDasharray`, `strokeDashoffset` for draw-on effects) |
 | `<Audio>` | Audio clip: `src`, `volume` (a number or `(f) => number`), `trimBefore`, `trimAfter`, `playbackRate` (constant), `muted`, `loop` |
-| `<Video>` | Video clip: same timing props as `<Audio>`, plus style props for layout |
+| `<Video>` | Video clip: the props of `<Audio>`, plus the style of an image |
 | `<Sequence>`, `<Series>`, `<Loop>` | Timing (section 3.4) |
 
 ### 4.5 Helpers
@@ -453,7 +453,7 @@ worker's parley context points to the shared font data.
 muted) in the frame's tree says what it plays:
 
 ```
-Sound { src, start, end, elapsed, rate, loop, volume, source }
+Sound { src, start, end, elapsed, rate, loop, volume, is_of_video, source }
 ```
 
 - `start` and `end` are the part of the file, and `elapsed` says how much of it has played, all
@@ -500,25 +500,38 @@ clock of the picture.
 
 ### 8.4 Video (`<Video>`)
 
-Each source file gets **one decoder shared by all workers**. It is a long-running FFmpeg
-process that decodes forwards into a ring buffer:
+A `<Video>` says for each frame which moment of its file is on. FFmpeg decodes, and all threads
+share what it decoded:
 
 ```
-clip.mp4 ─▶ ffmpeg: -ss start · fps=<comp fps> · scale ≤ comp size · rgba
-              │ decodes forwards
-              ▼
-         ring buffer [f40 f41 f42 … f56]  ◀── W1 wants f42, W5 wants f47 …
+frame 42 ─▶ clip.mp4 at 1.400 s ─▶ [… 1.335 1.368 1.401 1.435 …]  pictures with their own times
+                                                ▲
+clip.mp4 ─▶ ffmpeg -ss 0.4 (yuv420p, native frame rate) ─┘ decodes a bit ahead
 ```
 
-- FFmpeg converts the source to the composition's fps, so a 24 fps clip in a 30 fps video
-  maps one frame to one frame. `trimBefore` sets the starting point, and a constant
-  `playbackRate` is applied with `setpts`.
-- The ring holds at least as many frames as the render window. Because of the window rule
-  (7.1), all workers' requests fall inside it. A request outside the ring restarts the
-  decoder with `-ss` (a seek).
-- In the preview, playback is sequential and fast. Scrubbing triggers seeks, whose cost
-  depends on the clip's keyframe spacing.
-- The audio of a `<Video>` goes through the audio pipeline in 8.3.
+- **The pictures keep the times of the file.** The last one that has begun by then shows, with
+  1 ms of tolerance. Nothing is converted to the composition's fps, so files with a changing
+  frame rate, any `playbackRate` and any composition work the same way.
+- A **run** is one FFmpeg that decodes from some place on. All threads take their pictures from
+  it. It stays 12 pictures (at most 128 MB) ahead of the latest request, and then waits; after 5
+  seconds without one it ends. A request that is more than 3 seconds ahead, or before what is
+  there, starts another run a second earlier than needed. If a file can only start decoding
+  further back, the next try begins 10 times as far back.
+- **`-copyts` with `showinfo`** gives the time, size and pixel shape of each picture. The times
+  are the same wherever a run begins, except in MPEG program streams, which are always decoded
+  from their start.
+- Pictures are kept as YUV. FFmpeg delivers them twice as fast as RGBA, with 3 instead of 8
+  bytes for 2 pixels. Rust converts them when a frame draws them. 256 MB of them are kept, and up to
+  2 GB if they were forgotten too early.
+- **Colours are those that Chrome shows.** Files without colour tags count as BT.601 below 720
+  rows and as BT.709 otherwise. P3, BT.2020, PAL and NTSC primaries are converted. HDR (PQ and
+  HLG) is decoded with 10 bits and tone-mapped: 203 nits become half the light of white, and a
+  curve brings the rest up to 1000 nits below it.
+- A video without `loop` keeps its last picture after its end or `trimAfter`. The rounds of a
+  loop are as long as the pictures, also for the sound, which is cut or gets silence.
+- VP8 and VP9 with alpha are decoded by libvpx, because FFmpeg's own decoders drop the alpha.
+- The audio of a `<Video>` goes through the audio pipeline in 8.3. A file without sound is no
+  error.
 
 ---
 

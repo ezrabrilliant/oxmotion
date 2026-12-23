@@ -154,7 +154,9 @@ impl Project {
             if !track.clips().is_empty() {
                 report(Event::Sound);
                 let mut mix = self.mix(ffmpeg, track, cancelled)?;
-                finished = add_sound(finished, ffmpeg, &mut mix, cancelled)?;
+                if !mix.is_empty() {
+                    finished = add_sound(finished, ffmpeg, &mut mix, cancelled)?;
+                }
                 warnings.add(mix.warnings(first_frame));
                 check(warnings)?;
             }

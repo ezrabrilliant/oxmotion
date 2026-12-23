@@ -45,6 +45,7 @@ fn a_sound_starts_with_its_sequence() {
             rate: 1.0,
             is_loop: false,
             volume: 1.0,
+            is_of_video: false,
             source: Some(source),
         }
     );

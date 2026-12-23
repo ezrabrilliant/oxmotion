@@ -90,6 +90,7 @@ mod tests {
             rate: 1.0,
             is_loop: false,
             volume: 1.0,
+            is_of_video: false,
             source: None,
         }
     }

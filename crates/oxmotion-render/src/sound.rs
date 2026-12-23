@@ -19,7 +19,8 @@ use crate::{Project, RenderError};
 pub(crate) struct SoundChecker {
     is_over: Arc<AtomicBool>,
     files: Sender<Sound>,
-    sent: HashSet<String>,
+    /// Their names, and whether they are of a `<Video>`, which may have no sound.
+    sent: HashSet<(String, bool)>,
     problems: Receiver<SoundError>,
 }
 
@@ -61,8 +62,7 @@ impl SoundChecker {
     /// Starts to check the files that are new, and returns the problem of an earlier one.
     pub(crate) fn check(&mut self, sounds: &[Sound]) -> Result<(), SoundError> {
         for sound in sounds {
-            if !self.sent.contains(&sound.src) {
-                self.sent.insert(sound.src.clone());
+            if self.sent.insert((sound.src.clone(), sound.is_of_video)) {
                 // Fails if there was a problem, which comes now.
                 let _ = self.files.send(sound.clone());
             }

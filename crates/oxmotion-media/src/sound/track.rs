@@ -71,7 +71,12 @@ impl Clip {
     }
 
     fn goes_on(&self, sound: &Sound, fps: f64) -> bool {
-        let part = |sound: &Sound| (sound.start, sound.end, sound.rate, sound.is_loop);
+        let part = |sound: &Sound| {
+            let Sound {
+                start, end, rate, ..
+            } = *sound;
+            (start, end, rate, sound.is_loop, sound.is_of_video)
+        };
         let elapsed = self.elapsed(self.volumes.len(), fps);
         self.sound.src == sound.src
             && part(&self.sound) == part(sound)
@@ -161,6 +166,21 @@ impl Soundtrack {
         &self.clips
     }
 
+    pub(super) fn clips_mut(&mut self) -> &mut [Clip] {
+        &mut self.clips
+    }
+
+    /// Leaves out some clips. No more frames can be added then.
+    pub(super) fn retain(&mut self, is_kept: impl Fn(&Clip) -> bool) {
+        self.jumping = self.jumping.filter(|&clip| is_kept(&self.clips[clip]));
+        if let Some(jumping) = &mut self.jumping {
+            let before = self.clips[..*jumping].iter();
+            *jumping = before.filter(|clip| is_kept(clip)).count();
+        }
+        self.clips.retain(is_kept);
+        self.playing.clear();
+    }
+
     pub fn fps(&self) -> f64 {
         self.fps
     }
@@ -193,6 +213,7 @@ mod tests {
             rate: 1.0,
             is_loop: false,
             volume: 1.0,
+            is_of_video: false,
             source: None,
         }
     }

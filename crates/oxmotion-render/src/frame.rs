@@ -6,10 +6,10 @@ use std::sync::Arc;
 
 use oxmotion_core::{
     Color, CompositionInfo, DisplayList, Drawing, ElementTree, FontRegistration, FrameBuffer,
-    Image, LogMessage, Sound, StyleValue, Warning,
+    Image, LogMessage, Moment, Sound, StyleValue, VideoPicture, Warning,
 };
 use oxmotion_js::{Console, JsEngine, JsError, LoadOptions, QuickJsEngine, TextMeasurer};
-use oxmotion_media::{Pictures, SoundError, Sounds, find_sound};
+use oxmotion_media::{Pictures, SoundError, Sounds, Videos, find_sound};
 use oxmotion_raster::{CpuRasterizer, Gpu, GpuRasterizer, Rasterizer};
 use oxmotion_scene::{FontLibrary, PictureFiles, SceneBuilder};
 
@@ -33,6 +33,8 @@ pub struct RenderOptions {
     pub pictures: Pictures,
     /// The same for decoded sounds.
     pub sounds: Sounds,
+    /// The same for the pictures of videos.
+    pub videos: Videos,
 }
 
 impl Default for RenderOptions {
@@ -44,7 +46,16 @@ impl Default for RenderOptions {
             raster_threads: 0,
             pictures: Pictures::default(),
             sounds: Sounds::default(),
+            videos: Videos::default(),
         }
+    }
+}
+
+impl RenderOptions {
+    /// Looks at each picture and video again before it is used the next time.
+    pub(crate) fn recheck(&self) {
+        self.pictures.recheck();
+        self.videos.recheck();
     }
 }
 
@@ -69,7 +80,7 @@ impl FrameRenderer {
     /// Loads the project at `root`, whose compositions are registered in `entry` (such as
     /// `src/index.tsx`), and its fonts.
     pub fn load(root: &Path, entry: &str, options: RenderOptions) -> Result<Self, RenderError> {
-        options.pictures.recheck();
+        options.recheck();
         let console = options.js.console.clone();
         let rasterizer = rasterizer(&options);
         let engine = QuickJsEngine::load(root, entry, options.js)?;
@@ -77,6 +88,7 @@ impl FrameRenderer {
         let files = Files {
             root: root.to_path_buf(),
             pictures: options.pictures,
+            videos: options.videos,
         };
         Ok(Self::new(engine, console, fonts, files, rasterizer))
     }
@@ -100,6 +112,7 @@ impl FrameRenderer {
         let files = Files {
             root: root.to_path_buf(),
             pictures: options.pictures,
+            videos: options.videos,
         };
         Ok(Self::new(engine, console, fonts, files, rasterizer))
     }
@@ -201,7 +214,8 @@ impl FrameRenderer {
     /// Whether FFmpeg can read the file is only known once the video is written.
     fn find_sounds(&mut self, sounds: &[Sound]) -> Result<(), SoundError> {
         for sound in sounds {
-            if !self.found.contains(&sound.src) {
+            // The pictures of a video are needed anyway.
+            if !sound.is_of_video && !self.found.contains(&sound.src) {
                 find_sound(&self.root, sound)?;
                 self.found.insert(sound.src.clone());
             }
@@ -241,6 +255,7 @@ impl TextMeasurer for Measurer {
 struct Files {
     root: PathBuf,
     pictures: Pictures,
+    videos: Videos,
 }
 
 impl PictureFiles for Files {
@@ -252,6 +267,11 @@ impl PictureFiles for Files {
     fn drawing(&self, src: &str, color: Color) -> Result<Arc<Drawing>, String> {
         let drawing = self.pictures.drawing(&self.root, src, color);
         drawing.map_err(|error| error.to_string())
+    }
+
+    fn video(&self, src: &str, moment: &Moment) -> Result<VideoPicture, String> {
+        let picture = self.videos.picture(&self.root, src, moment);
+        picture.map_err(|error| error.to_string())
     }
 }
 

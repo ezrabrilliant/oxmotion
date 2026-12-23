@@ -16,6 +16,7 @@ import {
   Span,
   Svg,
   Text,
+  Video,
   fitText,
   interpolate,
   interpolateColors,
@@ -33,6 +34,7 @@ import {
   type PathProps,
   type SvgProps,
   type TextStyle,
+  type VideoProps,
 } from "oxmotion";
 // @ts-expect-error only a part of oxmotion, which the engine doesn't import
 import { bezier } from "oxmotion/easing";
@@ -54,6 +56,7 @@ const Arrow = (props: Omit<PathProps, "d">) => <Path d="M0 0H9" {...props} />;
 const Round = ({ src }: ImgProps) => <Img src={src} style={{ borderRadius: "50%", objectFit: "cover" }} />;
 const Icon = ({ src, style }: SvgProps) => <Svg src={src} style={{ width: 24, ...style }} />;
 const Music = (props: Omit<AudioProps, "src">) => <Audio src={staticFile("a.mp3")} loop {...props} />;
+const Clip = ({ src, ...props }: VideoProps) => <Video src={src} muted {...props} />;
 const steps = [0, 1] as const;
 const heading: TextStyle = { fontWeight: 800, letterSpacing: "-0.02em" };
 const Late = async () => <Dot />;
@@ -91,6 +94,9 @@ export const right = [
   <Box style={{ ...measureText(3), left: measureText("a", heading).width }} />,
   fitText("a", undefined, { width: 900 }).toFixed(1),
   <Audio src={staticFile("a.mp3")} />,
+  <Video src={staticFile("a.mp4")} />,
+  <Video src="a.mp4" loop trimBefore={3} volume={(frame) => frame / 30} style={{ width: 90, objectFit: "cover", borderRadius: 9 }} />,
+  <Clip src="a.webm" playbackRate={0.5} style={{ opacity: 0.5 }} />,
   <Audio src="a.mp3" trimBefore={3} trimAfter={9} playbackRate={2} volume={0.5} muted={false} />,
   <Text>a<Music volume={(frame) => interpolate(frame, [0, 9], [0, 1])} /></Text>,
 ];
@@ -175,6 +181,14 @@ export const wrong = [
   <Audio src="a.mp3" volume={(frame) => `${frame}%`} />,
   // @ts-expect-error a sound has no children
   <Audio src="a.mp3"><Dot /></Audio>,
+  // @ts-expect-error no file
+  <Video style={{ width: 90 }} />,
+  // @ts-expect-error a video has no text
+  <Video src="a.mp4" style={{ fontSize: 90 }} />,
+  // @ts-expect-error it plays without being told
+  <Video src="a.mp4" autoPlay />,
+  // @ts-expect-error a video has no children
+  <Video src="a.mp4"><Dot /></Video>,
   // @ts-expect-error no outline
   <Path fill="red" />,
   // @ts-expect-error a picture has no children

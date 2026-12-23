@@ -59,6 +59,10 @@ pub(crate) fn decode(path: &str, file: &[u8]) -> Result<Image, PictureError> {
     Ok(Image::new(path, width, height, image.into_raw()))
 }
 
+/// The names of files that a `<Video>` can show.
+pub(crate) const GIF: &str = "a GIF file";
+pub(crate) const VIDEO: &str = "a video";
+
 /// The name of a file that `format` can't recognize.
 pub(crate) const UNKNOWN: &str = "of an unknown kind";
 
@@ -69,12 +73,13 @@ pub(crate) fn format(path: &str, file: &[u8]) -> Result<ImageFormat, PictureErro
         Some(format @ (ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::WebP)) => {
             return Ok(format);
         }
-        Some(ImageFormat::Gif) => "a GIF file",
+        Some(ImageFormat::Gif) => GIF,
         Some(ImageFormat::Avif) => "an AVIF file",
         Some(ImageFormat::Bmp) => "a BMP file",
         Some(ImageFormat::Tiff) => "a TIFF file",
         Some(ImageFormat::Ico) => "an ICO file",
         _ if is_heic(file) => "a HEIC file",
+        _ if is_video(file) => VIDEO,
         _ if is_svg(file) => {
             return Err(PictureError::IsSvg {
                 path: path.to_string(),
@@ -93,6 +98,11 @@ pub(crate) fn format(path: &str, file: &[u8]) -> Result<ImageFormat, PictureErro
 fn is_heic(file: &[u8]) -> bool {
     let brands: [&[u8]; 4] = [b"heic", b"heix", b"hevc", b"mif1"];
     file.get(4..8) == Some(b"ftyp") && brands.contains(&file.get(8..12).unwrap_or_default())
+}
+
+/// Whether it is an MP4, MOV, WebM or MKV file.
+fn is_video(file: &[u8]) -> bool {
+    file.get(4..8) == Some(b"ftyp") || file.starts_with(&[0x1a, 0x45, 0xdf, 0xa3])
 }
 
 pub(crate) fn is_svg(file: &[u8]) -> bool {
@@ -210,6 +220,10 @@ mod tests {
         assert_eq!(
             error(b"\0\0\0\x18ftypheic\0\0\0\0mif1heic"),
             "public/a.png is a HEIC file; only PNG, JPEG and WebP images can be used"
+        );
+        assert_eq!(
+            error(b"\0\0\0\x20ftypisom\0\0\x02\0isomiso2"),
+            "public/a.png is a video; only PNG, JPEG and WebP images can be used"
         );
         assert_eq!(
             error(b""),

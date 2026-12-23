@@ -1,13 +1,13 @@
-//! `<Img>`: an image file.
+//! `<Img>`: an image file, and `<Video>`: a picture of a video file.
 
 use std::sync::Arc;
 
 use oxmotion_core::{
-    DisplayItem, Image, ImagePaint, Layer, Paint, Rect, RoundedRect, Shape, Transform,
+    DisplayItem, Image, ImagePaint, Layer, Paint, Rect, RoundedRect, Shape, Transform, VideoPicture,
 };
 use taffy::Size;
 
-use super::{Content, Fit, Picture};
+use super::{Content, Fit, Picture, Props};
 
 /// How far apart edges can be that belong together, in pixels.
 const ROUNDING: f64 = 1e-6;
@@ -20,6 +20,21 @@ pub(super) fn picture(image: Arc<Image>) -> Picture {
         },
         fit: Some(Fit::Fill),
         content: Content::Image(image),
+    }
+}
+
+pub(super) fn video(video: VideoPicture, props: &mut Props<'_>) -> Picture {
+    if let Some(problem) = &video.problem {
+        props.warn("src", problem);
+    }
+    Picture {
+        size: Size {
+            width: video.width as f32,
+            height: video.height as f32,
+        },
+        // As in browsers, where only an image is stretched.
+        fit: Some(Fit::Contain),
+        content: Content::Image(video.image),
     }
 }
 

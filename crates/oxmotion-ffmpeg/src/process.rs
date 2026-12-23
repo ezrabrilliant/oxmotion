@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 use std::ffi::{OsStr, OsString};
 use std::io::{self, BufRead, BufReader};
 use std::path::Path;
-use std::process::{ChildStdin, ChildStdout, Command, ExitStatus, Stdio};
+use std::process::{ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -38,6 +38,24 @@ pub enum ProcessError {
     },
 }
 
+impl ProcessError {
+    /// What FFmpeg said first, which is what went wrong. The rest is what doesn't work because
+    /// of it.
+    pub fn reason(&self) -> Option<&str> {
+        let ProcessError::Failed { messages, .. } = self else {
+            return None;
+        };
+        let first = messages.lines().next().unwrap_or("ffmpeg failed");
+        // `[in#0 @ 000001b43fb85840] Error opening input: …`
+        Some(first.split_once("] ").map_or(first, |(_, text)| text))
+    }
+
+    /// Whether the file has no stream of the kind that `-map` asks for.
+    pub fn is_no_stream(&self) -> bool {
+        matches!(self, ProcessError::Failed { messages, .. } if messages.contains("matches no streams"))
+    }
+}
+
 /// An FFmpeg that runs. Dropping it stops it.
 pub struct Process {
     child: Box<dyn ChildWrapper>,
@@ -53,9 +71,46 @@ impl Ffmpeg {
         stdin: Stdio,
         stdout: Stdio,
     ) -> Result<Process, ProcessError> {
+        self.run("error", arguments, stdin, stdout, last_lines)
+    }
+
+    /// Like `start`, but FFmpeg also says what it does, and `each` gets every line of that. It
+    /// runs on a thread of its own.
+    pub fn start_talking<A: AsRef<OsStr>>(
+        &self,
+        arguments: impl IntoIterator<Item = A>,
+        stdin: Stdio,
+        stdout: Stdio,
+        mut each: impl FnMut(&str) + Send + 'static,
+    ) -> Result<Process, ProcessError> {
+        // With their level, errors can be told from the rest. `repeat` keeps FFmpeg from
+        // counting lines that are the same.
+        self.run(
+            "repeat+level+info",
+            arguments,
+            stdin,
+            stdout,
+            move |output| {
+                let errors = lines(output).filter_map(|line| {
+                    each(&line);
+                    error(&line)
+                });
+                last(errors)
+            },
+        )
+    }
+
+    fn run<A: AsRef<OsStr>>(
+        &self,
+        level: &str,
+        arguments: impl IntoIterator<Item = A>,
+        stdin: Stdio,
+        stdout: Stdio,
+        read: impl FnOnce(BufReader<ChildStderr>) -> VecDeque<String> + Send + 'static,
+    ) -> Result<Process, ProcessError> {
         let mut command = self.command();
         command
-            .args(["-hide_banner", "-loglevel", "error"])
+            .args(["-hide_banner", "-nostats", "-loglevel", level])
             .args(arguments)
             .stdin(stdin)
             .stdout(stdout)
@@ -64,7 +119,7 @@ impl Ffmpeg {
         let messages = child
             .stderr()
             .take()
-            .map(|stderr| std::thread::spawn(move || last_lines(BufReader::new(stderr))));
+            .map(|stderr| std::thread::spawn(move || read(BufReader::new(stderr))));
         Ok(Process { child, messages })
     }
 }
@@ -122,16 +177,31 @@ pub fn file_argument(path: &Path) -> OsString {
     argument
 }
 
+fn lines(output: impl BufRead) -> impl Iterator<Item = String> {
+    let lines = output.split(b'\n').map_while(Result::ok);
+    lines.map(|line| String::from_utf8_lossy(&line).trim_end().to_string())
+}
+
 fn last_lines(output: impl BufRead) -> VecDeque<String> {
+    last(lines(output))
+}
+
+fn last(lines: impl Iterator<Item = String>) -> VecDeque<String> {
     let mut last = VecDeque::with_capacity(LAST_LINES);
-    for line in output.split(b'\n').map_while(Result::ok) {
+    for line in lines {
         if last.len() == LAST_LINES {
             last.pop_front();
         }
-        let line = String::from_utf8_lossy(&line);
-        last.push_back(line.trim_end().to_string());
+        last.push_back(line);
     }
     last
+}
+
+/// A line that has its level, as it would be without that, if it is an error.
+fn error(line: &str) -> Option<String> {
+    let levels = ["[error] ", "[fatal] ", "[panic] "];
+    let level = levels.into_iter().find(|level| line.contains(level))?;
+    Some(line.replacen(level, "", 1))
 }
 
 /// Starts FFmpeg. On Windows, `ffmpeg.exe` may be a small program that only starts the real
@@ -149,6 +219,17 @@ fn spawn(command: Command) -> io::Result<Box<dyn ChildWrapper>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn errors_are_told_from_the_rest() {
+        let context = "[in#0 @ 000001b43fb85840] ";
+        assert_eq!(
+            error(&format!("{context}[error] Error opening input")),
+            Some(format!("{context}Error opening input"))
+        );
+        assert_eq!(error("[fatal] Stream map").as_deref(), Some("Stream map"));
+        assert_eq!(error("[info]   Duration: 00:00:03.00"), None);
+    }
 
     #[test]
     fn only_the_last_lines_are_kept() {
