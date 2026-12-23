@@ -7,8 +7,12 @@ use oxc_resolver::{ResolveError, ResolveOptions, Resolver};
 /// loads CommonJS. `browser` and `node` aren't here, because oxmotion is neither.
 const CONDITIONS: [&str; 2] = ["module", "import"];
 
-/// What a CommonJS package offers.
-const COMMONJS_CONDITIONS: [&str; 2] = ["require", "node"];
+/// What packages offer that oxmotion can't use, and how to say so.
+const OTHERS: [(&[&str], &str); 3] = [
+    (&["require", "node"], ONLY_COMMONJS),
+    (&["browser"], "only works in a browser"),
+    (&["types"], "only has types; write `import type`"),
+];
 
 /// Tried in this order for imports without one, as bundlers do.
 const EXTENSIONS: [&str; 6] = [".mjs", ".js", ".ts", ".jsx", ".tsx", ".json"];
@@ -109,16 +113,19 @@ impl Packages {
                 }
             }
             ResolveError::PackagePathNotExported { subpath, .. } => {
-                let options = self
-                    .resolver
-                    .options()
-                    .clone()
-                    .with_condition_names(&COMMONJS_CONDITIONS);
-                let commonjs = self.resolver.clone_with_options(options);
-                if commonjs.resolve(folder, specifier).is_ok() {
-                    format!("the package {name} {ONLY_COMMONJS}")
-                } else {
-                    format!("the package {name} doesn't export \"{subpath}\"")
+                let offers = |conditions: &[&str]| {
+                    let options = self.resolver.options().clone();
+                    let options = options.with_condition_names(conditions);
+                    let resolver = self.resolver.clone_with_options(options);
+                    resolver.resolve(folder, specifier).is_ok()
+                };
+                let other = OTHERS.iter().find(|(conditions, _)| offers(conditions));
+                match other {
+                    Some((_, what)) => format!("the package {name} {what}"),
+                    None if subpath == "." => {
+                        format!("the package {name} only has parts, such as \"{name}/…\"")
+                    }
+                    None => format!("the package {name} doesn't export \"{subpath}\""),
                 }
             }
             other => other.to_string(),
@@ -149,6 +156,16 @@ pub(crate) fn package_name(specifier: &str) -> &str {
 pub(crate) fn package_of(id: &str) -> Option<&str> {
     let (_, inside) = id.rsplit_once("node_modules/")?;
     Some(package_name(inside))
+}
+
+/// The folder of that package, or an empty text.
+pub(crate) fn package_folder(id: &str) -> &str {
+    let name = package_of(id).unwrap_or_default();
+    let before = id.rfind("node_modules/").unwrap_or_default();
+    match name {
+        "" => "",
+        _ => &id[..before + "node_modules/".len() + name.len()],
+    }
 }
 
 /// The path without links. Windows gives it as `\\?\C:\project`, which is left out, because
@@ -217,5 +234,10 @@ mod tests {
         let nested = "node_modules/.pnpm/a@1.0.0/node_modules/@b/c/index.js";
         assert_eq!(package_of(nested), Some("@b/c"));
         assert_eq!(package_of("../ui/src/index.ts"), None);
+        assert_eq!(
+            package_folder(nested),
+            "node_modules/.pnpm/a@1.0.0/node_modules/@b/c"
+        );
+        assert_eq!(package_folder("../ui/src/index.ts"), "");
     }
 }

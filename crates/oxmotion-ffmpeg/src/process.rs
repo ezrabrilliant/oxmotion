@@ -160,6 +160,14 @@ impl Process {
             messages: lines.join("\n"),
         })
     }
+
+    /// Waits like `wait`, and returns the last lines that FFmpeg has printed. That can be errors
+    /// although it could do its work.
+    pub fn errors(mut self) -> Result<Vec<String>, ProcessError> {
+        self.wait(None)?;
+        let messages = self.messages.take().and_then(|thread| thread.join().ok());
+        Ok(messages.unwrap_or_default().into())
+    }
 }
 
 impl Drop for Process {

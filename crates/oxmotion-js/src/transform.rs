@@ -2,12 +2,15 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use oxc::allocator::Allocator;
+use oxc::ast::AstKind;
 use oxc::codegen::{Codegen, CodegenOptions};
 use oxc::diagnostics::OxcDiagnostic;
 use oxc::parser::Parser;
 use oxc::semantic::SemanticBuilder;
-use oxc::span::SourceType;
-use oxc::syntax::module_record::{ExportImportName, ImportImportName};
+use oxc::span::{GetSpan, SourceType, Span};
+use oxc::syntax::module_record::{
+    ExportExportName, ExportImportName, ImportImportName, ModuleRecord,
+};
 use oxc::transformer::{JsxOptions, JsxRuntime, TransformOptions, Transformer};
 use oxc::transformer_plugins::{ReplaceGlobalDefines, ReplaceGlobalDefinesConfig};
 use oxc_sourcemap::SourceMap;
@@ -51,6 +54,7 @@ pub fn transform(module_id: &str, source: &str) -> Result<Transformed, JsError> 
         specifier: module_id.to_string(),
         importer: module_id.to_string(),
         reason: NO_SCRIPT.to_string(),
+        imported_by: Vec::new(),
     })?;
     let allocator = Allocator::default();
     let parsed = Parser::new(&allocator, source, source_type).parse();
@@ -110,50 +114,139 @@ pub fn transform(module_id: &str, source: &str) -> Result<Transformed, JsError> 
     })
 }
 
-/// Where a module imports or exports `name` from another one, which `is_from` recognizes by
-/// what stands in the import. The error says that it isn't there.
-pub(crate) fn missing_export(
-    module_id: &str,
-    source: &str,
-    name: &str,
-    is_from: impl Fn(&str) -> bool,
-) -> Option<JsError> {
-    let source_type = source_type(module_id)?;
+/// An import, or an export from another module, that names what it takes.
+pub(crate) struct NamedImport {
+    /// What stands in the code for the other module.
+    pub specifier: String,
+    /// The name in the other module.
+    pub name: String,
+    pub location: SourceLocation,
+}
+
+/// What a module takes from others by name.
+pub(crate) fn named_imports(module_id: &str, source: &str) -> Vec<NamedImport> {
     let allocator = Allocator::default();
-    let record = Parser::new(&allocator, source, source_type)
-        .parse()
-        .module_record;
+    let Some(record) = module_record(&allocator, module_id, source) else {
+        return Vec::new();
+    };
     let imports = record.import_entries.iter().filter_map(|import| {
-        let (imported, span) = match &import.import_name {
-            ImportImportName::Name(name) => (name.name.as_str(), name.span),
-            ImportImportName::Default(span) => ("default", *span),
+        let (name, span) = match &import.import_name {
+            ImportImportName::Name(name) => (name.name, name.span),
+            ImportImportName::Default(span) => ("default".into(), *span),
             _ => return None,
         };
-        (!import.is_type).then_some((&import.module_request, imported, span))
+        (!import.is_type).then_some((import.module_request.name, name, span))
     });
     let exports = record.indirect_export_entries.iter().filter_map(|export| {
         let ExportImportName::Name(name) = &export.import_name else {
             return None;
         };
         let module = export.module_request.as_ref()?;
-        (!export.is_type).then_some((module, name.name.as_str(), name.span))
+        (!export.is_type).then_some((module.name, name.name, name.span))
     });
-    let (module, _, span) = imports
-        .chain(exports)
-        .find(|(module, imported, _)| *imported == name && is_from(&module.name))?;
-    let mut message = match name {
-        "default" => format!("\"{}\" has no default export", module.name),
-        _ => format!("\"{}\" has no export \"{name}\"", module.name),
-    };
-    if source_type.is_typescript() && name != "default" {
-        message += "; if it is a type, write `type` in front of it";
+    let named = imports.chain(exports);
+    let named = named.map(|(specifier, name, span)| NamedImport {
+        specifier: specifier.to_string(),
+        name: name.to_string(),
+        location: location_at(module_id, source, span.start as usize),
+    });
+    named.collect()
+}
+
+/// What a module exports.
+pub(crate) struct Exports {
+    pub names: Vec<String>,
+    /// The other modules that it exports everything of.
+    pub all_of: Vec<String>,
+}
+
+pub(crate) fn exports(module_id: &str, source: &str) -> Exports {
+    let allocator = Allocator::default();
+    let record = module_record(&allocator, module_id, source);
+    let record = record.as_ref();
+    let named = record.into_iter().flat_map(|record| {
+        let (local, indirect) = (
+            &record.local_export_entries,
+            &record.indirect_export_entries,
+        );
+        local.iter().chain(indirect.iter())
+    });
+    let names = named.filter_map(|export| match &export.export_name {
+        ExportExportName::Name(name) => Some(name.name.to_string()),
+        ExportExportName::Default(_) => Some("default".to_string()),
+        ExportExportName::Null => None,
+    });
+    let stars = record
+        .into_iter()
+        .flat_map(|r| r.star_export_entries.iter());
+    let all_of = stars.filter_map(|export| Some(export.module_request.as_ref()?.name.to_string()));
+    Exports {
+        names: names.collect(),
+        all_of: all_of.collect(),
     }
-    let location = location_at(module_id, source, span.start as usize);
-    Some(JsError::Syntax {
-        code_frame: code_frame(source, location.line, location.column),
-        message,
-        location,
-    })
+}
+
+/// Where a module imports another one.
+pub(crate) fn import_location(module_id: &str, source: &str, specifier: &str) -> SourceLocation {
+    let allocator = Allocator::default();
+    let record = module_record(&allocator, module_id, source);
+    let offset = record.and_then(|record| {
+        let fixed = record.requested_modules.get(specifier);
+        let fixed = fixed.and_then(|requests| Some(requests.first()?.statement_span));
+        // Its text is an expression, so it is the one with the specifier in quotes.
+        let is_it = |span: &Span| {
+            let text = span.source_text(source);
+            text.trim_matches(['"', '\'', '`']) == specifier
+        };
+        let dynamic = record.dynamic_imports.iter();
+        let mut dynamic = dynamic.filter(|import| is_it(&import.module_request));
+        fixed.or_else(|| Some(dynamic.next()?.span))
+    });
+    location_at(
+        module_id,
+        source,
+        offset.map_or(0, |span| span.start as usize),
+    )
+}
+
+/// Every `await` of a module that isn't in a function, so that whoever imports it waits.
+pub(crate) fn top_level_awaits(module_id: &str, source: &str) -> Vec<SourceLocation> {
+    let allocator = Allocator::default();
+    let Some(source_type) = source_type(module_id).filter(|_| source.contains("await")) else {
+        return Vec::new();
+    };
+    let parsed = Parser::new(&allocator, source, source_type).parse();
+    let semantic = SemanticBuilder::new()
+        .with_build_nodes(true)
+        .build(&parsed.program)
+        .semantic;
+    let nodes = semantic.nodes();
+    let awaits = nodes.iter().filter(|node| match node.kind() {
+        AstKind::AwaitExpression(_) => true,
+        AstKind::ForOfStatement(statement) => statement.r#await,
+        _ => false,
+    });
+    let top_level = awaits.filter(|node| {
+        let is_function = |kind| {
+            matches!(
+                kind,
+                AstKind::Function(_) | AstKind::ArrowFunctionExpression(_)
+            )
+        };
+        !nodes.ancestor_kinds(node.id()).any(is_function)
+    });
+    top_level
+        .map(|node| location_at(module_id, source, node.kind().span().start as usize))
+        .collect()
+}
+
+fn module_record<'a>(
+    allocator: &'a Allocator,
+    module_id: &str,
+    source: &'a str,
+) -> Option<ModuleRecord<'a>> {
+    let parsed = Parser::new(allocator, source, source_type(module_id)?).parse();
+    Some(parsed.module_record)
 }
 
 fn first_error(diagnostics: &[OxcDiagnostic]) -> Option<&OxcDiagnostic> {
@@ -174,6 +267,7 @@ fn syntax_error(module_id: &str, source: &str, error: &OxcDiagnostic) -> JsError
         code_frame: code_frame(source, location.line, location.column),
         message: error.to_string(),
         location,
+        imported_by: Vec::new(),
     }
 }
 
@@ -199,6 +293,8 @@ pub(crate) fn location_at(file: &str, source: &str, offset: usize) -> SourceLoca
 ///     |          ^
 ///   3 | );
 /// ```
+///
+/// Of long lines, as minified files have them, it shows the part around the column.
 pub(crate) fn code_frame(source: &str, line: u32, column: u32) -> String {
     // `split`, unlike `lines`, keeps the empty line after a trailing newline: the end
     // of the file, where errors such as a missing `}` point.
@@ -213,9 +309,15 @@ pub(crate) fn code_frame(source: &str, line: u32, column: u32) -> String {
     let first = target.saturating_sub(2).max(1);
     let last = (target + 1).min(lines.len());
     let width = last.to_string().len();
+    let column = column as usize;
+    let hidden = match column {
+        0..FRAME_WIDTH => 0,
+        _ => column - FRAME_WIDTH / 2,
+    };
+    let column = column - hidden;
     let mut out = String::new();
     for number in first..=last {
-        let text = lines.get(number - 1).copied().unwrap_or("");
+        let text = part_of_line(lines.get(number - 1).copied().unwrap_or(""), hidden);
         let marker = if number == target { '>' } else { ' ' };
         let _ = writeln!(out, "{marker} {number:>width$} | {text}");
         if number == target {
@@ -223,13 +325,30 @@ pub(crate) fn code_frame(source: &str, line: u32, column: u32) -> String {
             let pad: String = text
                 .chars()
                 .chain(std::iter::repeat(' '))
-                .take(column.saturating_sub(1) as usize)
+                .take(column.saturating_sub(1))
                 .map(|c| if c == '\t' { '\t' } else { ' ' })
                 .collect();
             let _ = writeln!(out, "  {:>width$} | {pad}^", "");
         }
     }
     out.trim_end().to_string()
+}
+
+/// The most characters of a line that a code frame shows.
+const FRAME_WIDTH: usize = 120;
+
+/// A line without its first `hidden` characters, and no longer than `FRAME_WIDTH`. A dot in
+/// place of a character says that there is more.
+fn part_of_line(line: &str, hidden: usize) -> String {
+    let mut part: Vec<char> = line.chars().skip(hidden).take(FRAME_WIDTH + 1).collect();
+    if part.len() > FRAME_WIDTH {
+        part.truncate(FRAME_WIDTH);
+        part[FRAME_WIDTH - 1] = '…';
+    }
+    if hidden > 0 && !part.is_empty() {
+        part[0] = '…';
+    }
+    part.into_iter().collect()
 }
 
 #[cfg(test)]
@@ -273,6 +392,7 @@ mod tests {
             location,
             message,
             code_frame,
+            ..
         } = error
         else {
             panic!("expected a syntax error, got {error:?}");
@@ -310,12 +430,34 @@ mod tests {
     }
 
     #[test]
+    fn code_frames_show_a_part_of_long_lines() {
+        let line = format!("{}x{}", "a".repeat(1000), "b".repeat(1000));
+        let source = format!("short\n{line}\n{line}");
+        let frame = code_frame(&source, 2, 1001);
+        let lines: Vec<&str> = frame.lines().collect();
+        let shown = format!("…{}x{}…", "a".repeat(58), "b".repeat(59));
+        assert_eq!(lines[0], "  1 | ");
+        assert_eq!(lines[1], format!("> 2 | {shown}"));
+        assert_eq!(lines[2], format!("    | {}^", " ".repeat(59)));
+        assert_eq!(lines[3], format!("  3 | {shown}"));
+        // Without a reason to cut the start, only the end is left out.
+        let frame = code_frame(&line, 1, 3);
+        assert_eq!(frame, format!("> 1 | {}…\n    |   ^", "a".repeat(119)));
+        let frame = code_frame(&line, 1, 2001);
+        assert_eq!(
+            frame.lines().last(),
+            Some(&*format!("    | {}^", " ".repeat(59)))
+        );
+    }
+
+    #[test]
     fn errors_at_the_end_of_the_file_get_a_caret() {
         let source = "export function A() {\n  return 1;\n";
         let JsError::Syntax {
             location,
             message,
             code_frame,
+            ..
         } = transform("src/A.tsx", source).unwrap_err()
         else {
             panic!("expected a syntax error");

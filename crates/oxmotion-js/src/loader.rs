@@ -1,5 +1,6 @@
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::io::ErrorKind;
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -9,10 +10,13 @@ use rquickjs::loader::{ImportAttributes, Loader, Resolver};
 use rquickjs::module::Declared;
 use rquickjs::{Ctx, Exception, Module};
 
-use crate::packages::{ONLY_COMMONJS, Packages, is_package_file, package_of};
+use crate::packages::{ONLY_COMMONJS, Packages, is_package_file, package_folder, package_of};
 use crate::resolve::{project_path, resolve};
-use crate::transform::{NO_SCRIPT, code_frame, missing_export, source_type, transform};
-use crate::{JsError, builtins};
+use crate::transform::{
+    NO_SCRIPT, code_frame, exports, import_location, named_imports, source_type, top_level_awaits,
+    transform,
+};
+use crate::{JsError, StackFrame, builtins};
 
 /// State shared by the QuickJS resolver and loader of one engine.
 pub(crate) struct ModuleRegistry {
@@ -20,6 +24,9 @@ pub(crate) struct ModuleRegistry {
     packages: Packages,
     /// The import that QuickJS works on, for errors in loading its module.
     current: Option<Import>,
+    /// The first import of each module, by the module's id. Its importer was imported before it,
+    /// so these always lead back to the entry file.
+    first_imports: HashMap<String, Import>,
     /// Source maps of every compiled module, by module id, for mapping stack traces.
     pub(crate) maps: HashMap<String, SourceMap<'static>>,
     /// A failed import throws a JS `Error`; the detailed `JsError` (with file, line and
@@ -35,10 +42,55 @@ pub(crate) struct ModuleRegistry {
 /// longer.
 const MAX_NAME: usize = 60;
 
+#[derive(Clone)]
 struct Import {
     specifier: String,
     importer: String,
     module_id: String,
+}
+
+/// What is wrong with an export that an import asks for.
+#[derive(Clone, Copy, PartialEq)]
+enum ExportProblem {
+    Missing,
+    Circular,
+    Ambiguous,
+}
+
+impl ExportProblem {
+    /// Reads the problem, the name of the export and that of the module from QuickJS's message.
+    fn parse(message: &str) -> Option<(Self, &str, &str)> {
+        let forms = [
+            (Self::Missing, "Could not find export '", "'"),
+            (
+                Self::Circular,
+                "circular reference when looking for export '",
+                "'",
+            ),
+            (Self::Ambiguous, "export '", "' is ambiguous"),
+        ];
+        forms.into_iter().find_map(|(problem, before, after)| {
+            let names = message.strip_prefix(before)?.strip_suffix(after)?;
+            let (name, module) = names.split_once("' in module '")?;
+            Some((problem, name, module))
+        })
+    }
+
+    fn message(self, module: &str, name: &str, is_typescript: bool) -> String {
+        match (self, name) {
+            (Self::Missing, "default") => format!("\"{module}\" has no default export"),
+            (Self::Missing, _) if is_typescript => format!(
+                "\"{module}\" has no export \"{name}\"; if it is a type, write `type` in front of it"
+            ),
+            (Self::Missing, _) => format!("\"{module}\" has no export \"{name}\""),
+            (Self::Circular, _) => {
+                format!("the export \"{name}\" of \"{module}\" only leads back to itself")
+            }
+            (Self::Ambiguous, _) => {
+                format!("\"{module}\" has more than one export \"{name}\", from different files")
+            }
+        }
+    }
 }
 
 /// The property that ties a thrown import error to its entry in `pending_errors`.
@@ -51,6 +103,7 @@ impl ModuleRegistry {
         Rc::new(RefCell::new(ModuleRegistry {
             packages: Packages::new(&root),
             current: None,
+            first_imports: HashMap::new(),
             root,
             maps: HashMap::new(),
             pending_errors: HashMap::new(),
@@ -77,12 +130,70 @@ impl ModuleRegistry {
 
     fn resolve(&mut self, importer: &str, specifier: &str) -> Result<String, JsError> {
         let module_id = resolve(&self.root, &self.packages, importer, specifier)?;
-        self.current = Some(Import {
+        let import = Import {
             specifier: specifier.to_string(),
             importer: importer.to_string(),
             module_id: module_id.clone(),
-        });
+        };
+        let first = self.first_imports.entry(module_id.clone());
+        first.or_insert_with(|| import.clone());
+        self.current = Some(import);
         Ok(module_id)
+    }
+
+    /// The imports that led from the project's own files to this one in a package, from the
+    /// last to the first. Those from one file of a package to another one of it aren't listed.
+    pub(crate) fn way_to(&self, module_id: &str) -> Vec<StackFrame> {
+        let mut way = Vec::new();
+        let mut id = module_id;
+        while is_package_file(id)
+            && let Some(import) = self.first_imports.get(id)
+        {
+            let importer = import.importer.as_str();
+            let is_inside =
+                is_package_file(importer) && package_folder(importer) == package_folder(id);
+            if !is_inside && let Ok(source) = self.read(importer) {
+                way.push(StackFrame {
+                    function: "import".to_string(),
+                    location: import_location(importer, &source, &import.specifier),
+                });
+            }
+            id = importer;
+        }
+        way
+    }
+
+    /// Adds to the error of a package's file how the project came to it.
+    fn with_way(&self, mut error: JsError) -> JsError {
+        match &mut error {
+            JsError::Syntax {
+                location,
+                imported_by,
+                ..
+            } => *imported_by = self.way_to(&location.file),
+            JsError::Import {
+                importer,
+                imported_by,
+                ..
+            } => *imported_by = self.way_to(importer),
+            _ => {}
+        }
+        error
+    }
+
+    /// The places where loading the project waits for a promise.
+    pub(crate) fn top_level_awaits(&self) -> Vec<StackFrame> {
+        let mut modules: Vec<&String> = self.maps.keys().collect();
+        modules.sort();
+        let awaits = modules.into_iter().flat_map(|id| {
+            let source = self.read(id).unwrap_or_default();
+            top_level_awaits(id, &source)
+        });
+        let frames = awaits.map(|location| StackFrame {
+            function: "await".to_string(),
+            location,
+        });
+        frames.collect()
     }
 
     /// The error of a module that can't be loaded, with the place that imports it.
@@ -100,6 +211,7 @@ impl ModuleRegistry {
             specifier: specifier.to_string(),
             importer: importer.to_string(),
             reason,
+            imported_by: Vec::new(),
         }
     }
 
@@ -115,30 +227,73 @@ impl ModuleRegistry {
                 message: reason,
             })?
         };
-        std::fs::read_to_string(&path).map_err(|error| JsError::Io {
-            path,
-            message: error.to_string(),
+        std::fs::read_to_string(&path).map_err(|error| match error.kind() {
+            ErrorKind::InvalidData => {
+                self.not_loadable(module_id, format!("{module_id} isn't text in UTF-8"))
+            }
+            _ => JsError::Io {
+                path,
+                message: error.to_string(),
+            },
         })
     }
 
-    /// The error behind QuickJS's `Could not find export 'x' in module 'y'`, which doesn't say
-    /// who imports it.
-    pub(crate) fn missing_export(&self, message: &str) -> Option<JsError> {
-        let names = message.strip_prefix("Could not find export '")?;
-        let (name, module) = names.strip_suffix('\'')?.split_once("' in module '")?;
+    /// The error behind what QuickJS says about an export that an import asks for. It doesn't
+    /// say who imports it.
+    pub(crate) fn export_error(&self, message: &str) -> Option<JsError> {
+        let (problem, name, module) = ExportProblem::parse(message)?;
         // Long names are cut.
-        let is_it = |id: &str| id == module || (module.len() >= MAX_NAME && id.starts_with(module));
+        let is_it = |id: &str, shown: &str| {
+            id == shown || (shown.len() >= MAX_NAME && id.starts_with(shown))
+        };
         let mut importers: Vec<&String> = self.maps.keys().collect();
-        importers.sort();
+        // The project's own files come first, in case that more than one fits.
+        importers.sort_by_key(|id| (is_package_file(id), *id));
         importers.into_iter().find_map(|importer| {
             if builtins::is_builtin(importer) {
                 return None;
             }
             let source = self.read(importer).ok()?;
-            missing_export(importer, &source, name, |specifier| {
-                resolve(&self.root, &self.packages, importer, specifier).is_ok_and(|id| is_it(&id))
-            })
+            let import = named_imports(importer, &source)
+                .into_iter()
+                .find(|import| {
+                    let id = resolve(&self.root, &self.packages, importer, &import.specifier);
+                    is_it(&import.name, name)
+                        && id.is_ok_and(|id| {
+                            is_it(&id, module)
+                                && (problem != ExportProblem::Missing
+                                    || !self.exports(&id, &import.name, &mut HashSet::new()))
+                        })
+                })?;
+            let is_typescript = source_type(importer).is_some_and(|t| t.is_typescript());
+            let location = import.location;
+            Some(self.with_way(JsError::Syntax {
+                code_frame: code_frame(&source, location.line, location.column),
+                message: problem.message(&import.specifier, &import.name, is_typescript),
+                location,
+                imported_by: Vec::new(),
+            }))
         })
+    }
+
+    /// Whether a module exports `name`, also if it comes from another one.
+    fn exports(&self, module_id: &str, name: &str, seen: &mut HashSet<String>) -> bool {
+        if module_id.ends_with(".json") {
+            return name == "default";
+        }
+        if !seen.insert(module_id.to_string()) {
+            return false;
+        }
+        let exports = match builtins::source(module_id) {
+            Some(source) => exports(&builtins::file_name(module_id), source),
+            None => exports(module_id, &self.read(module_id).unwrap_or_default()),
+        };
+        exports.names.iter().any(|export| export == name)
+            || name != "default"
+                && exports.all_of.iter().any(|specifier| {
+                    let id = resolve(&self.root, &self.packages, module_id, specifier);
+                    id.is_ok_and(|id| self.exports(&id, name, seen))
+                })
     }
 
     /// Reads and compiles a module to plain JS.
@@ -150,16 +305,18 @@ impl ModuleRegistry {
         }
         let text = self.read(module_id)?;
         if module_id.ends_with(".json") {
-            if let Err(e) = serde_json::from_str::<serde_json::Value>(&text) {
+            let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+            if let Err(e) = serde_json::from_str::<serde_json::Value>(text) {
                 let (line, column) = (e.line() as u32, e.column() as u32);
                 return Err(JsError::Syntax {
-                    code_frame: code_frame(&text, line, column),
+                    code_frame: code_frame(text, line, column),
                     message: format!("invalid JSON: {e}"),
                     location: SourceLocation {
                         file: module_id.to_string(),
                         line,
                         column,
                     },
+                    imported_by: Vec::new(),
                 });
             }
             let text = serde_json::Value::from(text);
@@ -203,6 +360,7 @@ impl Resolver for OxResolver {
 /// QuickJS cuts the messages they throw at 255 bytes, and the module name in such a
 /// message can't tell two failures of the same import apart.
 fn throw(ctx: &Ctx<'_>, registry: &SharedRegistry, error: JsError) -> rquickjs::Error {
+    let error = registry.borrow().with_way(error);
     let exception = match Exception::from_message(ctx.clone(), &error.to_string()) {
         Ok(exception) => exception,
         Err(e) => return e,

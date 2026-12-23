@@ -15,12 +15,17 @@ const QUIET: Duration = Duration::from_millis(50);
 /// The longest time that a change waits for others, for files that change all the time.
 const LONGEST: Duration = Duration::from_millis(500);
 
+/// How often to look whether packages were installed. They can be in any folder above the
+/// project, and some systems can only watch a folder together with everything in it.
+const LOOK: Duration = Duration::from_secs(1);
+
 /// Folders whose files don't belong to the video, next to those that start with a dot.
 const IGNORED: [&str; 3] = [PACKAGES, "out", "target"];
 
 const PACKAGES: &str = "node_modules";
 
-/// What npm, pnpm and Yarn write into `node_modules` after they changed something there.
+/// What npm, pnpm and Yarn write into `node_modules` after they changed something there. Bun
+/// writes nothing like it.
 const INSTALLED: [&str; 4] = [
     ".package-lock.json",
     ".modules.yaml",
@@ -29,7 +34,7 @@ const INSTALLED: [&str; 4] = [
 ];
 
 /// The files outside of `public` that a video can be made of.
-const SOURCES: [&str; 5] = ["tsx", "ts", "jsx", "js", "json"];
+const SOURCES: [&str; 7] = ["tsx", "ts", "mts", "jsx", "js", "mjs", "json"];
 
 /// Whether one watch can cover a folder with everything in it. inotify needs one for each
 /// folder, which are too many in `node_modules`.
@@ -62,7 +67,9 @@ impl Watcher {
             root: root.canonicalize()?,
             watcher: RecommendedWatcher::new(on_event, config)?,
             known: HashMap::new(),
+            installed: Vec::new(),
         };
+        files.installed = files.installs();
         files.watch()?;
         files.remember(root.canonicalize()?);
         let thread = std::thread::Builder::new()
@@ -90,6 +97,8 @@ struct Files {
     watcher: RecommendedWatcher,
     /// The state of each file and folder that a video can be made of.
     known: HashMap<PathBuf, FileState>,
+    /// What `installs` returned last.
+    installed: Vec<FileState>,
 }
 
 /// When a file was written last, and its size. `None` if it is gone.
@@ -115,22 +124,48 @@ impl Files {
 
     /// Watches a folder of the project, unless it is ignored.
     fn watch_folder(&mut self, path: &Path) -> notify::Result<()> {
-        let Some(name) = path.file_name().filter(|_| path.is_dir()) else {
-            return Ok(());
-        };
-        if name == PACKAGES {
-            self.watcher.watch(path, RecursiveMode::NonRecursive)
-        } else if is_ignored(name) {
-            Ok(())
-        } else {
-            self.watcher.watch(path, RecursiveMode::Recursive)
+        match path.file_name() {
+            Some(name) if path.is_dir() && !is_ignored(name) => {
+                self.watcher.watch(path, RecursiveMode::Recursive)
+            }
+            _ => Ok(()),
         }
+    }
+
+    /// What changes when packages are installed in the project's folder or one above it.
+    fn installs(&self) -> Vec<FileState> {
+        let folders = self.root.ancestors().map(|folder| folder.join(PACKAGES));
+        let states = folders.flat_map(|folder| {
+            let written: Vec<FileState> = INSTALLED
+                .iter()
+                .map(|name| state(&folder.join(name)))
+                .collect();
+            if written.iter().any(Option::is_some) {
+                written
+            } else {
+                vec![state(&folder)]
+            }
+        });
+        states.collect()
     }
 
     /// Calls `changed` once for changes that happen together.
     fn report(mut self, received: &Receiver<Message>, changed: impl Fn()) {
-        while let Ok(Message::Event(event)) = received.recv() {
-            if !self.is_change(event) {
+        let mut look = Instant::now() + LOOK;
+        loop {
+            let left = look.saturating_duration_since(Instant::now());
+            let mut is_change = match received.recv_timeout(left) {
+                Ok(Message::Event(event)) => self.is_change(event),
+                Err(RecvTimeoutError::Timeout) => false,
+                Ok(Message::Stop) | Err(RecvTimeoutError::Disconnected) => return,
+            };
+            if Instant::now() >= look {
+                let installed = self.installs();
+                is_change |= installed != self.installed;
+                self.installed = installed;
+                look = Instant::now() + LOOK;
+            }
+            if !is_change {
                 continue;
             }
             let first = Instant::now();
@@ -207,9 +242,7 @@ fn is_part_of(root: &Path, path: &Path) -> bool {
         return true;
     };
     if in_ignored(inside) {
-        return INSTALLED
-            .iter()
-            .any(|name| inside == Path::new(PACKAGES).join(name));
+        return false;
     }
     let extension = inside.extension().map(OsStr::to_ascii_lowercase);
     match extension.as_deref().and_then(OsStr::to_str) {
@@ -248,8 +281,9 @@ mod tests {
             "public/logo.svg",
             "public/fonts/Mine.ttf",
             "src/parts",
+            "src/data.mjs",
+            "src/data.mts",
             "package.json",
-            "node_modules/.package-lock.json",
             "",
         ] {
             assert!(part_of(path), "{path}");
@@ -258,7 +292,7 @@ mod tests {
             "node_modules",
             "node_modules/x",
             "node_modules/x/index.js",
-            "node_modules/x/.package-lock.json",
+            "node_modules/.package-lock.json",
             "out/Intro.mp4",
             "out",
             ".git/index",
@@ -320,11 +354,6 @@ mod tests {
             assert!(is_quiet(), "{file:?}");
         }
 
-        // When packages were installed, this file is written last.
-        fs::write(root.join("node_modules/.package-lock.json"), "{}").unwrap();
-        assert!(is_reported());
-        while !is_quiet() {}
-
         // A folder that wasn't there at the start.
         fs::create_dir(root.join("public")).unwrap();
         assert!(is_reported());
@@ -341,6 +370,36 @@ mod tests {
         drop(watcher);
         fs::write(root.join("src/index.tsx"), "e").unwrap();
         while reports.recv().is_ok() {}
+    }
+
+    #[test]
+    fn installs_are_reported_wherever_the_packages_are() {
+        let workspace = tempfile::tempdir().unwrap();
+        let root = workspace.path().join("videos/one");
+        fs::create_dir_all(root.join("src")).unwrap();
+        let (sender, reports) = channel();
+        let _watcher = Watcher::start(&root, move || sender.send(()).unwrap()).unwrap();
+        while reports.recv_timeout(Duration::from_millis(500)).is_ok() {}
+        let is_reported = || {
+            let is_reported = reports.recv_timeout(Duration::from_secs(10)).is_ok();
+            while reports.recv_timeout(2 * LOOK).is_ok() {}
+            is_reported
+        };
+
+        for folder in [root.clone(), workspace.path().to_path_buf()] {
+            let packages = folder.join("node_modules");
+            // As with Bun, there is only the package at first.
+            fs::create_dir_all(packages.join("chart")).unwrap();
+            assert!(is_reported(), "{packages:?}");
+            // A file in a package can be written without an install.
+            fs::write(packages.join("chart/index.js"), "code").unwrap();
+            assert!(reports.recv_timeout(2 * LOOK).is_err());
+            // npm writes this one last.
+            fs::write(packages.join(".package-lock.json"), "{}").unwrap();
+            assert!(is_reported(), "{packages:?}");
+            fs::write(packages.join(".package-lock.json"), "{ }").unwrap();
+            assert!(is_reported(), "{packages:?}");
+        }
     }
 
     #[test]

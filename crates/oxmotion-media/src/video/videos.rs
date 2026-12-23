@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use oxmotion_core::{Moment, SAMPLE_RATE, VideoPicture};
 use oxmotion_ffmpeg::{Ffmpeg, FfmpegError};
 
-use super::decoder::{Decoder, Info, length, probe};
+use super::decoder::{Decoder, Info, is_damaged, length, probe};
 use super::error::VideoError;
 use super::picture::Picture;
 use super::runs::{Found, Runs};
@@ -529,7 +529,7 @@ impl NewRun {
                         time,
                         duration: next_time - time,
                         is_damaged: self.info.duration.is_some_and(is_early)
-                            && decoder.is_damaged(),
+                            && is_damaged(&self.ffmpeg, file, &self.info, time),
                     };
                     // Another run may have found it before.
                     let _ = self.source.last.set(last);

@@ -3,7 +3,9 @@
 
 mod common;
 
-use common::{ENTRY, fixture, load, project};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use common::{ENTRY, fixture, load, load_with, project};
 use oxmotion_core::FrameOutput;
 use oxmotion_js::{JsEngine, LoadOptions, QuickJsEngine};
 
@@ -37,7 +39,7 @@ fn math_random_is_seeded_from_the_frame_number() {
 fn math_random_comes_with_a_hint_on_every_frame() {
     let dir = project(&[("src/index.tsx", ENTRY), ("src/Main.tsx", RANDOM_TEXT)]);
     let mut engine = load(dir.path()).unwrap();
-    let hint = "Math.random() is seeded from the frame number, so it returns the same values for the same frame on every render";
+    let hint = "Math.random() returns other values in each frame, but the same ones in each render. For values that stay, use random(seed)";
 
     // Not only on the first one: a frame's output must not depend on which frames the
     // same engine rendered before.
@@ -121,4 +123,62 @@ fn engines_on_different_threads_render_identical_frames() {
     for thread in threads {
         assert_eq!(thread.join().unwrap(), here);
     }
+}
+
+#[test]
+fn a_replaced_math_random_is_only_replaced_in_its_frame() {
+    // Some generators with a seed have a mode that replaces it for everyone.
+    let main = r#"import { Text, useCurrentFrame } from "oxmotion";
+export const Main = () => {
+  if (useCurrentFrame() === 0) Math.random = () => 0.5;
+  return <Text>{Math.random()}</Text>;
+};
+"#;
+    let dir = project(&[("src/index.tsx", ENTRY), ("src/Main.tsx", main)]);
+    let mut first = load(dir.path()).unwrap();
+    let mut second = load(dir.path()).unwrap();
+    assert_eq!(random_text(&mut first, 0), "0.5");
+    assert_eq!(random_text(&mut first, 1), random_text(&mut second, 1));
+    assert_ne!(random_text(&mut first, 1), "0.5");
+}
+
+#[test]
+fn the_clock_stands_still() {
+    let main = r#"import { Text } from "oxmotion";
+const loaded = [Date.now(), performance.now()];
+class Day extends Date {
+  double() { return this.getTime() * 2; }
+}
+export const Main = () => {
+  for (let i = 0; i < 1e5; i++);
+  const now = new Date();
+  const copy = new now.constructor(5);
+  const day = new Day();
+  return (
+    <Text>
+      {JSON.stringify([
+        loaded, Date.now(), +now, performance.now(), performance.timeOrigin, Date() === String(now),
+        now instanceof Date, copy instanceof Date, +copy, day instanceof Day, day.double(),
+        new Date(2020, 0, 2).getDate(), Date.UTC(1970, 0, 2), Date.parse("1970-01-01T00:00:01Z"),
+        Date.name, new Date("2020-02-03T00:00:00Z").toISOString(),
+      ])}
+    </Text>
+  );
+};
+"#;
+    let dir = project(&[("src/index.tsx", ENTRY), ("src/Main.tsx", main)]);
+    let options = LoadOptions {
+        now: UNIX_EPOCH + Duration::from_millis(1_800_000_000_123),
+        ..LoadOptions::default()
+    };
+    let expected = r#"[[1800000000123,0],1800000000123,1800000000123,0,1800000000123,true,true,true,5,true,3600000000246,2,86400000,1000,"Date","2020-02-03T00:00:00.000Z"]"#;
+    for _ in 0..2 {
+        let mut engine = load_with(dir.path(), options.clone()).unwrap();
+        assert_eq!(random_text(&mut engine, 3), expected);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // Without a time of its own, it is the present.
+    let before = SystemTime::now();
+    let now = LoadOptions::default().now;
+    assert!(before <= now && now <= SystemTime::now());
 }

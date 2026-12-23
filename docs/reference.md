@@ -40,7 +40,9 @@ export default (
 | `durationInFrames` | How long it is |
 | `defaultProps` | The props of the component. `--props` on the command line overrides them |
 
-oxmotion calls the component once for each frame, and draws what it returns. Frames are drawn in no fixed order and on several threads, so a component can only depend on the frame number and its props. There is no state, there are no effects, and timers never end.
+oxmotion calls the component once for each frame, and draws what it returns. Frames are drawn in no fixed order and on several threads, so a component can only depend on the frame number and its props. There is no state, there are no effects, and timers never end. `new Date()` is the moment when the render started, in every frame.
+
+Code outside of components runs once for each thread, before its first frame. That is the place for fonts, data and all that stays as it is. What changes while it is used, such as a counter, has to be made within the component. Otherwise a frame would depend on those that its thread drew before.
 
 `console.log` prints to the messages of the preview, and to the terminal when you render, with the frame and the line in your code: `[log] src/Intro.tsx:8:3: frame 12: 0.8`.
 
@@ -327,7 +329,7 @@ export const x = scaleLinear().domain([0, 40]).range([0, 1600]);
 
 - A package has to be an ES module. Most of those in the older format, CommonJS, can be converted: `npx esbuild svgpath --bundle --format=esm --outfile=src/svgpath.js`, and then `import svgpath from "./svgpath"`.
 - It can't use React, the DOM or Node.js.
-- Timers never end, because each frame is drawn at once. Animation libraries work if they can jump to a time, such as GSAP with a paused timeline: `timeline.seek(frame / fps)`.
+- Timers never end, because each frame is drawn at once. Animation libraries work if they can jump to a time, such as GSAP with a paused timeline: `timeline.seek(frame / fps)`. Make the timeline within the component, because it changes when it jumps. The same goes for the generators of d3-random.
 
 ## Styles
 

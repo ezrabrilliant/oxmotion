@@ -3,7 +3,7 @@ use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use oxmotion_core::{
     Color, CompositionInfo, FontRegistration, FrameOutput, LogLevel, LogMessage, SourceLocation,
@@ -48,6 +48,9 @@ pub struct LoadOptions {
     /// Merged over each composition's `defaultProps` (the CLI's `--props`). It must be
     /// a JSON object.
     pub input_props: Option<serde_json::Value>,
+    /// What `new Date()` is while the project loads and in every frame. Frames only look the
+    /// same in all engines that have the same time, so clone the options for each one.
+    pub now: SystemTime,
     /// How long the JS of one frame (or of loading the project) may run.
     pub time_budget: Duration,
     /// The most memory one engine's JS heap may use.
@@ -99,6 +102,7 @@ impl Default for LoadOptions {
     fn default() -> Self {
         LoadOptions {
             input_props: None,
+            now: SystemTime::now(),
             time_budget: Duration::from_secs(10),
             memory_limit_bytes: 512 * 1024 * 1024,
             // About 800 nested components, and 8 MiB to spare on a 16 MiB thread.
@@ -261,6 +265,9 @@ impl QuickJsEngine {
             let install: Function = console_module.get("installConsole")?;
             let print = print_function(&registry, &options.console, &current_frame);
             install.call::<_, ()>((Function::new(ctx.clone(), print)?,))?;
+            let clock_module = import(&ctx, "oxmotion/internal/clock.ts").map_err(fail)?;
+            let install: Function = clock_module.get("installClock")?;
+            install.call::<_, ()>((milliseconds(options.now),))?;
             import(&ctx, "oxmotion/internal/random.ts").map_err(fail)?;
             import(&ctx, "oxmotion/internal/numbers.ts").map_err(fail)?;
             let native_module = import(&ctx, "oxmotion/internal/native.ts").map_err(fail)?;
@@ -409,6 +416,12 @@ impl JsEngine for QuickJsEngine {
         serde_json::from_str(&result?)
             .map_err(|e| JsError::Internal(format!("invalid frame output: {e}")))
     }
+}
+
+/// The time as JS counts it.
+fn milliseconds(time: SystemTime) -> f64 {
+    let since = |from, to: SystemTime| to.duration_since(from).unwrap_or_default().as_millis();
+    since(UNIX_EPOCH, time) as f64 - since(time, UNIX_EPOCH) as f64
 }
 
 /// What native.ts needs from Rust, but for the functions of `text::add_functions`.
@@ -585,7 +598,7 @@ fn convert(
                     limit_bytes: options.memory_limit_bytes,
                 };
             }
-            if let Some(error) = registry.borrow().missing_export(&message) {
+            if let Some(error) = registry.borrow().export_error(&message) {
                 return error;
             }
             let name = exception
@@ -619,8 +632,27 @@ fn convert(
             format!("a non-Error value was thrown: {}", thrown_text(&value)),
             Vec::new(),
         ),
+        CaughtError::Error(rquickjs::Error::WouldBlock) => {
+            let stack = registry.borrow().top_level_awaits();
+            let message = match stack.len() {
+                1 => {
+                    "this `await` waits for something that never happens, such as the end of a timer"
+                }
+                _ => {
+                    "one of these `await`s waits for something that never happens, such as the end of a timer"
+                }
+            };
+            (message.to_string(), stack)
+        }
         CaughtError::Error(error) => return JsError::Internal(error.to_string()),
     };
+    // While a package loads, the stack ends where the package begins.
+    if frame.is_none()
+        && let Some(first) = stack.last()
+    {
+        let way = registry.borrow().way_to(&first.location.file);
+        stack.extend(way);
+    }
     // With no user code on the stack (a thrown string, or an error raised by
     // oxmotion's own modules), the innermost component's element is the location,
     // unless the message already names it.

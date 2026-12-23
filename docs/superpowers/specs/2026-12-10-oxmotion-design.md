@@ -159,8 +159,12 @@ order and each worker has its own JS runtime.
   to use `random(seed)` instead, so a frame's output never depends on which frames the same
   worker rendered before. The hint is shown once, and `--strict` ignores it. A package that keeps
   the function when it loads gets the same values.
+- The clock stands still. `Date.now()` and `new Date()` are the moment when the render started,
+  in every frame and on every worker, and `performance.now()` is 0. A tween that a package starts
+  while it loads begins at 0 that way.
 - Module-level mutable state is not shared between workers. The docs say so plainly; v0.1
-  doesn't try to detect it.
+  doesn't try to detect it. This also concerns objects of packages that change while they are
+  used, such as a GSAP timeline or a generator of d3-random: a component has to make its own.
 
 ---
 
@@ -675,6 +679,8 @@ Unix, SIGTERM.
 | CommonJS, Node built-in or React import | Names the package or module and the file that imports it, and says what oxmotion supports |
 | Package that isn't installed | Names it, with the `npm install` command |
 | Import of a name that isn't exported | The place of the import and the code around it |
+| An error in a package while it loads | Its place there, and the imports that led to it from the project's files |
+| An `await` outside of functions that never ends | Its place |
 | FFmpeg missing or too old | Checked before frame 0, with an install hint for the user's OS |
 | FFmpeg crashes | Its exit code and the last 20 lines of its stderr |
 | `--gpu` with no usable GPU | Error (exit code 2), not a silent fallback, because a hidden slowdown is worse than an error. A driver that draws on the processor doesn't count as a GPU. The preview falls back to the CPU and shows a banner |

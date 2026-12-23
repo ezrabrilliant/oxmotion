@@ -53,6 +53,7 @@ const BUILTINS: &[(&str, &str)] = &[
         "oxmotion/internal/random.ts",
         include_str!("../js/random.ts"),
     ),
+    ("oxmotion/internal/clock.ts", include_str!("../js/clock.ts")),
     (
         "oxmotion/internal/timers.ts",
         include_str!("../js/timers.ts"),

@@ -18,18 +18,25 @@ pub enum JsError {
     #[error("can't read {}: {message}", path.display())]
     Io { path: PathBuf, message: String },
 
-    #[error("{location}: {message}\n{code_frame}")]
+    #[error("{location}: {message}\n{code_frame}{}", format_stack(imported_by))]
     Syntax {
         location: SourceLocation,
         message: String,
         code_frame: String,
+        /// If the file is in a package: the imports that led there from the project's files.
+        imported_by: Vec<StackFrame>,
     },
 
-    #[error("can't import \"{specifier}\" from {importer}: {reason}")]
+    #[error(
+        "can't import \"{specifier}\" from {importer}: {reason}{}",
+        format_stack(imported_by)
+    )]
     Import {
         specifier: String,
         importer: String,
         reason: String,
+        /// If the importer is in a package: the imports that led there from the project's files.
+        imported_by: Vec<StackFrame>,
     },
 
     #[error("{}", format_runtime(*frame, component_path, message, stack))]
@@ -76,6 +83,11 @@ pub enum JsError {
     Internal(String),
 }
 
+fn format_stack(stack: &[StackFrame]) -> String {
+    let line = |frame: &StackFrame| format!("\n    at {} ({})", frame.function, frame.location);
+    stack.iter().map(line).collect()
+}
+
 fn frame_prefix(frame: Option<u32>) -> String {
     match frame {
         Some(frame) => format!("frame {frame}: "),
@@ -104,10 +116,7 @@ fn format_runtime(
         (None, true) => {}
     }
     out.push_str(message);
-    for line in stack {
-        let _ = write!(out, "\n    at {} ({})", line.function, line.location);
-    }
-    out
+    out + &format_stack(stack)
 }
 
 /// How many segments of a long component path print at each end.
