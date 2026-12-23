@@ -10,8 +10,9 @@ use std::time::Duration;
 
 use eframe::egui::ColorImage;
 use oxmotion_render::{
-    CompositionInfo, Console, Driver, FrameBuffer, FrameRenderer, Gpu, JsError, LoadOptions,
-    LogMessage, Project, RasterError, RenderError, RenderOptions, WarningLog, render_thread,
+    CompositionInfo, Console, Driver, FrameBuffer, FrameRenderer, Gpu, Images, JsError,
+    LoadOptions, LogMessage, Project, RasterError, RenderError, RenderOptions, WarningLog,
+    render_thread,
 };
 
 use crate::frames::{Frames, Picture, later, until};
@@ -327,6 +328,8 @@ impl Shared {
 
     /// The thread that loads the project, again and again.
     fn load(&self) {
+        // Those whose files stay the same are kept when the project is loaded again.
+        let images = Images::default();
         let mut retries = 0;
         loop {
             let mut state = self.lock();
@@ -355,6 +358,7 @@ impl Shared {
                         ..LoadOptions::default()
                     },
                     gpu,
+                    images: images.clone(),
                     ..RenderOptions::default()
                 };
                 Project::load(&self.source.root, &self.source.entry, options).map_err(|error| {
@@ -676,6 +680,37 @@ mod tests {
             color(&frame(&session, "First", 5, Some(new.key))),
             color(&red)
         );
+    }
+
+    #[test]
+    fn a_saved_image_changes_the_picture() {
+        let project = TestProject::new(&TWO.replace(
+            "() => <Fill style={{ background: \"blue\" }} />",
+            "() => <Img src=\"public/a.png\" />",
+        ));
+        project.save(
+            &std::fs::read_to_string(project.root().join("src/index.tsx"))
+                .unwrap()
+                .replace("Fill,", "Fill, Img,"),
+        );
+        let save = |color: [u8; 4], size: u32| {
+            let _ = std::fs::create_dir(project.root().join("public"));
+            let image = FrameBuffer {
+                width: size,
+                height: size,
+                pixels: color.repeat((size * size) as usize),
+            };
+            let file = oxmotion_render::encode_png(&image);
+            std::fs::write(project.root().join("public/a.png"), file).unwrap();
+        };
+        save([255, 0, 0, 255], 20);
+        let session = start(project.source());
+        let red = frame(&session, "Second", 0, None);
+        assert_eq!(color(&red), Color32::RED);
+        save([0, 0, 255, 255], 30);
+        session.reload();
+        let blue = frame(&session, "Second", 0, Some(red.key));
+        assert_eq!(color(&blue), Color32::BLUE);
     }
 
     #[test]

@@ -1,10 +1,13 @@
+mod boxes;
+
 use oxmotion_core::{ElementTree, Rect};
 use taffy::prelude::length;
-use taffy::{AvailableSpace, Baselines, NodeId, ResolveOrZero, Size, TaffyTree};
+use taffy::{NodeId, Size};
 
 use crate::picture::Picture;
 use crate::style::Style;
 use crate::text::Paragraph;
+use boxes::{Boxes, Content};
 
 /// Where layout put one element, in frame pixels before any transform.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -42,98 +45,58 @@ pub(crate) fn layout(
     width: u32,
     height: u32,
 ) -> Vec<LayoutBox> {
-    let mut taffy: TaffyTree<usize> = TaffyTree::with_capacity(tree.nodes.len() + 1);
-    let node_added = "a new taffy tree accepts every node";
-    let frame = taffy
-        .new_leaf(taffy::Style {
-            size: Size {
-                width: length(width as f32),
-                height: length(height as f32),
-            },
-            flex_direction: taffy::FlexDirection::Column,
-            position: taffy::Position::Relative,
-            ..taffy::Style::default()
-        })
-        .expect(node_added);
+    let frame_style = taffy::Style {
+        size: Size {
+            width: length(width as f32),
+            height: length(height as f32),
+        },
+        flex_direction: taffy::FlexDirection::Column,
+        position: taffy::Position::Relative,
+        ..taffy::Style::default()
+    };
+    let mut boxes = Boxes::with_capacity(tree.nodes.len() + 1);
+    let frame = boxes.add(None, &frame_style, Content::Boxes);
     let mut ids: Vec<Option<NodeId>> = Vec::with_capacity(tree.nodes.len());
-    for (index, (node, style)) in tree.nodes.iter().zip(styles).enumerate() {
+    let contents = paragraphs.iter_mut().zip(pictures);
+    for ((node, style), content) in tree.nodes.iter().zip(styles).zip(contents) {
         if node.kind.is_inline() {
             ids.push(None);
             continue;
         }
-        let id = taffy
-            .new_leaf_with_context(style.layout.clone(), index)
-            .expect(node_added);
+        let content = match content {
+            (Some(paragraph), _) => Content::Text(paragraph),
+            (None, Some(picture)) => Content::Picture(picture),
+            (None, None) => Content::Boxes,
+        };
         let parent = node.parent.and_then(|p| ids[p as usize]).unwrap_or(frame);
-        taffy.add_child(parent, id).expect(node_added);
-        ids.push(Some(id));
+        ids.push(Some(boxes.add(Some(parent), &style.layout, content)));
     }
-
-    taffy
-        .compute_layout_with_measure(
-            frame,
-            Size {
-                width: AvailableSpace::Definite(width as f32),
-                height: AvailableSpace::Definite(height as f32),
-            },
-            |inputs, _, index, style| {
-                let no_calc = |_, _| 0.0;
-                let index = index.map(|index| *index);
-                if let Some(picture) = index.and_then(|index| pictures[index].as_ref()) {
-                    let size = picture.measure(&inputs, style);
-                    return taffy::compute_leaf_layout(inputs, style, no_calc, |_, _| size);
-                }
-                let mut paragraph = index.and_then(|index| paragraphs[index].as_mut());
-                let mut output =
-                    taffy::compute_leaf_layout(inputs, style, no_calc, |_, available| {
-                        // The known size taffy passes here still has the border and
-                        // padding in it. `available` is what is left inside them.
-                        paragraph
-                            .as_mut()
-                            .map_or(Size::ZERO, |p| p.measure(available))
-                    });
-                // For `alignItems: baseline`.
-                if let Some(baseline) = paragraph.and_then(|p| p.first_baseline()) {
-                    let above = |side: taffy::LengthPercentage| {
-                        side.resolve_or_zero(inputs.parent_size.width, no_calc)
-                    };
-                    let top = above(style.border.top) + above(style.padding.top);
-                    output.baselines = Baselines::from_first(Some(top + baseline));
-                }
-                output
-            },
-        )
-        .expect("the frame is part of the taffy tree");
+    boxes.compute(width as f32, height as f32);
+    boxes.break_lines();
 
     let sides = |r: taffy::Rect<f32>| [r.top, r.right, r.bottom, r.left].map(f64::from);
-    let mut boxes: Vec<LayoutBox> = Vec::with_capacity(tree.nodes.len());
-    for (index, id) in ids.iter().enumerate() {
-        let Some(id) = *id else {
-            boxes.push(LayoutBox::default());
+    let mut placed: Vec<LayoutBox> = Vec::with_capacity(tree.nodes.len());
+    for (node, id) in tree.nodes.iter().zip(ids) {
+        let Some(id) = id else {
+            placed.push(LayoutBox::default());
             continue;
         };
-        let origin = tree.nodes[index]
+        let origin = node
             .parent
-            .map_or(Rect::default(), |parent| boxes[parent as usize].rect);
-        let placed = taffy.layout(id).expect("the node is part of the tree");
-        boxes.push(LayoutBox {
+            .map_or(Rect::default(), |parent| placed[parent as usize].rect);
+        let layout = boxes.rounded(id);
+        placed.push(LayoutBox {
             rect: Rect::new(
-                origin.x + f64::from(placed.location.x),
-                origin.y + f64::from(placed.location.y),
-                f64::from(placed.size.width),
-                f64::from(placed.size.height),
+                origin.x + f64::from(layout.location.x),
+                origin.y + f64::from(layout.location.y),
+                f64::from(layout.size.width),
+                f64::from(layout.size.height),
             ),
-            border: sides(placed.border),
-            padding: sides(placed.padding),
+            border: sides(layout.border),
+            padding: sides(layout.padding),
         });
-        if let Some(paragraph) = &mut paragraphs[index] {
-            // The rounded width could be too narrow for the last word.
-            let exact = taffy.unrounded_layout(id);
-            let edges = [exact.border, exact.padding].map(|r| r.left + r.right);
-            paragraph.break_lines(exact.size.width - edges[0] - edges[1]);
-        }
     }
-    boxes
+    placed
 }
 
 #[cfg(test)]
@@ -161,7 +124,9 @@ mod tests {
             .paragraphs(&tree, &styles)
             .unwrap();
         let mut warnings = Vec::new();
-        let pictures = PictureReader::default().pictures(&tree, &styles, &mut warnings);
+        let pictures = PictureReader::default()
+            .pictures(&tree, &styles, &mut warnings)
+            .unwrap();
         assert_eq!(warnings, []);
         let boxes = layout(&tree, &styles, &mut paragraphs, &pictures, 200, 100);
         (boxes, paragraphs)
@@ -421,6 +386,131 @@ mod tests {
                 assert_eq!(rects(&nodes)[2], *expected, "{style} in {parent}");
             }
         }
+    }
+
+    /// Rows and columns whose size follows from what is in them, checked with Chrome. A picture
+    /// is 40×20 by itself.
+    #[test]
+    fn boxes_are_as_large_as_their_pictures() {
+        let cases: &[(&str, &[Nested], &str)] = &[
+            (
+                "a row with several lines",
+                &[
+                    (
+                        "Fill",
+                        0,
+                        r#""flexDirection":"row","flexWrap":"wrap","alignContent":"flex-start""#,
+                    ),
+                    ("Path", 0, ""),
+                    ("Path", 0, r#""width":60"#),
+                    ("Path", 0, r#""width":150"#),
+                ],
+                "0 0 200x100, 0 0 40x30, 40 0 60x30, 0 30 150x75",
+            ),
+            (
+                "a row that is as high as its content",
+                &[
+                    ("Fill", 0, ""),
+                    ("Box", 0, ""),
+                    ("Path", 1, ""),
+                    ("Path", 1, r#""width":60"#),
+                    ("Box", 1, r#""width":10,"height":50"#),
+                ],
+                "0 0 200x100, 0 0 200x50, 0 0 100x50, 100 0 60x50, 160 0 10x50",
+            ),
+            (
+                "the same, in a row with several lines",
+                &[
+                    (
+                        "Fill",
+                        0,
+                        r#""flexDirection":"row","flexWrap":"wrap","alignContent":"flex-start""#,
+                    ),
+                    ("Box", 0, r#""width":120"#),
+                    ("Path", 1, r#""padding":5"#),
+                ],
+                "0 0 200x100, 0 0 120x30, 0 0 50x30",
+            ),
+            (
+                "a card that is as wide as the caption below its picture",
+                &[
+                    ("Fill", 0, r#""alignItems":"center""#),
+                    ("Box", 0, r#""flexDirection":"column","padding":5"#),
+                    ("Path", 1, ""),
+                    ("Box", 1, r#""width":80,"height":10"#),
+                ],
+                "0 0 200x100, 55 0 90x60, 60 5 80x40, 60 45 80x10",
+            ),
+            (
+                "two columns of the same width",
+                &[
+                    ("Fill", 0, ""),
+                    ("Box", 0, r#""gap":20"#),
+                    ("Box", 1, r#""flexDirection":"column","flex":1"#),
+                    ("Path", 2, ""),
+                    ("Box", 1, r#""flexDirection":"column","flex":1"#),
+                    ("Path", 4, ""),
+                ],
+                "0 0 200x100, 0 0 200x45, 0 0 90x45, 0 0 90x45, 110 0 90x45, 110 0 90x45",
+            ),
+            (
+                "pictures that may not be wider than their column",
+                &[
+                    ("Fill", 0, ""),
+                    (
+                        "Box",
+                        0,
+                        r#""flexDirection":"column","width":30,"alignItems":"flex-start""#,
+                    ),
+                    ("Path", 1, r#""maxWidth":"100%""#),
+                    ("Path", 1, r#""width":"100%""#),
+                ],
+                "0 0 200x100, 0 0 30x30, 0 0 30x15, 0 15 30x15",
+            ),
+        ];
+        for (name, nodes, expected) in cases {
+            assert_eq!(nested(nodes), *expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_column_without_a_height_does_not_wrap() {
+        let column = |style: &str| {
+            nested(&[
+                ("Fill", 0, r#""alignItems":"flex-start""#),
+                (
+                    "Box",
+                    0,
+                    &format!(r#""flexDirection":"column","flexWrap":"wrap"{style}"#),
+                ),
+                ("Box", 1, r#""width":20,"height":70"#),
+                ("Box", 1, r#""width":20,"height":70"#),
+            ])
+        };
+        assert_eq!(column(""), "0 0 200x100, 0 0 20x140, 0 0 20x70, 0 70 20x70");
+        assert_eq!(
+            column(r#","height":80"#),
+            "0 0 200x100, 0 0 40x80, 0 0 20x70, 20 0 20x70"
+        );
+    }
+
+    /// The kind of an element, its parent and its style.
+    type Nested<'a> = (&'a str, u32, &'a str);
+
+    /// The boxes of these elements.
+    fn nested(nodes: &[Nested]) -> String {
+        let node = |(index, (kind, parent, style)): (usize, &Nested)| {
+            let parent = match index {
+                0 => "null".to_string(),
+                _ => parent.to_string(),
+            };
+            format!(
+                r#"{{"kind":"{kind}","parent":{parent},"style":{{{style}}},
+                    "props":{{"d":"M0 0H1","viewBox":"0 0 40 20"}}}}"#
+            )
+        };
+        let nodes: Vec<_> = nodes.iter().enumerate().map(node).collect();
+        rects(&format!("[{}]", nodes.join(","))).join(", ")
     }
 
     #[test]

@@ -1,0 +1,54 @@
+---
+source: crates/oxmotion-render/tests/scenes.rs
+---
+Fill {alignContent: "flex-start", background: "white", flexDirection: "row", flexWrap: "wrap", gap: 5, padding: 6, transform: "rotate(4deg) scale(0.83)"}  @scenes/images.tsx:12:5
+  Img src="images/photo.jpg"  @scenes/images.tsx:13:7
+  Img src="images/photo.webp" {width: 60}  @scenes/images.tsx:14:7
+  Img src="images/turned.jpg" {height: 40, transform: "scaleX(-1)"}  @scenes/images.tsx:15:7
+  Img src="images/logo.png" {opacity: 0.6, width: 32}  @scenes/images.tsx:16:7
+  Img src="images/logo.png" {background: "#e2e8f0", border: "2px solid #0f172a", borderRadius: 12, height: 40, padding: 4, width: 40}  @scenes/images.tsx:17:7
+  Img src="images/photo.jpg" {background: "#fde68a", height: 44, objectFit: "contain", width: 44}  @scenes/images.tsx:5:3
+  Img src="images/photo.jpg" {background: "#fde68a", borderRadius: 22, height: 44, objectFit: "contain", width: 44}  @scenes/images.tsx:5:3
+  Img src="images/photo.jpg" {background: "#fde68a", borderRadius: "50%", height: 44, objectFit: "cover", width: 44}  @scenes/images.tsx:5:3
+  Img src="images/photo.jpg" {background: "#fde68a", height: 44, objectFit: "cover", objectPosition: "right", width: 44}  @scenes/images.tsx:5:3
+  Img src="images/photo.jpg" {background: "#fde68a", height: 44, objectFit: "none", objectPosition: "20% 80%", width: 44}  @scenes/images.tsx:5:3
+  Img src="images/photo.jpg" {background: "#fde68a", height: 44, objectFit: "scale-down", padding: 6, width: 44}  @scenes/images.tsx:5:3
+  Img src="images/grid.png" {width: 70}  @scenes/images.tsx:24:7
+  Box {borderRadius: 10, height: 50, overflow: "hidden", width: 90}  @scenes/images.tsx:25:7
+    Img src="images/grid.png" {filter: "blur(0.5px)", left: -20, position: "absolute", top: -10, width: 250}  @scenes/images.tsx:26:9
+  Img src="images/logo.png" {clipPath: "circle(20px at 30% 50%)", height: 40, width: 80}  @scenes/images.tsx:28:7
+
+frame 320x180
+fill 0 0 320x180  #ffffff  matrix(0.83 0.06 -0.06 0.83 32.73 6.22)
+fill 6 6 96x64  image("images/photo.jpg" 96x64 matrix(1 0 0 1 6 6))  matrix(0.83 0.06 -0.06 0.83 32.73 6.22)
+fill 107 6 60x64  image("images/photo.webp" 96x64 matrix(0.63 0 0 1 107 6))  matrix(0.83 0.06 -0.06 0.83 32.73 6.22)
+fill 172 6 60x40  image("images/turned.jpg" 96x64 matrix(0.63 0 0 0.63 172 6))  matrix(-0.83 -0.06 -0.06 0.83 367.24 29.61)
+push group opacity=0.6  matrix(0.83 0.06 -0.06 0.83 32.73 6.22)
+  fill 237 6 32x64  image("images/logo.png" 64x64 matrix(0.5 0 0 1 237 6))  matrix(0.83 0.06 -0.06 0.83 32.73 6.22)
+pop
+fill 274 6 40x40 r=12  #e2e8f0  matrix(0.83 0.06 -0.06 0.83 32.73 6.22)
+fill ring(274 6 40x40 r=12 minus 276 8 36x36 r=10)  #0f172a  matrix(0.83 0.06 -0.06 0.83 32.73 6.22)
+fill 280 12 28x28 r=6  image("images/logo.png" 64x64 matrix(0.44 0 0 0.44 280 12))  matrix(0.83 0.06 -0.06 0.83 32.73 6.22)
+fill 6 75 44x44  #fde68a  matrix(0.83 0.06 -0.06 0.83 32.73 6.22)
+fill 6 82.33 44x29.33  image("images/photo.jpg" 96x64 matrix(0.46 0 0 0.46 6 82.33))  matrix(0.83 0.06 -0.06 0.83 32.73 6.22)
+fill 55 75 44x44 r=22  #fde68a  matrix(0.83 0.06 -0.06 0.83 32.73 6.22)
+push clip 55 75 44x44 r=22  matrix(0.83 0.06 -0.06 0.83 32.73 6.22)
+  fill 55 82.33 44x29.33  image("images/photo.jpg" 96x64 matrix(0.46 0 0 0.46 55 82.33))  matrix(0.83 0.06 -0.06 0.83 32.73 6.22)
+pop
+fill 104 75 44x44 r=22  #fde68a  matrix(0.83 0.06 -0.06 0.83 32.73 6.22)
+fill 104 75 44x44 r=22  image("images/photo.jpg" 96x64 matrix(0.69 0 0 0.69 93 75))  matrix(0.83 0.06 -0.06 0.83 32.73 6.22)
+fill 153 75 44x44  #fde68a  matrix(0.83 0.06 -0.06 0.83 32.73 6.22)
+fill 153 75 44x44  image("images/photo.jpg" 96x64 matrix(0.69 0 0 0.69 131 75))  matrix(0.83 0.06 -0.06 0.83 32.73 6.22)
+fill 202 75 44x44  #fde68a  matrix(0.83 0.06 -0.06 0.83 32.73 6.22)
+fill 202 75 44x44  image("images/photo.jpg" 96x64 matrix(1 0 0 1 191.6 59))  matrix(0.83 0.06 -0.06 0.83 32.73 6.22)
+fill 251 75 44x44  #fde68a  matrix(0.83 0.06 -0.06 0.83 32.73 6.22)
+fill 257 86.33 32x21.33  image("images/photo.jpg" 96x64 matrix(0.33 0 0 0.33 257 86.33))  matrix(0.83 0.06 -0.06 0.83 32.73 6.22)
+fill 6 124 70x50  image("images/grid.png" 400x240 matrix(0.18 0 0 0.21 6 124))  matrix(0.83 0.06 -0.06 0.83 32.73 6.22)
+push clip 81 124 90x50 r=10  matrix(0.83 0.06 -0.06 0.83 32.73 6.22)
+  push blur 0.5  matrix(0.83 0.06 -0.06 0.83 32.73 6.22)
+    fill 61 114 250x150  image("images/grid.png" 400x240 matrix(0.63 0 0 0.63 61 114))  matrix(0.83 0.06 -0.06 0.83 32.73 6.22)
+  pop
+pop
+push clip 180 124 40x40 r=20  matrix(0.83 0.06 -0.06 0.83 32.73 6.22)
+  fill 176 124 80x40  image("images/logo.png" 64x64 matrix(1.25 0 0 0.63 176 124))  matrix(0.83 0.06 -0.06 0.83 32.73 6.22)
+pop

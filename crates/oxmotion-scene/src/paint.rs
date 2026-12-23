@@ -50,7 +50,8 @@ pub(crate) fn paint(
         );
         let content = boxes[index].content_box();
         if let Some(picture) = &pictures[index] {
-            picture.draw(content, &transform, style, &mut painter.items);
+            let area = content_area(style, &boxes[index]);
+            picture.draw(area, &transform, style, &mut painter.items);
         }
         if let Some(paragraph) = &paragraphs[index] {
             let runs = paragraph.glyph_runs(Point::new(content.x, content.y));
@@ -309,6 +310,12 @@ fn border_box(style: &Style, rect: Rect) -> RoundedRect {
         y: y.resolve(rect.height),
     });
     RoundedRect::fitted(rect, radii)
+}
+
+/// The content box, with what is left of the rounded corners.
+fn content_area(style: &Style, layout: &LayoutBox) -> RoundedRect {
+    let padding_box = shrink(&border_box(style, layout.rect), layout.border);
+    shrink(&padding_box, layout.padding)
 }
 
 /// The rounded rectangle inside a border with these widths.

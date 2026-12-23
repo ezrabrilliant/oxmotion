@@ -8,7 +8,7 @@ use oxmotion_core::{Color, DisplayItem, FillRule, Paint, Path, Rect, Shape, Tran
 use taffy::Size;
 
 use super::dashes::{Dashed, dashed};
-use super::{Picture, Props};
+use super::{Content, Fit, Picture, Props};
 use crate::cache::StringCache;
 use crate::css::{Parser, ValueError};
 use crate::outline::Outline;
@@ -78,8 +78,8 @@ impl PathCache {
                 width: size.0 as f32,
                 height: size.1 as f32,
             },
-            scales: view_box.is_some(),
-            content,
+            fit: view_box.map(|_| Fit::Contain),
+            content: Content::Path(content),
         }
     }
 }

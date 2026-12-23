@@ -1,6 +1,8 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::str::FromStr;
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
+
+use vello_common::pixmap::Pixmap;
 
 use super::PATIENCE;
 use crate::RasterError;
@@ -82,7 +84,12 @@ pub struct Gpu {
     name: Arc<str>,
     /// What went wrong first outside of a call. Nothing works after that.
     failure: Arc<OnceLock<Failure>>,
+    /// The textures of pictures that several frames use, as long as the pictures exist.
+    textures: Arc<Mutex<Vec<SharedTexture>>>,
 }
+
+/// A picture and its texture on the GPU.
+type SharedTexture = (Weak<Pixmap>, wgpu::TextureView);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Failure {
@@ -165,6 +172,7 @@ impl Gpu {
             queue,
             name: name.into(),
             failure,
+            textures: Arc::default(),
         })
     }
 
@@ -183,6 +191,26 @@ impl Gpu {
     /// The longest side a frame can have.
     pub(crate) fn largest_frame_side(&self) -> u32 {
         self.max_texture_side() - FILTER_ROOM
+    }
+
+    /// The texture of a picture, which `upload` makes if there is none yet.
+    pub(super) fn shared_texture(
+        &self,
+        picture: &Arc<Pixmap>,
+        upload: impl FnOnce(&Gpu, &Pixmap) -> wgpu::TextureView,
+    ) -> wgpu::TextureView {
+        // Other threads wait for the upload, because they probably want the same picture.
+        let mut textures = self.textures.lock().unwrap_or_else(PoisonError::into_inner);
+        textures.retain(|(picture, _)| picture.strong_count() > 0);
+        let found = textures
+            .iter()
+            .find(|(other, _)| std::ptr::eq(other.as_ptr(), Arc::as_ptr(picture)));
+        if let Some((_, texture)) = found {
+            return texture.clone();
+        }
+        let texture = upload(self, picture);
+        textures.push((Arc::downgrade(picture), texture.clone()));
+        texture
     }
 
     /// An error if something went wrong on any thread that uses this GPU.
@@ -246,6 +274,39 @@ impl Gpu {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tests::gpu;
+
+    #[test]
+    fn textures_are_shared_as_long_as_their_picture_exists() {
+        let Some(gpu) = gpu() else { return };
+        let mut uploads = 0;
+        let mut texture = |picture: &Arc<Pixmap>| {
+            gpu.shared_texture(picture, |gpu, _| {
+                uploads += 1;
+                let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+                    label: None,
+                    size: wgpu::Extent3d::default(),
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: wgpu::TextureFormat::Rgba8Unorm,
+                    usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
+                });
+                texture.create_view(&wgpu::TextureViewDescriptor::default())
+            })
+        };
+        let [first, second] = [(); 2].map(|()| Arc::new(Pixmap::new(1, 1)));
+        assert_eq!(texture(&first), texture(&first));
+        assert_ne!(texture(&first), texture(&second));
+        let old = Arc::downgrade(&first);
+        drop(first);
+        texture(&second);
+        assert_eq!(uploads, 2);
+        // Other tests share this GPU.
+        let textures = gpu.textures.lock().unwrap();
+        assert!(!textures.iter().any(|(picture, _)| picture.ptr_eq(&old)));
+    }
 
     #[test]
     fn errors_are_one_line() {

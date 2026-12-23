@@ -25,12 +25,16 @@ pub(crate) trait Canvas {
     /// unless its quality is `High`.
     const IGNORES_SMALL_TURNS: bool;
 
-    /// Makes a premultiplied picture ready to paint with.
+    /// Makes a premultiplied picture ready to paint with. It is used in this frame only.
     fn add_picture(&mut self, picture: Pixmap) -> ImageSource;
+    /// Like `add_picture`, for one that other frames use, too.
+    fn add_shared_picture(&mut self, picture: Arc<Pixmap>) -> ImageSource;
     fn set_transform(&mut self, transform: Affine);
     fn set_paint(&mut self, paint: impl Into<PaintType>);
     fn set_paint_transform(&mut self, transform: Affine);
     fn reset_paint_transform(&mut self);
+    /// How the paths that follow are mixed with what is below them.
+    fn set_blend_mode(&mut self, blend: BlendMode);
     /// How to tell the inside of the paths that follow, also of clips.
     fn set_fill_rule(&mut self, rule: Fill);
     fn fill_path(&mut self, path: &BezPath);
@@ -67,6 +71,10 @@ macro_rules! same_for_every_backend {
 
         fn reset_paint_transform(&mut self) {
             self.context.reset_paint_transform();
+        }
+
+        fn set_blend_mode(&mut self, blend: BlendMode) {
+            self.context.set_blend_mode(blend);
         }
 
         fn set_fill_rule(&mut self, rule: Fill) {
@@ -125,6 +133,10 @@ impl Canvas for CpuCanvas<'_> {
         ImageSource::Pixmap(Arc::new(picture))
     }
 
+    fn add_shared_picture(&mut self, picture: Arc<Pixmap>) -> ImageSource {
+        ImageSource::Pixmap(picture)
+    }
+
     fn glyph_run(
         &mut self,
         font: &FontData,
@@ -157,6 +169,10 @@ impl Canvas for GpuCanvas<'_> {
 
     fn add_picture(&mut self, picture: Pixmap) -> ImageSource {
         self.pictures.add(Arc::new(picture))
+    }
+
+    fn add_shared_picture(&mut self, picture: Arc<Pixmap>) -> ImageSource {
+        self.pictures.add_shared(picture)
     }
 
     fn glyph_run(

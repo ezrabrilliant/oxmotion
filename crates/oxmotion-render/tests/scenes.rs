@@ -19,10 +19,10 @@ use oxmotion_render::{FrameRenderer, Gpu, RenderOptions, encode_png, on_render_t
 /// other processors use other SIMD instructions, which may round differently.
 const TOLERANCE: u8 = if cfg!(target_arch = "x86_64") { 0 } else { 1 };
 
-/// How far most channels of a frame from the GPU may be from the CPU's. One pixel in 200 may
-/// differ up to `GPU_MAX`: blurs and shadows do.
+/// How far most channels of a frame from the GPU may be from the CPU's. One pixel in 100 may
+/// differ up to `GPU_MAX`: blurs, shadows and scaled images do.
 const GPU_TOLERANCE: u8 = 2;
-const GPU_MAX: u8 = 4;
+const GPU_MAX: u8 = 5;
 
 fn tests_folder() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests")
@@ -40,7 +40,7 @@ macro_rules! scenes {
     };
 }
 
-scenes! { animation backgrounds blend borders clips effects layout paths shadows text transforms }
+scenes! { animation backgrounds blend borders clips effects images layout paths shadows text transforms }
 
 #[test]
 fn every_scene_file_is_listed() {
@@ -174,7 +174,7 @@ fn compare_gpu(name: &str, actual: &FrameBuffer, expected: &FrameBuffer) -> Opti
         return Some(format!("{name}: {actual:?} isn't as large as the CPU's"));
     }
     let difference = Difference::new(actual, expected, GPU_TOLERANCE);
-    let allowed = expected.pixels.len() / 4 / 200;
+    let allowed = expected.pixels.len() / 4 / 100;
     let wrong = difference.largest > GPU_MAX || difference.pixels > allowed;
     wrong.then(|| difference.report(name, actual))
 }

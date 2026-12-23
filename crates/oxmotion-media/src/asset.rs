@@ -9,6 +9,9 @@ pub enum AssetError {
     #[error("{path} is a web address; download the file into public/ and use staticFile()")]
     Url { path: String },
 
+    #[error("data: addresses can't be used; save the file in public/ and use staticFile()")]
+    Data,
+
     #[error(
         "{path} isn't a path inside the project; write it relative to the project folder, with forward slashes"
     )]
@@ -16,6 +19,10 @@ pub enum AssetError {
 
     #[error("{path} doesn't exist")]
     NotFound { path: String },
+
+    /// The path was written without `staticFile()`.
+    #[error("{path} doesn't exist, but public/{path} does; write staticFile({path:?})")]
+    InPublic { path: String },
 
     /// Windows and macOS would open the file anyway, but Linux wouldn't.
     #[error("{path} doesn't exist, but {actual} does; upper and lower case must match")]
@@ -34,7 +41,7 @@ pub fn read_asset(root: &Path, path: &str) -> Result<Vec<u8>, AssetError> {
     fs::read(&file).map_err(|error| unreadable(path, &error))
 }
 
-fn unreadable(path: &str, error: &io::Error) -> AssetError {
+pub(crate) fn unreadable(path: &str, error: &io::Error) -> AssetError {
     AssetError::Unreadable {
         path: path.to_string(),
         message: error.to_string(),
@@ -77,10 +84,28 @@ fn find_child(
     Ok(other_case)
 }
 
-/// Finds the file by walking down from `root` one name at a time, comparing each name
-/// with what the folder really contains.
-fn locate(root: &Path, path: &str) -> Result<PathBuf, AssetError> {
+/// Finds the file that `path` names, as `read_asset` does.
+pub(crate) fn locate(root: &Path, path: &str) -> Result<PathBuf, AssetError> {
+    walk(root, path).map_err(|error| match error {
+        AssetError::NotFound { path } => {
+            let public = walk(root, &format!("public/{path}"));
+            if public.is_ok_and(|file| file.is_file()) {
+                AssetError::InPublic { path }
+            } else {
+                AssetError::NotFound { path }
+            }
+        }
+        error => error,
+    })
+}
+
+/// Walks down from `root` one name at a time, comparing each name with what the folder
+/// really contains.
+fn walk(root: &Path, path: &str) -> Result<PathBuf, AssetError> {
     let owned = || path.to_string();
+    if path.starts_with("data:") {
+        return Err(AssetError::Data);
+    }
     if path.contains("://") {
         return Err(AssetError::Url { path: owned() });
     }
@@ -158,6 +183,11 @@ mod tests {
             "public/fonts/Inter.ttf/x doesn't exist"
         );
         assert_eq!(error("."), ". doesn't exist");
+        assert_eq!(error("fonts"), "fonts doesn't exist");
+        assert_eq!(
+            error("fonts/Inter.ttf"),
+            "fonts/Inter.ttf doesn't exist, but public/fonts/Inter.ttf does; write staticFile(\"fonts/Inter.ttf\")"
+        );
         // A Windows device name is a file name, and this folder has no such file.
         assert_eq!(error("public/CON"), "public/CON doesn't exist");
     }
@@ -199,6 +229,10 @@ mod tests {
         assert_eq!(
             error("https://example.com/Inter.ttf"),
             "https://example.com/Inter.ttf is a web address; download the file into public/ and use staticFile()"
+        );
+        assert_eq!(
+            error("data:image/png;base64,iVBORw0KGgo="),
+            "data: addresses can't be used; save the file in public/ and use staticFile()"
         );
     }
 

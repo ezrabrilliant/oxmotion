@@ -5,7 +5,8 @@ use std::sync::{Arc, OnceLock};
 
 use oxmotion_core::{
     BlendMode, Color, DisplayItem, DisplayList, Filter, FontData, FrameBuffer, GlyphRun, Gradient,
-    GradientKind, GradientStop, Layer, Paint, Point, Radius, Rect, RoundedRect, Shape, Transform,
+    GradientKind, GradientStop, Image, ImagePaint, Layer, Paint, Point, Radius, Rect, RoundedRect,
+    Shape, Transform,
 };
 use vello_common::pixmap::Pixmap;
 
@@ -1153,6 +1154,119 @@ fn a_damaged_picture_is_an_error_even_after_a_blank_glyph() {
         let empty = rasterizer.render(&list(Vec::new())).unwrap();
         assert!(empty == draw(Vec::new()));
     }
+}
+
+/// An image whose pixel at (x, y) is `color(x, y)`.
+fn image(width: u16, height: u16, color: impl Fn(u16, u16) -> [u8; 4]) -> Arc<Image> {
+    let color = &color;
+    let pixels = (0..height).flat_map(|y| (0..width).flat_map(move |x| color(x, y)));
+    Arc::new(Image::new("test.png", width, height, pixels.collect()))
+}
+
+/// Fills `shape` with an image that `place` puts there.
+fn picture(shape: RoundedRect, image: &Arc<Image>, place: Transform) -> DisplayItem {
+    let image = Arc::clone(image);
+    fill(
+        Shape::Rounded(shape),
+        Paint::Image(ImagePaint { image, place }),
+    )
+}
+
+#[test]
+fn an_image_that_is_not_scaled_keeps_its_pixels() {
+    let color = |x: u16, y: u16| [x as u8 * 20, y as u8 * 20, (x * y) as u8, 255];
+    let image = image(12, 10, color);
+    let frame = draw(vec![picture(
+        sharp(5.0, 6.0, 12.0, 10.0),
+        &image,
+        Transform::translate(5.0, 6.0),
+    )]);
+    for (x, y) in (0..12).flat_map(|x| (0..10).map(move |y| (x, y))) {
+        let pixel = frame.pixel(u32::from(x) + 5, u32::from(y) + 6);
+        assert_eq!(pixel, color(x, y), "({x}, {y})");
+    }
+    assert_eq!(frame.pixel(4, 6), [0; 4]);
+    assert_eq!(frame.pixel(17, 6), [0; 4]);
+}
+
+#[test]
+fn an_image_is_smooth_when_it_is_large_and_ends_at_its_shape() {
+    let image = image(2, 1, |x, _| [x as u8 * 255, 0, 0, 255]);
+    let place = Transform::scale(20.0, 20.0);
+    let frame = draw(vec![picture(sharp(0.0, 0.0, 40.0, 20.0), &image, place)]);
+    let red: Vec<u8> = (0..40).map(|x| frame.pixel(x, 5)[0]).collect();
+    // The colours of the two pixels are at their centres, at 10 and 30.
+    assert_eq!((red[0], red[9], red[30], red[39]), (0, 0, 255, 255));
+    assert!(red.is_sorted(), "{red:?}");
+    assert!(red[20].abs_diff(128) <= 7, "{red:?}");
+    assert_eq!(frame.pixel(20, 20), [0; 4]);
+}
+
+#[test]
+fn an_image_that_is_scaled_down_does_not_miss_pixels() {
+    // Lines of one pixel, whose average is a dark red.
+    let image = image(400, 400, |x, _| {
+        if x % 4 == 0 {
+            [255, 0, 0, 255]
+        } else {
+            [0, 0, 0, 255]
+        }
+    });
+    for scale in [0.1, 0.09, 0.07, 0.03] {
+        let side = 400.0 * scale;
+        let place = Transform::scale(scale, scale);
+        let frame = draw(vec![picture(sharp(0.0, 0.0, side, side), &image, place)]);
+        let last = side as u32 - 1;
+        for x in 0..last {
+            // Every pixel is opaque, also where two copies are mixed.
+            assert_close(frame.pixel(x, last / 2), [64, 0, 0, 255]);
+            assert_eq!(frame.pixel(x, last / 2)[3], 255, "{scale}: {x}");
+        }
+    }
+}
+
+#[test]
+fn an_even_image_stays_even_in_every_size() {
+    let see_through = image(64, 64, |_, _| [200, 100, 50, 128]);
+    for scale in [2.0, 1.0, 0.77, 0.7, 0.62, 0.5, 0.3, 0.02] {
+        // It is larger than the shape, so only the shape has an edge.
+        let place = Transform::scale(scale, scale);
+        let shape = round(sharp(4.5, 4.0, 20.0, 20.0), [6.0; 4]);
+        let frame = draw(vec![picture(shape, &see_through, place)]);
+        assert_close(frame.pixel(14, 14), [100, 50, 25, 128]);
+        // Half of this pixel is covered, however many copies are drawn.
+        assert_close(frame.pixel(4, 14), [50, 25, 13, 64]);
+        assert_eq!(frame.pixel(4, 4), [0; 4]);
+    }
+}
+
+#[test]
+fn images_can_be_mirrored_clipped_and_faded() {
+    let image = image(20, 20, |x, _| {
+        if x < 10 {
+            [255, 0, 0, 255]
+        } else {
+            [0, 0, 255, 255]
+        }
+    });
+    let place = Transform::translate(20.0, 0.0).then_inner(&Transform::scale(-0.7, 0.7));
+    let shape = sharp(6.0, 0.0, 14.0, 14.0);
+    let frame = draw(vec![
+        solid(sharp(0.0, 0.0, 40.0, 40.0), WHITE),
+        push(Layer::Group {
+            opacity: 0.5,
+            blend: BlendMode::Normal,
+        }),
+        push(Layer::Clip(Shape::Rounded(sharp(8.0, 0.0, 10.0, 40.0)))),
+        picture(shape, &image, place),
+        DisplayItem::Pop,
+        DisplayItem::Pop,
+    ]);
+    assert_close(frame.pixel(9, 5), [128, 128, 255, 255]);
+    assert_close(frame.pixel(16, 5), [255, 128, 128, 255]);
+    assert_eq!(frame.pixel(7, 5), [255; 4]);
+    assert_eq!(frame.pixel(18, 5), [255; 4]);
+    assert_eq!(frame.pixel(9, 14), [255; 4]);
 }
 
 #[test]

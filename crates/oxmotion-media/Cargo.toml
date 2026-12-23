@@ -8,6 +8,9 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+oxmotion-core.workspace = true
+image.workspace = true
+moxcms.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]

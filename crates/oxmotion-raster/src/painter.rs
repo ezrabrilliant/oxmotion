@@ -2,19 +2,21 @@ use std::borrow::Cow;
 
 use glifo::{FontEmbolden, Glyph, GlyphSkipReason};
 use oxmotion_core::{
-    Color, DisplayItem, DisplayList, Filter, GlyphRun, Layer, Paint, RoundedRect, Shape, Transform,
+    Color, DisplayItem, DisplayList, Filter, GlyphRun, ImagePaint, Layer, Paint, RoundedRect,
+    Shape, Transform,
 };
 use vello_common::kurbo::{
     self, Affine, BezPath, Diagonal2, Rect, Shape as _, Size, StrokeCtx, StrokeOpts,
 };
 use vello_common::paint::{Image, ImageSource};
-use vello_common::peniko::{Fill, ImageQuality, ImageSampler};
+use vello_common::peniko::{BlendMode, Compose, Fill, ImageQuality, ImageSampler, Mix};
 
 use crate::RasterError;
 use crate::canvas::Canvas;
 use crate::convert::{
     affine, blend, color, fill_rule, filter, font, gradient, outline, rect, rounded, without,
 };
+use crate::image::{Part, enlarged, parts, pixmap};
 use crate::shadow::{REACH, SoftShadow, is_soft};
 use crate::trim::trim;
 
@@ -114,9 +116,9 @@ impl<'list, C: Canvas> Painter<'_, 'list, C> {
                 paint,
                 transform,
             } => {
-                self.canvas.set_transform(affine(transform));
-                self.set_paint(paint);
-                self.fill(shape, transform);
+                self.with_paint(paint, transform, |painter| {
+                    painter.with_outline(shape, transform, C::fill_path);
+                });
             }
             DisplayItem::Stroke {
                 outline,
@@ -124,9 +126,9 @@ impl<'list, C: Canvas> Painter<'_, 'list, C> {
                 paint,
                 transform,
             } => {
-                self.canvas.set_transform(affine(transform));
-                self.set_paint(paint);
-                self.stroke(outline, stroke, transform);
+                self.with_paint(paint, transform, |painter| {
+                    painter.stroke(outline, stroke, transform);
+                });
             }
             DisplayItem::Shadow {
                 shape,
@@ -145,20 +147,62 @@ impl<'list, C: Canvas> Painter<'_, 'list, C> {
         Ok(())
     }
 
-    fn set_paint(&mut self, paint: &Paint) {
+    /// Calls `draw` with this transform and paint, which may take several rounds.
+    fn with_paint(&mut self, paint: &Paint, transform: &Transform, draw: impl Fn(&mut Self)) {
+        self.canvas.set_transform(affine(transform));
         match paint {
-            Paint::Solid(c) => self.canvas.set_paint(color(*c)),
+            Paint::Solid(c) => {
+                self.canvas.set_paint(color(*c));
+                draw(self);
+            }
             Paint::Gradient(g) => {
-                let (gradient, transform) = gradient(g);
+                let (gradient, place) = gradient(g);
                 self.canvas.set_paint(gradient);
-                self.canvas.set_paint_transform(transform);
+                self.canvas.set_paint_transform(place);
+                draw(self);
+                self.canvas.reset_paint_transform();
+            }
+            Paint::Image(image) => {
+                self.with_image(image, transform, draw);
+                self.canvas.reset_paint_transform();
             }
         }
     }
 
-    fn fill(&mut self, shape: &Shape, transform: &Transform) {
-        self.with_outline(shape, transform, C::fill_path);
-        self.canvas.reset_paint_transform();
+    fn with_image(&mut self, paint: &ImagePaint, transform: &Transform, draw: impl Fn(&mut Self)) {
+        let place = affine(&transform.then_inner(&paint.place));
+        let (first, second) = parts(&paint.image, place, self.max_side);
+        let Some(second) = second else {
+            self.set_image(paint, first, transform);
+            draw(self);
+            return;
+        };
+        // The sum of both, in a group of its own. Drawing the second over the first would make
+        // the edges of the shape thicker.
+        self.canvas.push_group(BlendMode::default(), 1.0);
+        self.set_image(paint, first, transform);
+        draw(self);
+        let sum = BlendMode::new(Mix::Normal, Compose::Plus);
+        self.canvas.set_blend_mode(sum);
+        self.set_image(paint, second, transform);
+        draw(self);
+        self.canvas.set_blend_mode(BlendMode::default());
+        self.canvas.pop_layer();
+    }
+
+    /// Paints with one of the copies of an image.
+    fn set_image(&mut self, paint: &ImagePaint, part: Part, transform: &Transform) {
+        let ImagePaint { image, place } = paint;
+        let level = &image.levels()[part.level];
+        let place = affine(place) * enlarged(image, level);
+        let sampler = ImageSampler {
+            quality: self.quality(affine(transform) * place),
+            alpha: part.share,
+            ..ImageSampler::default()
+        };
+        let image = self.canvas.add_shared_picture(pixmap(image, level));
+        self.canvas.set_paint(Image { image, sampler });
+        self.canvas.set_paint_transform(place);
     }
 
     /// Gives the canvas the outline of `shape`, while it uses the shape's fill rule.
@@ -190,7 +234,6 @@ impl<'list, C: Canvas> Painter<'_, 'list, C> {
         let area = self.bitmap();
         let line = trim(self.strokes.output(), affine(transform), area);
         self.canvas.fill_path(&line);
-        self.canvas.reset_paint_transform();
     }
 
     /// Draws a blurred shape, except inside `cutout`.

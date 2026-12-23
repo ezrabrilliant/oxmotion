@@ -213,6 +213,36 @@ fn a_project_that_fails_to_render_exits_with_1() {
 }
 
 #[test]
+fn an_image_that_cannot_be_read_is_an_error_at_its_element() {
+    let still = |src: &str| {
+        let image = format!("<Img src=\"{src}\" />");
+        let index = INDEX
+            .replace("<Box style={{ zIndex: 1 }} />", &image)
+            .replace("Fill,", "Fill, Img,");
+        let dir = write_project(&index);
+        std::fs::create_dir(dir.path().join("public")).unwrap();
+        std::fs::write(dir.path().join("public/text.png"), "not an image").unwrap();
+        let output = oxmotion(dir.path(), &["still", "Main"]);
+        assert_eq!(output.code, 1);
+        let error = output.stderr.lines().last().unwrap().to_string();
+        error
+            .strip_prefix("error: frame 0: src/index.tsx:7:7: <Img>: ")
+            .unwrap()
+            .to_string()
+    };
+    assert_eq!(still("cat.png"), "cat.png doesn't exist");
+    assert_eq!(
+        still("text.png"),
+        "text.png doesn't exist, but public/text.png does; write \
+         staticFile(\"text.png\")"
+    );
+    assert_eq!(
+        still("public/text.png"),
+        "public/text.png is of an unknown kind; only PNG, JPEG and WebP images can be used"
+    );
+}
+
+#[test]
 fn a_props_file_that_is_not_utf8_says_to_save_it_as_utf8() {
     let dir = project();
     // PowerShell 5.1's `>` writes UTF-16, which starts with the bytes FF FE.

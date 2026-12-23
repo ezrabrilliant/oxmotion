@@ -17,5 +17,6 @@ mod text;
 
 pub use error::SceneError;
 pub use fonts::{FontLibrary, INTER, INTER_LICENSE};
+pub use picture::PictureFiles;
 pub use scene::SceneBuilder;
 pub use style::style_declarations;

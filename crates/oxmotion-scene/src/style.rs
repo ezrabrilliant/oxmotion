@@ -261,11 +261,11 @@ fn unknown_property(name: &str) -> String {
 
 /// Why a property does nothing on this kind of element, if so.
 fn misplaced(applies_to: AppliesTo, kind: ElementKind) -> Option<&'static str> {
-    use ElementKind::{Box, Fill, Path, Span, Text};
+    use ElementKind::{Box, Fill, Img, Path, Span, Text};
     match (applies_to, kind) {
-        (AppliesTo::Boxes, Fill | Box | Text | Path)
+        (AppliesTo::Boxes, Fill | Box | Text | Path | Img)
         | (AppliesTo::Containers, Fill | Box)
-        | (AppliesTo::Pictures, Path)
+        | (AppliesTo::Pictures, Path | Img)
         | (AppliesTo::Paragraphs, Text)
         | (AppliesTo::Characters, Text | Span) => None,
         (AppliesTo::Boxes | AppliesTo::Containers | AppliesTo::Pictures, Span) => {
@@ -273,11 +273,14 @@ fn misplaced(applies_to: AppliesTo, kind: ElementKind) -> Option<&'static str> {
         }
         (AppliesTo::Paragraphs, Span) => Some("set it on the <Text> around the <Span>"),
         (AppliesTo::Containers, Text) => Some("a <Text> has no child boxes to arrange"),
-        (AppliesTo::Containers, Path) => Some("a <Path> has no children to arrange"),
+        (AppliesTo::Containers, Path | Img) => Some("a picture has no children to arrange"),
         (AppliesTo::Paragraphs | AppliesTo::Characters, Path) => {
             Some("a <Path> has no text, and its colours are the props fill and stroke")
         }
-        (AppliesTo::Pictures, Fill | Box | Text) => Some("only pictures such as <Path> have one"),
+        (AppliesTo::Paragraphs | AppliesTo::Characters, Img) => Some("an <Img> has no text"),
+        (AppliesTo::Pictures, Fill | Box | Text) => {
+            Some("only pictures such as <Img> and <Path> have one")
+        }
         _ => Some("set it on the <Text>; text properties aren't inherited from boxes"),
     }
 }

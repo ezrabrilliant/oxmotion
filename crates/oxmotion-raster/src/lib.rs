@@ -4,6 +4,7 @@ mod canvas;
 mod convert;
 mod cpu;
 mod gpu;
+mod image;
 mod painter;
 mod shadow;
 #[cfg(test)]

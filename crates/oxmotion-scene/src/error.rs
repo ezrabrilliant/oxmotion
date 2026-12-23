@@ -30,6 +30,14 @@ pub enum SceneError {
         source_location: Option<SourceLocation>,
     },
 
+    /// The file of a picture is missing or can't be used.
+    #[error("{}<{element:?}>: {problem}", prefix(source_location.as_ref()))]
+    Picture {
+        element: ElementKind,
+        problem: String,
+        source_location: Option<SourceLocation>,
+    },
+
     #[error(
         "{}can't load the font \"{family}\": {src} isn't a TrueType or OpenType font (WOFF and WOFF2 files aren't supported)",
         prefix(source_location.as_ref())

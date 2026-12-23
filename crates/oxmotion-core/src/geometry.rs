@@ -44,6 +44,26 @@ impl Rect {
         self.width <= 0.0 || self.height <= 0.0
     }
 
+    /// What is inside both. It is empty if there is nothing.
+    pub fn intersection(&self, other: &Rect) -> Rect {
+        let (x, y) = (self.x.max(other.x), self.y.max(other.y));
+        let width = self.right().min(other.right()) - x;
+        let height = self.bottom().min(other.bottom()) - y;
+        Rect::new(x, y, width.max(0.0), height.max(0.0))
+    }
+
+    /// Whether no edge is further than `distance` from the same edge of the other.
+    pub fn is_close(&self, other: &Rect, distance: f64) -> bool {
+        [
+            self.x - other.x,
+            self.y - other.y,
+            self.right() - other.right(),
+            self.bottom() - other.bottom(),
+        ]
+        .iter()
+        .all(|d| d.abs() <= distance)
+    }
+
     /// The rectangle with each edge moved inwards: `[top, right, bottom, left]`.
     /// Negative amounts move the edge outwards. Sizes never go below 0.
     pub fn inset(&self, [top, right, bottom, left]: [f64; 4]) -> Rect {
@@ -143,6 +163,13 @@ impl fmt::Display for RoundedRect {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Transform(pub [f64; 6]);
 
+/// Written like CSS `matrix()`, with spaces.
+impl fmt::Display for Transform {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "matrix({})", self.0.map(short).join(" "))
+    }
+}
+
 impl Transform {
     pub const IDENTITY: Transform = Transform([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
 
@@ -220,6 +247,19 @@ mod tests {
         let outer = Transform::translate(100.0, 0.0);
         let combined = outer.then_inner(&Transform::scale(2.0, 3.0));
         assert_close(combined.apply(Point::new(10.0, 10.0)), 120.0, 30.0);
+    }
+
+    #[test]
+    fn an_intersection_is_what_both_have() {
+        let rect = Rect::new(0.0, 0.0, 10.0, 10.0);
+        let corner = rect.intersection(&Rect::new(6.0, -5.0, 10.0, 8.0));
+        assert_eq!(corner, Rect::new(6.0, 0.0, 4.0, 3.0));
+        assert!(
+            rect.intersection(&Rect::new(20.0, 0.0, 5.0, 5.0))
+                .is_empty()
+        );
+        assert!(rect.is_close(&Rect::new(0.1, 0.0, 9.9, 10.0), 0.11));
+        assert!(!rect.is_close(&Rect::new(0.0, 0.0, 10.0, 10.2), 0.11));
     }
 
     #[test]

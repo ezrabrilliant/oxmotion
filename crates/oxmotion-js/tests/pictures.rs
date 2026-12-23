@@ -8,7 +8,7 @@ use oxmotion_js::{JsEngine, JsError};
 
 fn render(element: &str) -> Result<FrameOutput, JsError> {
     let main = format!(
-        "import {{ Box, Path, Span, Text }} from \"oxmotion\";\n\
+        "import {{ Box, Img, Path, Span, Text }} from \"oxmotion\";\n\
          export const Main = () => {element};\n"
     );
     let dir = project(&[("src/index.tsx", ENTRY), ("src/Main.tsx", &main)]);
@@ -56,6 +56,26 @@ fn props_that_cannot_be_used_are_warnings() {
     let groups: Vec<Option<&str>> = output.warnings.iter().map(|w| w.group.as_deref()).collect();
     assert_eq!(groups[4], Some("prop.strokeWidth"));
     assert_eq!(output.tree.to_text(), "Path  @src/Main.tsx:2:27\n");
+}
+
+#[test]
+fn an_image_needs_only_its_file() {
+    let output =
+        render(r#"<Img src="a.png" alt="A cat" style={{ objectFit: "cover" }} />"#).unwrap();
+    assert_eq!(
+        messages(&output),
+        ["<Img> doesn't support the prop \"alt\", so it has no effect"]
+    );
+    assert_eq!(
+        output.tree.to_text(),
+        "Img src=\"a.png\" {objectFit: \"cover\"}  @src/Main.tsx:2:27\n"
+    );
+}
+
+#[test]
+fn names_from_html_point_to_the_element() {
+    let error = render(r#"<img src="a.png" />"#).unwrap_err().to_string();
+    assert!(error.contains("Use <Img>."), "{error}");
 }
 
 #[test]

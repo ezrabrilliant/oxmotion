@@ -275,6 +275,7 @@ Remotion's source code, which isn't OSI-licensed.
 | Layout | `display: flex/none`, `flexDirection`, `flexWrap`, `flex`, `flexGrow`, `flexShrink`, `flexBasis`, `alignItems`, `alignSelf`, `alignContent`, `justifyContent`, `gap`/`rowGap`/`columnGap`, `padding*`, `margin*`, `width`, `height`, `min*`/`max*`, `position: relative/absolute`, `top`/`right`/`bottom`/`left`/`inset`, `aspectRatio` |
 | Visuals | `background`/`backgroundColor` (colour, `linear-gradient`, `radial-gradient`), `border*` (width, style `solid`, colour), `borderRadius*`, `boxShadow` (several shadows, outer only), `opacity`, `transform` (`translate`, `translateX/Y`, `scale`, `scaleX/Y`, `rotate`, `skew`, `skewX/Y`, `matrix`), `transformOrigin`, `filter: blur()` and `drop-shadow()`, `mixBlendMode`, `overflow: hidden`, `clipPath` (`inset()`, `circle()`, `ellipse()`, `polygon()`, `path()`) |
 | Text | `fontFamily`, `fontSize`, `fontWeight`, `fontStyle`, `color`, `letterSpacing`, `lineHeight`, `textAlign`, `whiteSpace` (`normal`/`nowrap`/`pre`) |
+| Pictures | `objectFit`, `objectPosition` |
 
 - **Unsupported properties or invalid values are never ignored silently.** The preview shows
   a live warning. A render prints each unique warning once with a count, and `--strict` turns
@@ -294,7 +295,8 @@ Remotion's source code, which isn't OSI-licensed.
   long (`background`, `boxShadow`, `transform` and `filter`) have a per-worker cache keyed
   by the string.
 - **Layout:** `taffy` provides flexbox and absolute positioning. Every native element is a
-  taffy node, and `<Text>` nodes are measured by parley during layout.
+  taffy node, and `<Text>` nodes are measured by parley during layout. Pictures keep their
+  shape as in a browser.
 - **Text:** `parley` handles shaping, line breaking, bidi and mixed `<Span>` styles. Fonts
   come from `loadFont()`, from the built-in Inter and from installed system fonts. **A
   `fontFamily` that matches none of them is an error**, never a silent fallback, because a

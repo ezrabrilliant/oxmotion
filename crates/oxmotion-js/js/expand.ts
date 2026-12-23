@@ -39,7 +39,7 @@ type FlatNode = {
   text?: string;
   source?: Location;
 };
-type NativeKind = "Fill" | "Box" | "Text" | "Span" | "Path";
+type NativeKind = "Fill" | "Box" | "Text" | "Span" | "Img" | "Path";
 type ParentKind = "root" | NativeKind;
 
 type FrameState = {
@@ -156,11 +156,18 @@ function expand(node: unknown, parent: number | null, parentKind: ParentKind, ow
   } else if (typeof type === "string" && NATIVE_ELEMENTS.includes(type)) {
     emitNative(node, parent, parentKind);
   } else {
-    throw new Error(
-      `${describe(node)} isn't an oxmotion element${at(source)}. Use <Box> for containers and <Text> for text.`,
-    );
+    const other = typeof type === "string" ? OTHER_NAMES.get(type) : undefined;
+    const hint = other === undefined ? "<Box> for containers and <Text> for text" : `<${other}>`;
+    throw new Error(`${describe(node)} isn't an oxmotion element${at(source)}. Use ${hint}.`);
   }
 }
+
+/** What HTML's elements are called here. */
+const OTHER_NAMES: ReadonlyMap<string, string> = new Map([
+  ["img", "Img"],
+  ["path", "Path"],
+  ["span", "Span"],
+]);
 
 /** Records where an error was first seen: the innermost component it passed through. */
 function annotate(error: unknown, element: OxElement): void {

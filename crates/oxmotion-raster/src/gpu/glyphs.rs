@@ -22,19 +22,40 @@ use vello_gpu::Scene;
 
 /// The pictures of one frame, which become textures.
 #[derive(Default)]
-pub(crate) struct Pictures(Vec<Arc<Pixmap>>);
+pub(crate) struct Pictures(Vec<Picture>);
+
+pub(super) struct Picture {
+    pub pixels: Arc<Pixmap>,
+    /// Whether other frames use it, too.
+    pub is_shared: bool,
+}
 
 impl Pictures {
-    pub fn add(&mut self, picture: Arc<Pixmap>) -> ImageSource {
-        let transparent = picture.may_have_transparency();
+    /// Adds a picture that only this frame has.
+    pub fn add(&mut self, pixels: Arc<Pixmap>) -> ImageSource {
+        self.push(Picture {
+            pixels,
+            is_shared: false,
+        })
+    }
+
+    /// Adds a picture that other frames use, too.
+    pub fn add_shared(&mut self, pixels: Arc<Pixmap>) -> ImageSource {
+        self.push(Picture {
+            pixels,
+            is_shared: true,
+        })
+    }
+
+    fn push(&mut self, picture: Picture) -> ImageSource {
+        let transparent = picture.pixels.may_have_transparency();
         self.0.push(picture);
         let id = TextureId(self.0.len() as u64 - 1);
         ImageSource::external_texture(id, TextureRegion::Full, transparent)
     }
 
-    pub fn iter(&self) -> impl Iterator<Item = (TextureId, &Pixmap)> {
-        let ids = (0..).map(TextureId);
-        ids.zip(self.0.iter().map(|picture| &**picture))
+    pub(super) fn iter(&self) -> impl Iterator<Item = (TextureId, &Picture)> {
+        (0..).map(TextureId).zip(&self.0)
     }
 }
 

@@ -24,6 +24,9 @@ oxc_sourcemap = "11"
 rquickjs = { version = "=0.15.0", default-features = false, features = ["std", "loader"] }
 # Measures the thread's remaining stack; its unsafe code stays in the dependency.
 stacker = "=0.1.25"
+# Pictures: the files, and the colours that their profiles stand for.
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
+moxcms = "0.8.2"
 # CSS colours. vello and parley use the same crate, so it adds nothing to a build.
 color = "0.3.3"
 # Layout, text and drawing. All of them still change their APIs between minor versions.
@@ -31,7 +34,7 @@ color = "0.3.3"
 kurbo = "0.13.2"
 # Reads the notation of SVG's paths.
 svgtypes = "0.16.2"
-taffy = { version = "=0.17.0", default-features = false, features = ["std", "taffy_tree", "flexbox"] }
+taffy = { version = "=0.17.0", default-features = false, features = ["std", "flexbox"] }
 parley = "=0.14.0"
 # parley's font library, named only to turn on fontconfig-dlopen. On Linux, fontconfig is
 # then loaded at run time: without it, building needs the fontconfig development package.

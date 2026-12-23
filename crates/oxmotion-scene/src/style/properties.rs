@@ -24,7 +24,7 @@ pub(super) enum AppliesTo {
     Paragraphs,
     /// `<Text>` and `<Span>`.
     Characters,
-    /// `<Path>`.
+    /// `<Img>` and `<Path>`.
     Pictures,
 }
 

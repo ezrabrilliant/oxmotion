@@ -7,6 +7,7 @@ import {
   Easing,
   Fill,
   Fragment,
+  Img,
   Loop,
   Path,
   Sequence,
@@ -22,6 +23,7 @@ import {
   spring,
   staticFile,
   type BoxStyle,
+  type ImgProps,
   type Node,
   type PathProps,
 } from "oxmotion";
@@ -42,6 +44,7 @@ const Many = ({ children }: { children?: Node }) => (
 const row: BoxStyle = { flexDirection: "row", gap: 4 };
 const size: Size = { width: 3 };
 const Arrow = (props: Omit<PathProps, "d">) => <Path d="M0 0H9" {...props} />;
+const Round = ({ src }: ImgProps) => <Img src={src} style={{ borderRadius: "50%", objectFit: "cover" }} />;
 const steps = [0, 1] as const;
 const Late = async () => <Dot />;
 const video = { width: 1, height: 1, fps: 1, durationInFrames: 1 };
@@ -67,6 +70,8 @@ export const right = [
     <Series.Sequence><Dot /></Series.Sequence>
   </Series>,
   <Loop durationInFrames={10} times={2}><Dot /></Loop>,
+  <Img src={staticFile("a.png")} />,
+  <Round src="a.png" />,
   <Path d="M0 0H9" />,
   <Path d="M0 0H9" stroke="red" strokeWidth={2} strokeDasharray={[4, 2]} viewBox="0 0 9 9" style={{ width: 90 }} />,
   <Arrow fill="none" strokeLinecap="round" viewBox={[0, 0, 9, 9]} style={{ objectFit: "cover", clipPath: "circle()" }} />,
@@ -129,6 +134,10 @@ export const wrong = [
   random(),
   // @ts-expect-error colours are text
   interpolateColors(1, [0, 1], [1, 2]),
+  // @ts-expect-error no file
+  <Img style={{ width: 90 }} />,
+  // @ts-expect-error an image has no children
+  <Img src="a.png"><Dot /></Img>,
   // @ts-expect-error no outline
   <Path fill="red" />,
   // @ts-expect-error a picture has no children

@@ -96,12 +96,17 @@ impl Target {
 
         let mut textures = TextureBindings::new();
         for (id, picture) in pictures.iter() {
-            let (width, height) = (picture.width(), picture.height());
+            let (width, height) = (picture.pixels.width(), picture.pixels.height());
             if u32::from(width.max(height)) > gpu.max_texture_side() {
                 let reason = format!("a font's picture of {width}x{height} pixels is too large");
                 return Err(gpu.failed(reason));
             }
-            textures.insert(id, upload(gpu, picture));
+            let texture = if picture.is_shared {
+                gpu.shared_texture(&picture.pixels, upload)
+            } else {
+                upload(gpu, &picture.pixels)
+            };
+            textures.insert(id, texture);
         }
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
         self.renderer

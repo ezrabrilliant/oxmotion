@@ -3,6 +3,12 @@
 // Written by Rust, like the other styles (see index.ts).
 import type { PictureStyle } from "./style.ts";
 
+export type ImgProps = {
+  /** A PNG, JPEG or WebP file: `staticFile("photo.jpg")` for `public/photo.jpg`. */
+  src: string;
+  style?: PictureStyle;
+};
+
 export type PathProps = {
   /** The outline, in the notation of SVG: `M0 0 L10 0 L5 8 Z`. */
   d: string;
@@ -40,6 +46,8 @@ export type PathProps = {
 /** An object with every name of `Props` but `style`, so that none can be forgotten. */
 type Names<Props> = Record<Exclude<keyof Props, "style">, true>;
 
+const IMG: Names<ImgProps> = { src: true };
+
 const PATH: Names<PathProps> = {
   d: true,
   fill: true,
@@ -56,4 +64,7 @@ const PATH: Names<PathProps> = {
 };
 
 /** @internal The names of the picture elements, and of the props that each has besides `style`. */
-export const PICTURES: ReadonlyMap<string, readonly string[]> = new Map([["Path", Object.keys(PATH)]]);
+export const PICTURES: ReadonlyMap<string, readonly string[]> = new Map([
+  ["Img", Object.keys(IMG)],
+  ["Path", Object.keys(PATH)],
+]);

@@ -2,7 +2,7 @@ use oxmotion_core::{DisplayList, ElementTree, Warning};
 
 use crate::layout::layout;
 use crate::paint::paint;
-use crate::picture::PictureReader;
+use crate::picture::{PictureFiles, PictureReader};
 use crate::style::StyleResolver;
 use crate::text::TextEngine;
 use crate::{FontLibrary, SceneError};
@@ -24,6 +24,14 @@ impl SceneBuilder {
         }
     }
 
+    /// Says where the files of pictures come from. Without this, a tree with an `<Img>` is an
+    /// error.
+    #[must_use]
+    pub fn with_files(mut self, files: impl PictureFiles + 'static) -> Self {
+        self.pictures.set_files(files);
+        self
+    }
+
     /// Lays out `tree` in a frame of `width` × `height` pixels. Warnings about styles that
     /// have no effect are added to `warnings` as soon as the styles are read, so they also
     /// survive an error: a warning often explains the error. Warnings about characters are
@@ -39,7 +47,7 @@ impl SceneBuilder {
         tree.validate()?;
         let styles = self.styles.resolve_tree(tree, warnings);
         let mut paragraphs = self.text.paragraphs(tree, &styles)?;
-        let pictures = self.pictures.pictures(tree, &styles, warnings);
+        let pictures = self.pictures.pictures(tree, &styles, warnings)?;
         let boxes = layout(tree, &styles, &mut paragraphs, &pictures, width, height);
         let items = paint(tree, &styles, &boxes, &paragraphs, &pictures, warnings);
         Ok(DisplayList {

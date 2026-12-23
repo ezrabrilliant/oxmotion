@@ -16,6 +16,7 @@ pub enum ElementKind {
     Span,
     Run,
     Path,
+    Img,
 }
 
 impl ElementKind {
@@ -26,7 +27,7 @@ impl ElementKind {
 
     /// Whether the element is a picture, which has a size of its own and no children.
     pub fn is_picture(self) -> bool {
-        matches!(self, ElementKind::Path)
+        matches!(self, ElementKind::Path | ElementKind::Img)
     }
 }
 
@@ -140,9 +141,7 @@ impl ElementTree {
                         kind: node.kind,
                     });
                 }
-                ElementKind::Fill | ElementKind::Box | ElementKind::Text | ElementKind::Path
-                    if in_text =>
-                {
+                kind if in_text && !kind.is_inline() => {
                     return Err(TreeError::InvalidNesting {
                         index,
                         parent: parent_kind.unwrap_or(ElementKind::Text),

@@ -5,7 +5,7 @@
 oxmotion isn't fast because your code becomes Rust.
 It's fast because there's no browser in the way.
 
-> **Status: early development.** Silent videos made of shapes and text work today, with a live preview and export on the CPU or the GPU. Images, audio and video come next. Star or watch the repo to follow along.
+> **Status: early development.** Silent videos made of shapes, text and images work today, with a live preview and export on the CPU or the GPU. SVG files, audio and video come next. Star or watch the repo to follow along.
 
 ## The idea
 
@@ -98,9 +98,9 @@ The preview draws on the GPU if there is one. With `--gpu`, the other two comman
 
 ## Planned for v0.1
 
-Today: `useCurrentFrame`, `interpolate`, `interpolateColors`, `spring`, `random` and `noise2D`; `<Sequence>`, `<Series>` and `<Loop>`; `<Fill>`, `<Box>`, `<Text>` and `<Path>`; flexbox, gradients, shadows, transforms, clip paths, blur and blend modes; the preview; and MP4 export on the CPU or the GPU.
+Today: `useCurrentFrame`, `interpolate`, `interpolateColors`, `spring`, `random` and `noise2D`; `<Sequence>`, `<Series>` and `<Loop>`; `<Fill>`, `<Box>`, `<Text>`, `<Img>` and `<Path>`; flexbox, gradients, shadows, transforms, clip paths, blur and blend modes; the preview; and MP4 export on the CPU or the GPU.
 
-- `<Img>`, `<Svg>`, `<Audio>`, `<Video>`
+- `<Svg>`, `<Audio>`, `<Video>`
 
 ## License
 

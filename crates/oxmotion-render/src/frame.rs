@@ -1,11 +1,14 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use oxmotion_core::{
-    CompositionInfo, DisplayList, ElementTree, FontRegistration, FrameBuffer, LogMessage, Warning,
+    CompositionInfo, DisplayList, ElementTree, FontRegistration, FrameBuffer, Image, LogMessage,
+    Warning,
 };
 use oxmotion_js::{Console, JsEngine, JsError, LoadOptions, QuickJsEngine};
+use oxmotion_media::Images;
 use oxmotion_raster::{CpuRasterizer, Gpu, GpuRasterizer, Rasterizer};
-use oxmotion_scene::{FontLibrary, SceneBuilder};
+use oxmotion_scene::{FontLibrary, PictureFiles, SceneBuilder};
 
 use crate::RenderError;
 
@@ -22,6 +25,9 @@ pub struct RenderOptions {
     /// Extra threads that share the drawing of one frame; 0 draws on the calling thread.
     /// They aren't used with a GPU.
     pub raster_threads: u16,
+    /// Where decoded images are kept. If you load a project again and again, give it the same
+    /// one each time, so that only the files that have changed are decoded again.
+    pub images: Images,
 }
 
 impl Default for RenderOptions {
@@ -31,6 +37,7 @@ impl Default for RenderOptions {
             system_fonts: true,
             gpu: None,
             raster_threads: 0,
+            images: Images::default(),
         }
     }
 }
@@ -48,11 +55,16 @@ impl FrameRenderer {
     /// Loads the project at `root`, whose compositions are registered in `entry` (such as
     /// `src/index.tsx`), and its fonts.
     pub fn load(root: &Path, entry: &str, options: RenderOptions) -> Result<Self, RenderError> {
+        options.images.recheck();
         let console = options.js.console.clone();
         let rasterizer = rasterizer(&options);
         let engine = QuickJsEngine::load(root, entry, options.js)?;
         let fonts = load_fonts(root, engine.fonts(), options.system_fonts)?;
-        Ok(Self::new(engine, console, fonts, rasterizer))
+        let files = Files {
+            root: root.to_path_buf(),
+            images: options.images,
+        };
+        Ok(Self::new(engine, console, fonts, files, rasterizer))
     }
 
     /// Like `load`, with fonts that were read before. The renderer has a console of its own,
@@ -71,19 +83,24 @@ impl FrameRenderer {
         };
         let engine = QuickJsEngine::load(root, entry, js)?;
         console.take();
-        Ok(Self::new(engine, console, fonts, rasterizer))
+        let files = Files {
+            root: root.to_path_buf(),
+            images: options.images,
+        };
+        Ok(Self::new(engine, console, fonts, files, rasterizer))
     }
 
     fn new(
         engine: QuickJsEngine,
         console: Console,
         fonts: FontLibrary,
+        files: Files,
         rasterizer: Box<dyn Rasterizer>,
     ) -> Self {
         FrameRenderer {
             engine,
             console,
-            scenes: SceneBuilder::new(fonts),
+            scenes: SceneBuilder::new(fonts).with_files(files),
             rasterizer,
         }
     }
@@ -139,6 +156,19 @@ impl FrameRenderer {
             .build(&output.tree, width, height, warnings)
             .map_err(|error| RenderError::Scene { frame, error })?;
         Ok((output.tree, list))
+    }
+}
+
+/// The files of a project, for its pictures.
+struct Files {
+    root: PathBuf,
+    images: Images,
+}
+
+impl PictureFiles for Files {
+    fn image(&self, src: &str) -> Result<Arc<Image>, String> {
+        let image = self.images.get(&self.root, src);
+        image.map_err(|error| error.to_string())
     }
 }
 

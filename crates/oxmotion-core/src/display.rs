@@ -5,7 +5,7 @@ use kurbo::{BezPath, Stroke};
 
 use crate::geometry::short;
 use crate::path::{outline_text, stroke_text};
-use crate::{FontData, Path, Point, RoundedRect, Transform};
+use crate::{FontData, Image, Path, Point, RoundedRect, Transform};
 
 /// An sRGB colour, not premultiplied, 8 bits per channel as in CSS.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -77,10 +77,25 @@ pub struct Gradient {
     pub stops: Vec<GradientStop>,
 }
 
+/// A picture. Outside of it, its outermost pixels continue.
+#[derive(Debug, Clone)]
+pub struct ImagePaint {
+    pub image: Arc<Image>,
+    /// Where it is: from its pixels to the coordinates of what it paints.
+    pub place: Transform,
+}
+
+impl PartialEq for ImagePaint {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.image, &other.image) && self.place == other.place
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Paint {
     Solid(Color),
     Gradient(Gradient),
+    Image(ImagePaint),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -278,7 +293,7 @@ impl DisplayList {
                 }
             };
             if *transform != Transform::IDENTITY {
-                let _ = write!(out, "  matrix({})", transform.0.map(short).join(" "));
+                let _ = write!(out, "  {transform}");
             }
             out.push('\n');
         }
@@ -308,6 +323,9 @@ impl fmt::Display for Paint {
         let gradient = match self {
             Paint::Solid(color) => return write!(f, "{color}"),
             Paint::Gradient(gradient) => gradient,
+            Paint::Image(ImagePaint { image, place }) => {
+                return write!(f, "image({image} {place})");
+            }
         };
         match gradient.kind {
             GradientKind::Linear { start, end } => write!(

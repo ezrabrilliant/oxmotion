@@ -1,11 +1,18 @@
 //! Elements that draw a picture instead of having children, and how large they are.
 
 mod dashes;
+mod image;
 mod path;
 
-use oxmotion_core::{DisplayItem, ElementKind, ElementTree, Node, Point, Rect, Transform, Warning};
-use taffy::{MaybeMath, MaybeResolve, ResolveOrZero, Size};
+use std::sync::Arc;
 
+use oxmotion_core::{
+    DisplayItem, ElementKind, ElementTree, Image, Node, Point, Rect, RoundedRect, Transform,
+    Warning,
+};
+use taffy::{MaybeMath, MaybeResolve, ResolveOrZero, Size, SizingMode};
+
+use crate::SceneError;
 use crate::css::{Parser, Position, ValueError, parse};
 use crate::style::Style;
 use path::{PathCache, PathPicture};
@@ -25,39 +32,75 @@ pub(crate) enum Fit {
     ScaleDown,
 }
 
+/// Gives a scene the files that its pictures name.
+pub trait PictureFiles {
+    /// The image in the file `src`. The error says what is wrong with it, and names the file.
+    fn image(&self, src: &str) -> Result<Arc<Image>, String>;
+}
+
 /// What one picture element draws.
 #[derive(Debug)]
 pub(crate) struct Picture {
     /// Its size without any style, in pixels.
     size: Size<f32>,
-    /// Whether it is scaled to its box. If not, one unit is always a pixel.
-    scales: bool,
-    content: PathPicture,
+    /// How it is scaled to its box, unless its style says so. `None` if one unit is always a
+    /// pixel, whatever the style says.
+    fit: Option<Fit>,
+    content: Content,
+}
+
+#[derive(Debug)]
+enum Content {
+    Path(PathPicture),
+    Image(Arc<Image>),
 }
 
 /// Reads picture elements. It keeps parsed paths between frames.
 #[derive(Default)]
 pub(crate) struct PictureReader {
     paths: PathCache,
+    files: Option<Box<dyn PictureFiles>>,
 }
 
 impl PictureReader {
+    pub(crate) fn set_files(&mut self, files: impl PictureFiles + 'static) {
+        self.files = Some(Box::new(files));
+    }
+
     /// The pictures of the tree: one entry per node, which is `None` for other elements.
     pub(crate) fn pictures(
         &mut self,
         tree: &ElementTree,
         styles: &[Style],
         warnings: &mut Vec<Warning>,
-    ) -> Vec<Option<Picture>> {
+    ) -> Result<Vec<Option<Picture>>, SceneError> {
         let nodes = tree.nodes.iter().zip(styles);
-        let mut read = |(node, style): (&Node, &Style)| match node.kind {
-            ElementKind::Path => {
-                let mut props = Props { node, warnings };
-                Some(self.paths.picture(&mut props, style))
-            }
-            _ => None,
+        let mut read = |(node, style): (&Node, &Style)| {
+            let mut props = Props { node, warnings };
+            Ok(match node.kind {
+                ElementKind::Path => Some(self.paths.picture(&mut props, style)),
+                ElementKind::Img => Some(image::picture(self.image(&props)?)),
+                _ => None,
+            })
         };
         nodes.map(&mut read).collect()
+    }
+
+    fn image(&self, props: &Props<'_>) -> Result<Arc<Image>, SceneError> {
+        let src = props.text("src").filter(|src| !src.is_empty());
+        let image = match (src, &self.files) {
+            (Some(src), Some(files)) => files.image(&src),
+            (Some(src), None) => Err(format!("{src} can't be read here")),
+            (None, _) => Err(
+                "src is missing; put the image in public/ and write src={staticFile(\"name.png\")}"
+                    .to_string(),
+            ),
+        };
+        image.map_err(|problem| SceneError::Picture {
+            element: props.node.kind,
+            problem,
+            source_location: props.node.source.clone(),
+        })
     }
 }
 
@@ -67,7 +110,8 @@ impl Picture {
     /// shape.
     pub(crate) fn measure(&self, inputs: &taffy::LayoutInput, style: &taffy::Style) -> Size<f32> {
         let no_calc = |_, _| 0.0;
-        let width = inputs.parent_size.width;
+        let parent = inputs.parent_size;
+        let width = parent.width;
         let edges = style.padding.resolve_or_zero(width, no_calc).sum_axes()
             + style.border.resolve_or_zero(width, no_calc).sum_axes();
         // Sizes are those of the border box; the picture has what is left inside of it.
@@ -75,16 +119,19 @@ impl Picture {
             width: size.width.map(|w| (w - edges.width).max(0.0)),
             height: size.height.map(|h| (h - edges.height).max(0.0)),
         };
-        let limit = |size: Size<taffy::LengthPercentageAuto>| {
-            content(size.maybe_resolve(inputs.parent_size, no_calc))
-        };
+        let limit =
+            |size: Size<taffy::LengthPercentageAuto>| content(size.maybe_resolve(parent, no_calc));
         let (min, max) = (limit(style.min_size), limit(style.max_size));
-        let own = content(style.size.maybe_resolve(inputs.parent_size, no_calc));
+        // taffy also asks how large the content would be without the size in the style.
+        let own = match inputs.sizing_mode {
+            SizingMode::InherentSize => content(style.size.maybe_resolve(parent, no_calc)),
+            SizingMode::ContentSize => Size::NONE,
+        };
         let own = own.maybe_clamp(min, max);
         let known = content(inputs.known_dimensions).or(own);
 
         let natural = self.size;
-        let has_shape = self.scales && natural.width > 0.0 && natural.height > 0.0;
+        let has_shape = self.fit.is_some() && natural.width > 0.0 && natural.height > 0.0;
         let ratio = has_shape.then(|| natural.width / natural.height);
         let Some(ratio) = style.aspect_ratio.or(ratio) else {
             return known.unwrap_or(natural);
@@ -106,21 +153,25 @@ impl Picture {
     /// Draws the picture in `area`, the content box of its element.
     pub(crate) fn draw(
         &self,
-        area: Rect,
+        area: RoundedRect,
         transform: &Transform,
         style: &Style,
         items: &mut Vec<DisplayItem>,
     ) {
-        let place = if self.scales {
-            let fit = style.fit.unwrap_or(Fit::Contain);
-            let Some(place) = placed(self.size, area, fit, style.fit_position) else {
-                return;
-            };
-            place
-        } else {
-            Transform::translate(area.x, area.y)
+        let place = match self.fit {
+            Some(fit) => {
+                let fit = style.fit.unwrap_or(fit);
+                placed(self.size, area.rect, fit, style.fit_position)
+            }
+            None => Some(Transform::translate(area.rect.x, area.rect.y)),
         };
-        self.content.draw(&transform.then_inner(&place), items);
+        let Some(place) = place else {
+            return;
+        };
+        match &self.content {
+            Content::Path(path) => path.draw(&transform.then_inner(&place), items),
+            Content::Image(image) => image::draw(image, place, area, *transform, items),
+        }
     }
 }
 
@@ -209,6 +260,7 @@ impl<'a> Props<'a> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     use crate::SceneBuilder;
     use crate::testing::{test_fonts, tree};
 
@@ -229,6 +281,112 @@ mod tests {
         let text = scene.to_text();
         let items = text.strip_prefix("frame 200x100\n").unwrap();
         (items.to_string(), messages)
+    }
+
+    /// Has one image, of 40×20 pixels.
+    struct Files;
+
+    impl PictureFiles for Files {
+        fn image(&self, src: &str) -> Result<Arc<Image>, String> {
+            if src != "a.png" {
+                return Err(format!("{src} doesn't exist"));
+            }
+            Ok(Arc::new(Image::new(src, 40, 20, vec![255; 40 * 20 * 4])))
+        }
+    }
+
+    /// The display list of an `<Img>` with this JSON inside of its node, in the corner of a
+    /// 200×100 frame.
+    fn image(node: &str) -> Result<String, String> {
+        let nodes = format!(
+            r#"[
+                {{"kind":"Box","parent":null,"style":{{"alignItems":"flex-start"}}}},
+                {{"kind":"Img","parent":0,{node}}}
+            ]"#
+        );
+        let mut warnings = Vec::new();
+        let scene = SceneBuilder::new(test_fonts())
+            .with_files(Files)
+            .build(&tree(&nodes), 200, 100, &mut warnings)
+            .map_err(|error| error.to_string())?;
+        assert_eq!(warnings, [], "{node}");
+        let text = scene.to_text();
+        Ok(text.strip_prefix("frame 200x100\n").unwrap().to_string())
+    }
+
+    /// Like `image`, for the image that exists and a style without its braces.
+    fn styled(style: &str) -> String {
+        image(&format!(r#""props":{{"src":"a.png"}},"style":{{{style}}}"#)).unwrap()
+    }
+
+    #[test]
+    fn an_image_has_its_own_size_and_fills_its_box() {
+        assert_eq!(
+            styled(""),
+            "fill 0 0 40x20  image(\"a.png\" 40x20 matrix(1 0 0 1 0 0))\n"
+        );
+        assert_eq!(
+            styled(r#""width":80"#),
+            "fill 0 0 80x40  image(\"a.png\" 40x20 matrix(2 0 0 2 0 0))\n"
+        );
+        assert_eq!(
+            styled(r#""width":80,"height":80,"padding":10,"borderRadius":15"#),
+            "fill 10 10 60x60 r=5  image(\"a.png\" 40x20 matrix(1.5 0 0 3 10 10))\n"
+        );
+    }
+
+    #[test]
+    fn an_image_that_is_too_large_is_cut_off() {
+        assert_eq!(
+            styled(r#""width":60,"height":60,"objectFit":"cover""#),
+            "fill 0 0 60x60  image(\"a.png\" 40x20 matrix(3 0 0 3 -30 0))\n"
+        );
+        assert_eq!(
+            styled(
+                r#""width":60,"height":60,"objectFit":"cover","objectPosition":"right","borderRadius":8"#
+            ),
+            "fill 0 0 60x60 r=8  image(\"a.png\" 40x20 matrix(3 0 0 3 -60 0))\n"
+        );
+        assert_eq!(
+            styled(r#""width":30,"height":50,"objectFit":"none""#),
+            "fill 0 15 30x20  image(\"a.png\" 40x20 matrix(1 0 0 1 -5 15))\n"
+        );
+    }
+
+    #[test]
+    fn empty_space_around_an_image_stays_empty() {
+        assert_eq!(
+            styled(r#""width":60,"height":60,"objectFit":"contain""#),
+            "fill 0 15 60x30  image(\"a.png\" 40x20 matrix(1.5 0 0 1.5 0 15))\n"
+        );
+        // The corners still belong to the box, as in a browser.
+        assert_eq!(
+            styled(r#""width":60,"height":60,"objectFit":"contain","borderRadius":30"#),
+            "push clip 0 0 60x60 r=30\n  \
+             fill 0 15 60x30  image(\"a.png\" 40x20 matrix(1.5 0 0 1.5 0 15))\npop\n"
+        );
+        assert_eq!(
+            styled(r#""width":60,"height":60,"objectFit":"none","objectPosition":"100px 0""#),
+            ""
+        );
+    }
+
+    #[test]
+    fn an_image_without_a_file_is_an_error() {
+        let source = r#""source":{"file":"src/Intro.tsx","line":12,"column":7}"#;
+        assert_eq!(
+            image(&format!(r#""props":{{"src":"b.png"}},{source}"#)),
+            Err("src/Intro.tsx:12:7: <Img>: b.png doesn't exist".to_string())
+        );
+        for props in ["", r#""src":"""#] {
+            assert_eq!(
+                image(&format!(r#""props":{{{props}}}"#)),
+                Err(
+                    "<Img>: src is missing; put the image in public/ and write src={staticFile(\"name.png\")}"
+                        .to_string()
+                )
+            );
+        }
     }
 
     /// Like `path`, for a node that causes no warnings.
