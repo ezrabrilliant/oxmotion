@@ -76,7 +76,7 @@ pub fn run(args: RenderArgs) -> Result<(), CliError> {
     video.crf = args.crf;
     video.strict = args.strict;
     video.concurrency = args.concurrency.map(usize::from);
-    let root = find_project()?;
+    let root = find_project(ENTRY)?;
     let input_props = args.props.as_deref().map(read_props).transpose()?;
     // First of all, so that nobody waits for a video that can't be written.
     let ffmpeg = Ffmpeg::find().map_err(|e| CliError::Usage(e.to_string()))?;

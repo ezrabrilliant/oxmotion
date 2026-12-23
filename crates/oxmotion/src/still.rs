@@ -43,7 +43,7 @@ pub fn run(args: &StillArgs) -> Result<(), CliError> {
             output.display()
         )));
     }
-    let root = find_project()?;
+    let root = find_project(ENTRY)?;
     let options = RenderOptions {
         js: LoadOptions {
             input_props: args.props.as_deref().map(read_props).transpose()?,

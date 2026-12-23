@@ -9,6 +9,7 @@ repository.workspace = true
 
 [dependencies]
 clap.workspace = true
+oxmotion-preview.workspace = true
 oxmotion-render.workspace = true
 serde_json.workspace = true
 

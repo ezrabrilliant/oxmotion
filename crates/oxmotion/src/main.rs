@@ -2,10 +2,13 @@
 
 mod gpu;
 mod licenses;
+mod new;
+mod preview;
 mod project;
 mod render;
 mod signals;
 mod still;
+mod types;
 
 use std::fmt::Display;
 use std::io::Write;
@@ -24,11 +27,15 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Make a new project
+    New(new::NewArgs),
+    /// Play the project in a window that follows every change
+    Preview(preview::PreviewArgs),
     /// Render a video as MP4
     Render(render::RenderArgs),
     /// Render one frame as a PNG image
     Still(still::StillArgs),
-    /// Show the licences of oxmotion and of the font it contains
+    /// Show the licences of oxmotion and of the fonts it contains
     Licenses,
 }
 
@@ -70,6 +77,8 @@ impl From<RenderError> for CliError {
 
 fn main() -> ExitCode {
     let result = match Cli::parse().command {
+        Command::New(args) => new::run(&args),
+        Command::Preview(args) => preview::run(args),
         Command::Render(args) => render::run(args),
         Command::Still(args) => still::run(&args),
         Command::Licenses => {

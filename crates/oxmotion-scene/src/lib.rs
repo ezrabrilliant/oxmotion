@@ -13,6 +13,6 @@ mod testing;
 mod text;
 
 pub use error::SceneError;
-pub use fonts::{FontLibrary, INTER_LICENSE};
+pub use fonts::{FontLibrary, INTER, INTER_LICENSE};
 pub use scene::SceneBuilder;
 pub use style::style_declarations;

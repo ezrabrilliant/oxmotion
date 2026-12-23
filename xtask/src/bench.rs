@@ -1,6 +1,5 @@
 //! `cargo xtask bench`: how long exports take, compared with Remotion. See bench/README.md.
 
-use std::error::Error;
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -10,7 +9,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use serde_json::{Value, json};
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 
-type Result<T> = std::result::Result<T, Box<dyn Error>>;
+use crate::command::{Result, check, output, program, target_folder};
 
 const SCENES: [&str; 3] = ["simple-spring", "layer-heavy", "kinetic-text"];
 
@@ -437,25 +436,6 @@ fn time(command: &mut Command) -> Result<f64> {
     Ok(start.elapsed().as_secs_f64())
 }
 
-/// Runs a program. What it prints is only shown if it fails.
-fn check(command: &mut Command) -> Result<()> {
-    output(command).map(drop)
-}
-
-/// Runs a program and returns what it prints.
-fn output(command: &mut Command) -> Result<String> {
-    let output = command
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|error| format!("can't run {}: {error}", command.get_program().display()))?;
-    let text = String::from_utf8_lossy(&output.stdout).into_owned();
-    if output.status.success() {
-        return Ok(text);
-    }
-    let errors = String::from_utf8_lossy(&output.stderr);
-    Err(format!("{command:?} failed:\n{text}{errors}").into())
-}
-
 /// The number that a program prints.
 fn printed(command: &mut Command) -> Result<f64> {
     Ok(output(command)?.trim().parse()?)
@@ -532,26 +512,6 @@ fn median(times: &[f64]) -> f64 {
     } else {
         (sorted[middle - 1] + sorted[middle]) / 2.0
     }
-}
-
-/// `npm` and its like are scripts on Windows, which only start with their full name.
-fn program(name: &str) -> Command {
-    if cfg!(windows) {
-        Command::new(format!("{name}.cmd"))
-    } else {
-        Command::new(name)
-    }
-}
-
-fn target_folder(root: &Path) -> Result<PathBuf> {
-    let metadata = output(
-        Command::new(env!("CARGO"))
-            .args(["metadata", "--format-version=1", "--no-deps"])
-            .current_dir(root),
-    )?;
-    let metadata: Value = serde_json::from_str(&metadata)?;
-    let folder = metadata["target_directory"].as_str();
-    Ok(folder.ok_or("cargo names its target folder")?.into())
 }
 
 /// Today's date (UTC), such as 2026-12-24.

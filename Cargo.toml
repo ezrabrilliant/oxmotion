@@ -14,6 +14,7 @@ oxmotion-core = { path = "crates/oxmotion-core" }
 oxmotion-encode = { path = "crates/oxmotion-encode" }
 oxmotion-js = { path = "crates/oxmotion-js" }
 oxmotion-media = { path = "crates/oxmotion-media" }
+oxmotion-preview = { path = "crates/oxmotion-preview" }
 oxmotion-raster = { path = "crates/oxmotion-raster" }
 oxmotion-render = { path = "crates/oxmotion-render" }
 oxmotion-scene = { path = "crates/oxmotion-scene" }
@@ -49,6 +50,13 @@ glifo = { version = "=0.6.0", default-features = false }
 process-wrap = { version = "11.1", default-features = false, features = ["std", "job-object", "kill-on-drop"] }
 ctrlc = "3.5"
 signal-hook = { version = "0.4", default-features = false }
+# The preview window.
+eframe = { version = "=0.38.1", default-features = false, features = ["accesskit", "clipboard", "system_fonts", "wayland", "wgpu_no_default_features", "x11"] }
+egui_kittest = { version = "=0.38.1", features = ["eframe", "wgpu"] }
+# The window's font for code.
+epaint_default_fonts = { version = "=0.38.1", default-features = false }
+# Watches the project's files for the preview.
+notify = "9.0.1"
 clap = { version = "4.6", features = ["derive"] }
 png = "0.18"
 serde = { version = "1", features = ["derive"] }

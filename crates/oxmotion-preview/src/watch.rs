@@ -1,0 +1,275 @@
+//! Notices when the files of a project change.
+
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use notify::{Config, Event, EventKindMask, RecommendedWatcher, RecursiveMode, Watcher as _};
+
+/// Editors save a file in several steps. This long after the last one, it is complete.
+const QUIET: Duration = Duration::from_millis(50);
+
+/// The longest time that a change waits for others, for files that change all the time.
+const LONGEST: Duration = Duration::from_millis(500);
+
+/// Folders whose files don't belong to the video, next to those that start with a dot.
+const IGNORED: [&str; 3] = ["node_modules", "out", "target"];
+
+/// The files outside of `public` that a video can be made of.
+const SOURCES: [&str; 5] = ["tsx", "ts", "jsx", "js", "json"];
+
+/// Whether one watch can cover a folder with everything in it. inotify needs one for each
+/// folder, which are too many in `node_modules`.
+const COVERS_ALL: bool = cfg!(any(windows, target_os = "macos"));
+
+/// Watches a project until it is dropped.
+pub struct Watcher {
+    messages: Sender<Message>,
+    thread: Option<JoinHandle<()>>,
+}
+
+enum Message {
+    Event(notify::Result<Event>),
+    Stop,
+}
+
+impl Watcher {
+    /// Calls `changed` on another thread, soon after files of the project at `root` changed.
+    pub fn start(root: &Path, changed: impl Fn() + Send + 'static) -> notify::Result<Self> {
+        let (messages, received) = channel();
+        let events = messages.clone();
+        let on_event = move |event| {
+            // The thread only ends when nobody needs events any more.
+            let _ = events.send(Message::Event(event));
+        };
+        // Without this, reading a file is an event too, and every reload causes the next one.
+        let config = Config::default().with_event_kinds(EventKindMask::CORE);
+        let mut files = Files {
+            // macOS reports real paths, whatever path is watched.
+            root: root.canonicalize()?,
+            watcher: RecommendedWatcher::new(on_event, config)?,
+        };
+        files.watch()?;
+        let thread = std::thread::Builder::new()
+            .name("oxmotion files".to_string())
+            .spawn(move || files.report(&received, changed))?;
+        Ok(Watcher {
+            messages,
+            thread: Some(thread),
+        })
+    }
+}
+
+impl Drop for Watcher {
+    fn drop(&mut self) {
+        let _ = self.messages.send(Message::Stop);
+        if let Some(thread) = self.thread.take() {
+            // If it panicked, it has said so already.
+            let _ = thread.join();
+        }
+    }
+}
+
+struct Files {
+    root: PathBuf,
+    watcher: RecommendedWatcher,
+}
+
+impl Files {
+    fn watch(&mut self) -> notify::Result<()> {
+        if COVERS_ALL {
+            return self.watcher.watch(&self.root, RecursiveMode::Recursive);
+        }
+        self.watcher
+            .watch(&self.root, RecursiveMode::NonRecursive)?;
+        for entry in std::fs::read_dir(&self.root)? {
+            self.watch_folder(&entry?.path())?;
+        }
+        Ok(())
+    }
+
+    /// Watches a folder of the project, unless it is ignored.
+    fn watch_folder(&mut self, path: &Path) -> notify::Result<()> {
+        if path.is_dir() && !path.file_name().is_some_and(is_ignored) {
+            self.watcher.watch(path, RecursiveMode::Recursive)?;
+        }
+        Ok(())
+    }
+
+    /// Calls `changed` once for changes that happen together.
+    fn report(mut self, received: &Receiver<Message>, changed: impl Fn()) {
+        while let Ok(Message::Event(event)) = received.recv() {
+            if !self.is_change(event) {
+                continue;
+            }
+            let first = Instant::now();
+            let mut last = first;
+            loop {
+                let quiet = QUIET.saturating_sub(last.elapsed());
+                let left = quiet.min(LONGEST.saturating_sub(first.elapsed()));
+                match received.recv_timeout(left) {
+                    Ok(Message::Event(event)) => {
+                        if self.is_change(event) {
+                            last = Instant::now();
+                        }
+                    }
+                    Err(RecvTimeoutError::Timeout) => break,
+                    Ok(Message::Stop) | Err(RecvTimeoutError::Disconnected) => return,
+                }
+                if first.elapsed() >= LONGEST {
+                    break;
+                }
+            }
+            changed();
+        }
+    }
+
+    /// Whether the video can look different after this event.
+    fn is_change(&mut self, event: notify::Result<Event>) -> bool {
+        let Ok(event) = event else {
+            // Something can't be watched any more. Reading the files again says what it is.
+            return true;
+        };
+        if !COVERS_ALL {
+            let is_new = event.kind.is_create() || event.kind.is_modify();
+            let in_root = |path: &&PathBuf| path.parent() == Some(&*self.root);
+            let folders: Vec<_> = event.paths.iter().filter(in_root).cloned().collect();
+            for folder in folders.iter().filter(|_| is_new) {
+                // If it is gone again, there is another event.
+                let _ = self.watch_folder(folder);
+            }
+        }
+        // `need_rescan`: there were more events than the system can remember.
+        event.need_rescan() || event.paths.iter().any(|path| is_part_of(&self.root, path))
+    }
+}
+
+/// Whether a video in `root` can be made of this file or folder.
+fn is_part_of(root: &Path, path: &Path) -> bool {
+    let Ok(inside) = path.strip_prefix(root) else {
+        return true;
+    };
+    let Some(first) = inside.iter().next() else {
+        return true;
+    };
+    if is_ignored(first) {
+        return false;
+    }
+    let extension = inside.extension().map(OsStr::to_ascii_lowercase);
+    match extension.as_deref().and_then(OsStr::to_str) {
+        _ if first == "public" => true,
+        Some(extension) => SOURCES.contains(&extension),
+        // A folder that was renamed, for example.
+        None => true,
+    }
+}
+
+fn is_ignored(name: &OsStr) -> bool {
+    let name = name.to_string_lossy();
+    name.starts_with('.') || IGNORED.contains(&&*name)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::sync::mpsc::channel;
+
+    use super::*;
+
+    #[test]
+    fn only_files_that_a_video_can_be_made_of_count() {
+        let root = Path::new("project");
+        let part_of = |path: &str| is_part_of(root, &root.join(path));
+        for path in [
+            "src/Intro.tsx",
+            "src/deep/theme.JSON",
+            "shared/colors.ts",
+            "public/logo.svg",
+            "public/fonts/Mine.ttf",
+            "src/parts",
+            "",
+        ] {
+            assert!(part_of(path), "{path}");
+        }
+        for path in [
+            "node_modules/x/index.js",
+            "out/Intro.mp4",
+            "out",
+            ".git/index",
+            ".oxmotion/types/index.d.ts",
+            "video.mp4.123.part",
+            "notes.md",
+        ] {
+            assert!(!part_of(path), "{path}");
+        }
+        assert!(is_part_of(root, Path::new("elsewhere/a.md")));
+    }
+
+    #[test]
+    fn changes_that_happen_together_are_reported_once() {
+        let project = tempfile::tempdir().unwrap();
+        let root = project.path();
+        for folder in ["src", "out", "node_modules/x"] {
+            fs::create_dir_all(root.join(folder)).unwrap();
+        }
+        let (sender, reports) = channel();
+        let watcher = Watcher::start(root, move || sender.send(()).unwrap()).unwrap();
+        // macOS can still report what happened just before.
+        while reports.recv_timeout(Duration::from_millis(500)).is_ok() {}
+
+        let is_reported = || reports.recv_timeout(Duration::from_secs(10)).is_ok();
+        let is_quiet = || reports.recv_timeout(Duration::from_millis(300)).is_err();
+        for text in ["a", "b", "c"] {
+            fs::write(root.join("src/index.tsx"), text).unwrap();
+        }
+        assert!(is_reported());
+        assert!(is_quiet());
+
+        // Reading isn't a change, and neither are files that don't belong to the video.
+        fs::read(root.join("src/index.tsx")).unwrap();
+        fs::write(root.join("out/Intro.mp4"), "video").unwrap();
+        fs::write(root.join("node_modules/x/index.js"), "code").unwrap();
+        fs::write(root.join("notes.md"), "note").unwrap();
+        assert!(is_quiet());
+
+        // A folder that wasn't there at the start.
+        fs::create_dir(root.join("public")).unwrap();
+        assert!(is_reported());
+        while !is_quiet() {}
+        fs::write(root.join("public/logo.svg"), "logo").unwrap();
+        assert!(is_reported());
+        while !is_quiet() {}
+
+        // Many editors write a new file and give it the name of the old one.
+        fs::write(root.join("src/index.tsx.tmp"), "d").unwrap();
+        fs::rename(root.join("src/index.tsx.tmp"), root.join("src/index.tsx")).unwrap();
+        assert!(is_reported());
+
+        drop(watcher);
+        fs::write(root.join("src/index.tsx"), "e").unwrap();
+        while reports.recv().is_ok() {}
+    }
+
+    #[test]
+    fn a_file_that_changes_all_the_time_is_reported_all_the_same() {
+        let project = tempfile::tempdir().unwrap();
+        let (sender, reports) = channel();
+        let _watcher = Watcher::start(project.path(), move || {
+            let _ = sender.send(());
+        })
+        .unwrap();
+        let start = Instant::now();
+        while reports.try_recv().is_err() {
+            assert!(start.elapsed() < Duration::from_secs(10));
+            fs::write(project.path().join("a.ts"), "a").unwrap();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn a_folder_that_does_not_exist_is_an_error() {
+        assert!(Watcher::start(Path::new("does/not/exist"), || {}).is_err());
+    }
+}

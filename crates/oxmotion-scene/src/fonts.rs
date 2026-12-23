@@ -15,8 +15,9 @@ use crate::SceneError;
 /// looks the same on every machine.
 pub(crate) const DEFAULT_FAMILY: &str = "Inter";
 
-/// Inter: a variable font with weights from 100 to 900 and an optical size axis.
-static INTER: &[u8] = include_bytes!("../assets/Inter.ttf");
+/// The built-in font Inter: a variable font with weights from 100 to 900 and an optical size
+/// axis.
+pub static INTER: &[u8] = include_bytes!("../assets/Inter.ttf");
 
 /// The licence of the built-in font Inter, the SIL Open Font License. It has to come with
 /// every program that contains the font.

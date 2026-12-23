@@ -9,11 +9,18 @@ pub fn run() {
 oxmotion {version} is licensed under MIT or Apache-2.0, at your choice:
 {repository}
 
-It contains the font Inter, which has this licence:
+It contains two fonts.
 
-{inter}",
+Inter, for videos and for the window of the preview:
+
+{inter}
+
+Hack, for code in the window of the preview:
+
+{hack}",
         version = env!("CARGO_PKG_VERSION"),
         repository = env!("CARGO_PKG_REPOSITORY"),
-        inter = oxmotion_render::INTER_LICENSE,
+        inter = oxmotion_render::INTER_LICENSE.trim_end(),
+        hack = oxmotion_preview::HACK_LICENSE,
     );
 }

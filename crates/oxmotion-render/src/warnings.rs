@@ -5,7 +5,7 @@ use oxmotion_core::{SourceLocation, Warning};
 
 /// Collects warnings so that each different one is shown once, with a count. An element
 /// that warns usually does so on every frame.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct WarningLog {
     /// In the order they first appeared.
     counted: Vec<(Warning, u64)>,
@@ -25,6 +25,11 @@ impl WarningLog {
             }
             self.counted[index].1 += 1;
         }
+    }
+
+    /// The different warnings, in the order in which they first appeared.
+    pub fn iter(&self) -> impl Iterator<Item = &Warning> {
+        self.counted.iter().map(|(warning, _)| warning)
     }
 
     /// Whether there is nothing to show.

@@ -4,18 +4,18 @@ use std::path::PathBuf;
 
 use crate::CliError;
 
-/// The file that registers the compositions.
+/// The file that registers the compositions, unless the user names another.
 pub const ENTRY: &str = "src/index.tsx";
 
-/// The project is the current folder.
-pub fn find_project() -> Result<PathBuf, CliError> {
+/// The project is the current folder, if it has the file `entry`.
+pub fn find_project(entry: &str) -> Result<PathBuf, CliError> {
     let root = std::env::current_dir()
         .map_err(|e| CliError::Usage(format!("can't find the current folder: {e}")))?;
-    if root.join(ENTRY).is_file() {
+    if root.join(entry).is_file() {
         return Ok(root);
     }
     Err(CliError::Usage(format!(
-        "there is no {ENTRY} in {}; run oxmotion in your project's folder",
+        "there is no {entry} in {}; run oxmotion in your project's folder",
         root.display()
     )))
 }

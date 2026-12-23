@@ -1,6 +1,8 @@
 //! Development tasks, run with `cargo xtask <task>`.
 
 mod bench;
+mod command;
+mod types;
 
 use std::process::{Command, ExitCode};
 
@@ -11,6 +13,8 @@ Tasks:
   bless      accept the current output of tests/scenes/ as the new tests/snapshots/
   test-gpu   run every test that can draw on the GPU, with FFmpeg; OXMOTION_GPU=software
              uses a driver that needs no GPU
+  types      check the TypeScript types that editors get, with the TypeScript compiler (needs
+             Node.js)
   bench      compare export times with Remotion's; see bench/README.md";
 
 fn main() -> ExitCode {
@@ -18,16 +22,21 @@ fn main() -> ExitCode {
     match task.as_deref() {
         Some("bless") => bless(),
         Some("test-gpu") => test_gpu(),
-        Some("bench") => match bench::run(std::env::args().skip(2)) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(error) => {
-                eprintln!("{error}");
-                ExitCode::FAILURE
-            }
-        },
+        Some("types") => finish(types::run()),
+        Some("bench") => finish(bench::run(std::env::args().skip(2))),
         _ => {
             eprintln!("{USAGE}");
             ExitCode::from(2)
+        }
+    }
+}
+
+fn finish(result: command::Result<()>) -> ExitCode {
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("{error}");
+            ExitCode::FAILURE
         }
     }
 }
@@ -58,6 +67,7 @@ fn test_gpu() -> ExitCode {
     run(cargo()
         .args(["test", "--locked", "--package", "oxmotion-raster"])
         .args(["--package", "oxmotion-render", "--package", "oxmotion"])
+        .args(["--package", "oxmotion-preview"])
         .args(["--", "--include-ignored"])
         .env("OXMOTION_GPU", driver))
 }

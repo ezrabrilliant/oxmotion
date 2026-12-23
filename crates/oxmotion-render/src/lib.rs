@@ -24,7 +24,7 @@ mod warnings;
 mod window;
 
 pub use error::RenderError;
-pub use frame::{FrameRenderer, RenderOptions, on_render_thread};
+pub use frame::{FrameRenderer, RenderOptions, on_render_thread, render_thread};
 pub use image::encode_png;
 pub use oxmotion_core::{
     CompositionInfo, DisplayList, ElementTree, FrameBuffer, LogLevel, LogMessage, SourceLocation,
@@ -34,7 +34,7 @@ pub use oxmotion_encode::{EncodeError, Ffmpeg, FfmpegError};
 pub use oxmotion_js::{Console, JsError, LoadOptions};
 pub use oxmotion_media::AssetError;
 pub use oxmotion_raster::{Driver, Gpu, GpuError, RasterError};
-pub use oxmotion_scene::{INTER_LICENSE, SceneError};
+pub use oxmotion_scene::{INTER, INTER_LICENSE, SceneError};
 pub use project::{Project, RenderedFrame};
 pub use types::type_declarations;
 pub use video::{Event, Progress, Video};

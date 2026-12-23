@@ -21,6 +21,18 @@ jobs:
       # --locked fails the build if Cargo.lock is stale instead of updating it.
       - run: cargo clippy --workspace --all-targets --locked
 
+  # What editors know about oxmotion, checked by the TypeScript compiler.
+  types:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: cargo xtask types
+
   test:
     strategy:
       fail-fast: false

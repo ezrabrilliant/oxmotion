@@ -1,0 +1,23 @@
+[package]
+name = "oxmotion-preview"
+description = "The preview window of oxmotion: plays a project and reloads it when a file is saved"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+eframe.workspace = true
+epaint_default_fonts.workspace = true
+notify.workspace = true
+oxmotion-render.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+egui_kittest.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

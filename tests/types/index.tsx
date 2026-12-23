@@ -1,0 +1,78 @@
+// What the types allow, and what they have to refuse. Only the TypeScript compiler reads this
+// file: `cargo xtask types`. Each `@ts-expect-error` is an error itself if there is none.
+
+import {
+  Box,
+  Composition,
+  Fill,
+  Sequence,
+  Span,
+  Text,
+  interpolate,
+  loadFont,
+  spring,
+  type BoxStyle,
+  type Node,
+} from "oxmotion";
+
+const Title = ({ title }: { title: string }) => <Text>{title}</Text>;
+const Dot = ({ size = 3 }: { size?: number }) => <Box style={{ width: size }} />;
+const Many = ({ children }: { children?: Node }) => (
+  <Fill>
+    {children}
+    {[1, 2].map((i) => <Dot key={i} />)}
+  </Fill>
+);
+const row: BoxStyle = { flexDirection: "row", gap: 4 };
+const video = { width: 1, height: 1, fps: 1, durationInFrames: 1 };
+
+export const right = [
+  <Many>
+    <Title title="a" />
+    <Text>one <Span style={{ color: "red" }}>two</Span> {3}</Text>
+  </Many>,
+  <Many />,
+  <Box style={row}>{false && <Dot />}</Box>,
+  <Composition id="Dot" component={Dot} {...video} />,
+  <Composition id="Title" component={Title} {...video} defaultProps={{ title: "x" }} />,
+  <Composition id="Nothing" component={() => null} {...video} />,
+  <Sequence from={3} name="x"><Dot /></Sequence>,
+];
+console.log("typed", 1);
+
+export const wrong = [
+  // @ts-expect-error unknown property
+  <Box style={{ zIndex: 3 }} />,
+  // @ts-expect-error unknown word
+  <Box style={{ display: "grid" }} />,
+  // @ts-expect-error a colour isn't a number
+  <Box style={{ background: 3 }} />,
+  // @ts-expect-error text can't arrange children
+  <Text style={{ alignItems: "center" }}>a</Text>,
+  // @ts-expect-error a span has no size
+  <Text><Span style={{ width: 3 }}>a</Span></Text>,
+  // @ts-expect-error unknown prop
+  <Box className="a" />,
+  // @ts-expect-error not an element
+  <div />,
+  // @ts-expect-error missing prop
+  <Title />,
+  // @ts-expect-error wrong prop
+  <Title title={3} />,
+  // @ts-expect-error the component needs a title
+  <Composition id="Title" component={Title} {...video} />,
+  // @ts-expect-error the title has the wrong type
+  <Composition id="Title" component={Title} {...video} defaultProps={{ title: 3 }} />,
+  // @ts-expect-error no size
+  <Composition id="Dot" component={Dot} fps={1} durationInFrames={1} />,
+  // @ts-expect-error objects aren't text
+  <Text>{{ a: 1 }}</Text>,
+  // @ts-expect-error a frame is a number
+  interpolate("a", [0, 1], [0, 1]),
+  // @ts-expect-error unknown word
+  interpolate(1, [0, 1], [0, 1], { extrapolateLeft: "stop" }),
+  // @ts-expect-error no frame
+  spring({ fps: 30 }),
+  // @ts-expect-error no file
+  loadFont({ family: "a" }),
+];

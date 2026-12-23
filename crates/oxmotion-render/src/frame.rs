@@ -185,8 +185,8 @@ pub fn on_render_thread<T: Send>(work: impl FnOnce() -> T + Send) -> T {
     })
 }
 
-/// A thread that can run a `FrameRenderer`.
-pub(crate) fn render_thread() -> std::thread::Builder {
+/// A thread whose stack is large enough for a `FrameRenderer`.
+pub fn render_thread() -> std::thread::Builder {
     std::thread::Builder::new()
         .name("oxmotion-render".into())
         .stack_size(STACK_BYTES)
