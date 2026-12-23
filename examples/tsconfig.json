@@ -1,0 +1,27 @@
+{
+  // For your editor. oxmotion doesn't read this file.
+  "compilerOptions": {
+    "target": "es2024",
+    "lib": ["es2024"],
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "allowImportingTsExtensions": true,
+    "allowJs": true,
+    // oxmotion compiles each file on its own, so it can't know which imports are types.
+    "isolatedModules": true,
+    "jsx": "react-jsx",
+    "jsxImportSource": "oxmotion",
+    // Every command writes these types, so they always fit your version of oxmotion.
+    "paths": {
+      "oxmotion": ["./.oxmotion/types/index.d.ts"],
+      "oxmotion/jsx-runtime": ["./.oxmotion/types/jsx-runtime.d.ts"],
+      "oxmotion/jsx-dev-runtime": ["./.oxmotion/types/jsx-dev-runtime.d.ts"]
+    },
+    "types": [],
+    // The types of many npm packages expect a browser.
+    "skipLibCheck": true,
+    "strict": true,
+    "noEmit": true
+  },
+  "include": ["src"]
+}

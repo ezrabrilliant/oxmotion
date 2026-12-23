@@ -12,7 +12,8 @@ const USAGE: &str = "\
 Usage: cargo xtask <task>
 
 Tasks:
-  bless      accept the current output of tests/scenes/ as the new tests/snapshots/
+  bless      accept what tests/scenes/ and examples/ look like now, as the new
+             tests/snapshots/ and examples/pictures/
   test-gpu   run every test that can draw on the GPU, with FFmpeg; OXMOTION_GPU=software
              uses a driver that needs no GPU
   types      check the TypeScript types that editors get, with the TypeScript compiler (needs
@@ -43,7 +44,8 @@ fn finish(result: command::Result<()>) -> ExitCode {
     }
 }
 
-/// Runs the scene tests in a mode where they write snapshots instead of comparing.
+/// Runs the tests of the scenes and examples in a mode where they write pictures instead of
+/// comparing.
 fn bless() -> ExitCode {
     if !cfg!(target_arch = "x86_64") {
         eprintln!(
@@ -54,11 +56,12 @@ fn bless() -> ExitCode {
     }
     let blessed = run(cargo()
         .args(["test", "--package", "oxmotion-render", "--test", "scenes"])
+        .args(["--package", "oxmotion", "--test", "examples"])
         .env("OXMOTION_BLESS", "1")
         .env("INSTA_UPDATE", "always")
         .env("INSTA_FORCE_PASS", "1"));
     if blessed == ExitCode::SUCCESS {
-        println!("Review the changes with: git diff --stat tests/snapshots");
+        println!("Review the changes with: git diff --stat tests/snapshots examples/pictures");
     }
     blessed
 }

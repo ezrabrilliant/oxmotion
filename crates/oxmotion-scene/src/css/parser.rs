@@ -113,13 +113,14 @@ impl<'a> Parser<'a> {
         ))
     }
 
-    /// What is next. One word or function name is enough to recognise the place.
+    /// What is next. One word or function name is enough to recognise the place, and 40 bytes
+    /// have room for every number of JavaScript with its unit.
     fn word(&mut self) -> &'a str {
         let rest = self.rest();
         let end = rest
             .char_indices()
             .skip(1)
-            .find(|(i, c)| c.is_whitespace() || matches!(c, ',' | '(' | ')') || *i >= 24)
+            .find(|(i, c)| c.is_whitespace() || matches!(c, ',' | '(' | ')') || *i >= 40)
             .map_or(rest.len(), |(i, _)| i);
         &rest[..end]
     }
@@ -605,6 +606,10 @@ mod tests {
         assert_eq!(
             error(parse("", Parser::px)),
             "expected a length such as 12px, found the end (character 1)"
+        );
+        assert_eq!(
+            error(parse("-0.000001712375340090499em", Parser::px)),
+            "expected a length such as 12px, found \"-0.000001712375340090499em\" (character 1)"
         );
     }
 

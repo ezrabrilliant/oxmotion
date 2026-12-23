@@ -28,7 +28,7 @@ const FILES: [(&str, &str); 5] = [
 ];
 
 /// The size of the part of the picture that an example draws into.
-pub const CELL: (usize, usize) = (800, 600);
+pub const CELL: (usize, usize) = (400, 300);
 
 /// The examples in the two compositions that [`write`] makes, from left to right.
 pub struct Compositions {

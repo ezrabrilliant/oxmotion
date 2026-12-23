@@ -15,9 +15,10 @@ use crate::docs;
 const TYPESCRIPT: &str = "typescript@7.1.2";
 
 /// The folders with videos. `tests/types` also has mistakes that the compiler must find.
-const FOLDERS: [&str; 4] = [
+const FOLDERS: [&str; 5] = [
     "tests/types",
     "tests/scenes",
+    "examples/src",
     "bench/oxmotion/src",
     "crates/oxmotion-preview/assets",
 ];
