@@ -1,0 +1,58 @@
+---
+source: crates/oxmotion-render/tests/scenes.rs
+---
+Fill {alignContent: "flex-start", background: "white", flexDirection: "row", flexWrap: "wrap", gap: 4, padding: 8}  @scenes/paths.tsx:19:5
+  Path d="M24 4 L36 42 L4 18 H44 L12 42 Z" fill="#f59e0b" viewBox="0 0 48 48" {background: "#f1f5f9", height: 40, width: 40}  @scenes/paths.tsx:10:3
+  Path d="M24 4 L36 42 L4 18 H44 L12 42 Z" fill="#f59e0b" fillRule="evenodd" stroke="black" viewBox="0 0 48 48" {background: "#f1f5f9", height: 40, width: 40}  @scenes/paths.tsx:10:3
+  Path d="M24 4 A20 20 0 1 0 24 44 A20 20 0 1 0 24 4 Z M24 14 A10 10 0 1 0 24 34 A10 10 0 1 0 24 14 Z" fill="rgb(16 185 129 / 0.5)" fillRule="evenodd" stroke="#065f46" strokeWidth=2 viewBox="0 0 48 48" {background: "#f1f5f9", height: 40, width: 40}  @scenes/paths.tsx:10:3
+  Path d="M8 36 L18 12 L30 36 L40 12" fill="none" stroke="#4338ca" strokeWidth=6 viewBox="0 0 48 48" {background: "#f1f5f9", height: 40, width: 40}  @scenes/paths.tsx:10:3
+  Path d="M8 36 L18 12 L30 36 L40 12" fill="none" stroke="#4338ca" strokeLinecap="round" strokeLinejoin="round" strokeWidth=6 viewBox="0 0 48 48" {background: "#f1f5f9", height: 40, width: 40}  @scenes/paths.tsx:10:3
+  Path d="M8 36 L18 12 L30 36 L40 12" fill="none" stroke="#4338ca" strokeLinecap="square" strokeLinejoin="bevel" strokeWidth=6 viewBox="0 0 48 48" {background: "#f1f5f9", height: 40, width: 40}  @scenes/paths.tsx:10:3
+  Path d="M8 36 L18 12 L30 36 L40 12" fill="none" stroke="rgb(67 56 202 / 0.5)" strokeMiterlimit=1.5 strokeWidth=6 viewBox="0 0 48 48" {background: "#f1f5f9", height: 40, width: 40}  @scenes/paths.tsx:10:3
+  Path d="M4 24 Q14 4 24 24 T44 24" fill="none" stroke="#4338ca" strokeDasharray="6 3" strokeWidth=3 viewBox="0 0 48 48" {background: "#f1f5f9", height: 40, width: 40}  @scenes/paths.tsx:10:3
+  Path d="M4 24 Q14 4 24 24 T44 24" fill="none" stroke="#4338ca" strokeDasharray="0 6" strokeDashoffset=-2 strokeLinecap="round" strokeWidth=3 viewBox="0 0 48 48" {background: "#f1f5f9", height: 40, width: 40}  @scenes/paths.tsx:10:3
+  Path d="M4 24 Q14 4 24 24 T44 24" fill="none" pathLength=1 stroke="#4338ca" strokeDasharray=1 strokeDashoffset=0.6 strokeLinecap="round" strokeWidth=3 viewBox="0 0 48 48" {background: "#f1f5f9", height: 40, width: 40}  @scenes/paths.tsx:10:3
+  Path d="M24 4 A20 20 0 1 0 24 44 A20 20 0 1 0 24 4 Z M24 14 A10 10 0 1 0 24 34 A10 10 0 1 0 24 14 Z" fill="none" stroke="#4338ca" strokeDasharray="5 2 1" strokeWidth=3 viewBox="0 0 48 48" {background: "#f1f5f9", height: 40, width: 40}  @scenes/paths.tsx:10:3
+  Path d="M24 4 L36 42 L4 18 H44 L12 42 Z" viewBox="0 0 48 48" {background: "#f1f5f9", border: "2px solid #94a3b8", height: 40, padding: 4, width: 100}  @scenes/paths.tsx:10:3
+  Path d="M24 4 L36 42 L4 18 H44 L12 42 Z" viewBox="0 0 48 48" {background: "#f1f5f9", height: 40, objectFit: "fill", width: 90}  @scenes/paths.tsx:10:3
+  Path d="M24 4 L36 42 L4 18 H44 L12 42 Z" viewBox="0 0 48 48" {background: "#f1f5f9", height: 40, objectFit: "cover", objectPosition: "left", overflow: "hidden", width: 24}  @scenes/paths.tsx:10:3
+  Path d="M4 24 Q14 4 24 24 T44 24" fill="none" stroke="red" {opacity: 0.5, transform: "rotate(-20deg) scale(1.5)"}  @scenes/paths.tsx:34:7
+
+frame 320x180
+fill 0 0 320x180  #ffffff
+fill 8 8 40x40  #f1f5f9
+fill path(M24 4 L36 42 L4 18 L44 18 L12 42 Z)  #f59e0b  matrix(0.83 0 0 0.83 8 8)
+fill 52 8 40x40  #f1f5f9
+fill evenodd path(M24 4 L36 42 L4 18 L44 18 L12 42 Z)  #f59e0b  matrix(0.83 0 0 0.83 52 8)
+stroke path(M24 4 L36 42 L4 18 L44 18 L12 42 Z)  width=1  #000000  matrix(0.83 0 0 0.83 52 8)
+fill 96 8 40x40  #f1f5f9
+fill evenodd path(M24 4 C12.95 4 4 12.95 4 24 C4 35.05 12.95 44 24 44 C35.05 44 44 35.05 44 24 C44 12.95 35.05 4 24 4 Z M24 14 C18.48 14 14 18.48 14 24 C14 29.52 18.48 34 24 34 C29.52 34 34 29.52 34 24 C34 18.48 29.52 14 24 14 Z)  #10b98180  matrix(0.83 0 0 0.83 96 8)
+stroke path(M24 4 C12.95 4 4 12.95 4 24 C4 35.05 12.95 44 24 44 C35.05 44 44 35.05 44 24 C44 12.95 35.05 4 24 4 Z M24 14 C18.48 14 14 18.48 14 24 C14 29.52 18.48 34 24 34 C29.52 34 34 29.52 34 24 C34 18.48 29.52 14 24 14 Z)  width=2  #065f46  matrix(0.83 0 0 0.83 96 8)
+fill 140 8 40x40  #f1f5f9
+stroke path(M8 36 L18 12 L30 36 L40 12)  width=6  #4338ca  matrix(0.83 0 0 0.83 140 8)
+fill 184 8 40x40  #f1f5f9
+stroke path(M8 36 L18 12 L30 36 L40 12)  width=6 cap=round join=round  #4338ca  matrix(0.83 0 0 0.83 184 8)
+fill 228 8 40x40  #f1f5f9
+stroke path(M8 36 L18 12 L30 36 L40 12)  width=6 cap=square join=bevel  #4338ca  matrix(0.83 0 0 0.83 228 8)
+fill 272 8 40x40  #f1f5f9
+stroke path(M8 36 L18 12 L30 36 L40 12)  width=6 miter-limit=1.5  #4338ca80  matrix(0.83 0 0 0.83 272 8)
+fill 8 52 40x40  #f1f5f9
+stroke path(M4 24 Q14 4 24 24 Q34 44 44 24)  width=3 dashes=[6 3]  #4338ca  matrix(0.83 0 0 0.83 8 52)
+fill 52 52 40x40  #f1f5f9
+stroke path(M4 24 Q14 4 24 24 Q34 44 44 24)  width=3 cap=round dashes=[0 6] from 4  #4338ca  matrix(0.83 0 0 0.83 52 52)
+fill 96 52 40x40  #f1f5f9
+stroke path(M4 24 Q14 4 24 24 Q34 44 44 24)  width=3 cap=round dashes=[59.16] from 35.49  #4338ca  matrix(0.83 0 0 0.83 96 52)
+fill 140 52 40x40  #f1f5f9
+stroke path(M24 4 C12.95 4 4 12.95 4 24 C4 35.05 12.95 44 24 44 C35.05 44 44 35.05 44 24 C44 12.95 35.05 4 24 4 Z M24 14 C18.48 14 14 18.48 14 24 C14 29.52 18.48 34 24 34 C29.52 34 34 29.52 34 24 C34 18.48 29.52 14 24 14 Z)  width=3 dashes=[5 2 1]  #4338ca  matrix(0.83 0 0 0.83 140 52)
+fill 184 52 100x40  #f1f5f9
+fill ring(184 52 100x40 minus 186 54 96x36)  #94a3b8
+fill path(M24 4 L36 42 L4 18 L44 18 L12 42 Z)  #000000  matrix(0.58 0 0 0.58 220 58)
+fill 8 96 90x40  #f1f5f9
+fill path(M24 4 L36 42 L4 18 L44 18 L12 42 Z)  #000000  matrix(1.88 0 0 0.83 8 96)
+fill 102 96 24x40  #f1f5f9
+push clip 102 96 24x40
+  fill path(M24 4 L36 42 L4 18 L44 18 L12 42 Z)  #000000  matrix(0.83 0 0 0.83 102 96)
+pop
+push group opacity=0.5  matrix(1.41 -0.51 0.51 1.41 -121.76 30.47)
+  stroke path(M4 24 Q14 4 24 24 Q34 44 44 24)  width=1  #ff0000  matrix(1.41 -0.51 0.51 1.41 110.73 99.1)
+pop

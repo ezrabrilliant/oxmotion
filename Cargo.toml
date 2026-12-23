@@ -27,6 +27,10 @@ stacker = "=0.1.25"
 # CSS colours. vello and parley use the same crate, so it adds nothing to a build.
 color = "0.3.3"
 # Layout, text and drawing. All of them still change their APIs between minor versions.
+# Lines and curves. vello uses the same version.
+kurbo = "0.13.2"
+# Reads the notation of SVG's paths.
+svgtypes = "0.16.2"
 taffy = { version = "=0.17.0", default-features = false, features = ["std", "taffy_tree", "flexbox"] }
 parley = "=0.14.0"
 # parley's font library, named only to turn on fontconfig-dlopen. On Linux, fontconfig is

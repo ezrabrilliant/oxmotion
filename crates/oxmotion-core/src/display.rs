@@ -1,8 +1,11 @@
 use std::fmt::{self, Write as _};
 use std::sync::Arc;
 
+use kurbo::{BezPath, Stroke};
+
 use crate::geometry::short;
-use crate::{FontData, Point, RoundedRect, Transform};
+use crate::path::{outline_text, stroke_text};
+use crate::{FontData, Path, Point, RoundedRect, Transform};
 
 /// An sRGB colour, not premultiplied, 8 bits per channel as in CSS.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -89,6 +92,7 @@ pub enum Shape {
         inner: RoundedRect,
     },
     Polygon(Vec<Point>),
+    Path(Path),
 }
 
 /// A glyph of a font, at the position of its origin on the baseline.
@@ -171,6 +175,13 @@ pub enum DisplayItem {
         paint: Paint,
         transform: Transform,
     },
+    /// Draws along an outline. The transform scales the width of the line, too.
+    Stroke {
+        outline: Arc<BezPath>,
+        stroke: Stroke,
+        paint: Paint,
+        transform: Transform,
+    },
     /// A blurred `shape`, drawn only outside `cutout` (the box that casts the shadow).
     Shadow {
         shape: RoundedRect,
@@ -228,6 +239,16 @@ impl DisplayList {
                     let _ = write!(out, "{indent}fill {shape}  {paint}");
                     transform
                 }
+                DisplayItem::Stroke {
+                    outline,
+                    stroke,
+                    paint,
+                    transform,
+                } => {
+                    let (outline, stroke) = (outline_text(outline), stroke_text(stroke));
+                    let _ = write!(out, "{indent}stroke path({outline})  {stroke}  {paint}");
+                    transform
+                }
                 DisplayItem::Shadow {
                     shape,
                     std_dev,
@@ -270,6 +291,7 @@ impl fmt::Display for Shape {
         match self {
             Shape::Rounded(rect) => write!(f, "{rect}"),
             Shape::Ring { outer, inner } => write!(f, "ring({outer} minus {inner})"),
+            Shape::Path(path) => write!(f, "{path}"),
             Shape::Polygon(points) => {
                 let points: Vec<String> = points
                     .iter()

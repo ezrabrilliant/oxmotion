@@ -25,6 +25,10 @@ const BUILTINS: &[(&str, &str)] = &[
         include_str!("../js/console.ts"),
     ),
     (
+        "oxmotion/internal/pictures.ts",
+        include_str!("../js/pictures.ts"),
+    ),
+    (
         "oxmotion/internal/timing.ts",
         include_str!("../js/timing.ts"),
     ),

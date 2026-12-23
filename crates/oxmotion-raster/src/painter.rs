@@ -1,17 +1,22 @@
+use std::borrow::Cow;
+
 use glifo::{FontEmbolden, Glyph, GlyphSkipReason};
 use oxmotion_core::{
     Color, DisplayItem, DisplayList, Filter, GlyphRun, Layer, Paint, RoundedRect, Shape, Transform,
 };
-use vello_common::kurbo::{Affine, BezPath, Diagonal2, Rect, Shape as _, Size};
+use vello_common::kurbo::{
+    self, Affine, BezPath, Diagonal2, Rect, Shape as _, Size, StrokeCtx, StrokeOpts,
+};
 use vello_common::paint::{Image, ImageSource};
-use vello_common::peniko::{ImageQuality, ImageSampler};
+use vello_common::peniko::{Fill, ImageQuality, ImageSampler};
 
 use crate::RasterError;
 use crate::canvas::Canvas;
 use crate::convert::{
-    affine, blend, color, filter, font, gradient, outline, rect, rounded, without,
+    affine, blend, color, fill_rule, filter, font, gradient, outline, rect, rounded, without,
 };
 use crate::shadow::{REACH, SoftShadow, is_soft};
+use crate::trim::trim;
 
 /// Limits the area of vello's bitmap for a filter to that of the bitmap around it, with
 /// this many pixels added to both the width and the height.
@@ -29,6 +34,9 @@ use crate::shadow::{REACH, SoftShadow, is_soft};
 /// filters add up. Box shadows rarely need a filter: see `SoftShadow`.
 const MAX_FILTER_REACH: f64 = 3600.0;
 
+/// How far the edge of a stroke can be from where it belongs, in pixels.
+const STROKE_ERROR: f64 = 0.05;
+
 /// Draws a list on an empty canvas. `max_side` is the widest or highest bitmap that vello
 /// can draw for a filter.
 pub(crate) fn paint<C: Canvas>(
@@ -42,6 +50,7 @@ pub(crate) fn paint<C: Canvas>(
         open: Vec::new(),
         clips: Vec::new(),
         shadows: Vec::new(),
+        strokes: StrokeCtx::default(),
         frame: size,
         size,
         max_side,
@@ -89,6 +98,8 @@ struct Painter<'a, 'list, C> {
     clips: Vec<Clip<'list>>,
     /// The pictures of the shadows so far. Elements that look the same share one.
     shadows: Vec<(SoftShadow, Color, ImageSource)>,
+    /// Memory for turning strokes into shapes.
+    strokes: StrokeCtx,
     frame: Size,
     /// The size of the bitmap vello draws into: the frame's, or that of the open filter.
     size: Size,
@@ -105,7 +116,17 @@ impl<'list, C: Canvas> Painter<'_, 'list, C> {
             } => {
                 self.canvas.set_transform(affine(transform));
                 self.set_paint(paint);
-                self.fill(shape);
+                self.fill(shape, transform);
+            }
+            DisplayItem::Stroke {
+                outline,
+                stroke,
+                paint,
+                transform,
+            } => {
+                self.canvas.set_transform(affine(transform));
+                self.set_paint(paint);
+                self.stroke(outline, stroke, transform);
             }
             DisplayItem::Shadow {
                 shape,
@@ -135,8 +156,40 @@ impl<'list, C: Canvas> Painter<'_, 'list, C> {
         }
     }
 
-    fn fill(&mut self, shape: &Shape) {
-        self.canvas.fill_path(&outline(shape));
+    fn fill(&mut self, shape: &Shape, transform: &Transform) {
+        self.with_outline(shape, transform, C::fill_path);
+        self.canvas.reset_paint_transform();
+    }
+
+    /// Gives the canvas the outline of `shape`, while it uses the shape's fill rule.
+    fn with_outline(
+        &mut self,
+        shape: &Shape,
+        transform: &Transform,
+        use_outline: impl FnOnce(&mut C, &BezPath),
+    ) {
+        self.canvas.set_fill_rule(fill_rule(shape));
+        let outline = outline(shape);
+        use_outline(self.canvas, &self.trimmed(&outline, transform));
+        self.canvas.set_fill_rule(Fill::NonZero);
+    }
+
+    /// The path without what is too far away to be drawn.
+    fn trimmed<'p>(&self, path: &'p BezPath, transform: &Transform) -> Cow<'p, BezPath> {
+        trim(path, affine(transform), self.bitmap())
+    }
+
+    /// Draws along an outline.
+    ///
+    /// vello can do this too, but it doesn't look at the transform when it chooses how exact
+    /// the curves are: a small drawing that is scaled up would get corners.
+    fn stroke(&mut self, outline: &BezPath, stroke: &kurbo::Stroke, transform: &Transform) {
+        let tolerance = STROKE_ERROR / transform.largest_scale();
+        let options = StrokeOpts::default();
+        kurbo::stroke_with(outline, stroke, &options, tolerance, &mut self.strokes);
+        let area = self.bitmap();
+        let line = trim(self.strokes.output(), affine(transform), area);
+        self.canvas.fill_path(&line);
         self.canvas.reset_paint_transform();
     }
 
@@ -155,6 +208,7 @@ impl<'list, C: Canvas> Painter<'_, 'list, C> {
         let reach = f64::from(std_dev.max(0.0)) * REACH + 1.0;
         let area = rect(shape).inflate(reach, reach);
         let outside = without(area.union(rect(cutout)).to_path(0.1), cutout);
+        let outside = self.trimmed(&outside, transform);
         if is_soft(std_dev, transform) {
             let visible = self.visible(transform);
             let shadow = SoftShadow::new(shape, std_dev, visible, self.max_side);
@@ -175,13 +229,13 @@ impl<'list, C: Canvas> Painter<'_, 'list, C> {
             self.canvas.set_transform(affine(transform));
             self.canvas.push_clip_layer(&outside);
             let size = self.push_filter(Filter::Blur { std_dev }, transform);
-            self.canvas.fill_path(&path);
+            self.canvas.fill_path(&self.trimmed(&path, transform));
             self.pop_filter(size);
             self.canvas.pop_layer();
             self.layers_to_clips(clips);
         } else {
             self.canvas.push_clip_path(&outside);
-            self.canvas.fill_path(&path);
+            self.canvas.fill_path(&self.trimmed(&path, transform));
             self.canvas.pop_clip();
         }
     }
@@ -234,10 +288,16 @@ impl<'list, C: Canvas> Painter<'_, 'list, C> {
 
     /// The part of an element with this transform that can be seen, in its coordinates.
     fn visible(&self, transform: &Transform) -> Rect {
+        affine(transform)
+            .inverse()
+            .transform_rect_bbox(self.bitmap())
+    }
+
+    /// Where something can be seen, in pixels of the frame.
+    fn bitmap(&self) -> Rect {
         // Filters also see what is outside of the frame. It doesn't matter on which side.
         let around = self.size - self.frame + Size::new(2.0, 2.0);
-        let frame = self.frame.to_rect().inflate(around.width, around.height);
-        affine(transform).inverse().transform_rect_bbox(frame)
+        self.frame.to_rect().inflate(around.width, around.height)
     }
 
     fn glyphs(&mut self, run: &GlyphRun, transform: &Transform) -> Result<(), RasterError> {
@@ -355,7 +415,7 @@ impl<'list, C: Canvas> Painter<'_, 'list, C> {
         }
         for (shape, transform) in &clips {
             self.canvas.set_transform(affine(transform));
-            self.canvas.push_clip_layer(&outline(shape));
+            self.with_outline(shape, transform, C::push_clip_layer);
         }
         clips
     }
@@ -372,7 +432,7 @@ impl<'list, C: Canvas> Painter<'_, 'list, C> {
 
     fn push_clip(&mut self, (shape, transform): Clip<'list>) {
         self.canvas.set_transform(affine(transform));
-        self.canvas.push_clip_path(&outline(shape));
+        self.with_outline(shape, transform, C::push_clip_path);
         self.clips.push((shape, transform));
     }
 }

@@ -1,14 +1,16 @@
 //! Display-list types in vello's vocabulary.
 
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use oxmotion_core::{
-    BlendMode, Color, Filter, FontData, Gradient, GradientKind, RoundedRect, Shape, Transform,
+    BlendMode, Color, FillRule, Filter, FontData, Gradient, GradientKind, RoundedRect, Shape,
+    Transform,
 };
 use vello_common::color::{AlphaColor, Srgb};
 use vello_common::filter_effects::{self, EdgeMode, FilterGraph, FilterPrimitive};
 use vello_common::kurbo::{Affine, BezPath, Point, Rect, Vec2};
-use vello_common::peniko::{self, Blob, ColorStop, Mix};
+use vello_common::peniko::{self, Blob, ColorStop, Fill, Mix};
 
 /// How far a Bézier curve's control points lie along the tangents when it stands in for
 /// a quarter of an ellipse: 4/3 · (√2 − 1).
@@ -27,9 +29,10 @@ pub(crate) fn rect(rounded: &RoundedRect) -> Rect {
     Rect::new(r.x, r.y, r.right(), r.bottom())
 }
 
-/// The outline of a shape. It must be filled with the non-zero rule.
-pub(crate) fn outline(shape: &Shape) -> BezPath {
-    match shape {
+/// The outline of a shape. It must be filled with the shape's `fill_rule`.
+pub(crate) fn outline(shape: &Shape) -> Cow<'_, BezPath> {
+    Cow::Owned(match shape {
+        Shape::Path(path) => return Cow::Borrowed(&path.outline),
         Shape::Rounded(outer) => rounded(outer),
         Shape::Ring { outer, inner } => without(rounded(outer), inner),
         Shape::Polygon(points) => {
@@ -44,6 +47,13 @@ pub(crate) fn outline(shape: &Shape) -> BezPath {
             path.close_path();
             path
         }
+    })
+}
+
+pub(crate) fn fill_rule(shape: &Shape) -> Fill {
+    match shape {
+        Shape::Path(path) if path.rule == FillRule::EvenOdd => Fill::EvenOdd,
+        _ => Fill::NonZero,
     }
 }
 

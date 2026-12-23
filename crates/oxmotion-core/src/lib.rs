@@ -8,6 +8,7 @@ mod frame;
 mod geometry;
 mod location;
 mod log;
+mod path;
 mod tree;
 
 pub use composition::CompositionInfo;
@@ -18,6 +19,9 @@ pub use display::{
 pub use font::{FontData, FontRegistration, FontSlant};
 pub use frame::FrameBuffer;
 pub use geometry::{Point, Radius, Rect, RoundedRect, Transform};
+/// The types of outlines and strokes.
+pub use kurbo;
 pub use location::SourceLocation;
 pub use log::{LogLevel, LogMessage};
+pub use path::{FillRule, Path};
 pub use tree::{ElementKind, ElementTree, FrameOutput, Node, StyleValue, TreeError, Warning};

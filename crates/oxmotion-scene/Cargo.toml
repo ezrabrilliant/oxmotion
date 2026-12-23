@@ -12,8 +12,10 @@ repository.workspace = true
 oxmotion-core.workspace = true
 # Unused in the code. It loads fontconfig at run time on Linux; see the workspace manifest.
 fontique.workspace = true
+kurbo.workspace = true
 parley.workspace = true
 skrifa.workspace = true
+svgtypes.workspace = true
 taffy.workspace = true
 thiserror.workspace = true
 

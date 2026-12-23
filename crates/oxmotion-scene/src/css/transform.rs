@@ -1,4 +1,4 @@
-use oxmotion_core::{Point, Rect, Transform};
+use oxmotion_core::{Rect, Transform};
 
 use super::parser::{Length, Parser, Position, ValueError};
 
@@ -23,10 +23,7 @@ impl TransformList {
         if self.is_empty() {
             return Transform::IDENTITY;
         }
-        let pivot = Point::new(
-            rect.x + origin.x.resolve(rect.width),
-            rect.y + origin.y.resolve(rect.height),
-        );
+        let pivot = origin.in_rect(rect);
         self.0
             .iter()
             .fold(Transform::translate(pivot.x, pivot.y), |result, op| {
@@ -114,6 +111,8 @@ fn second<'a, T>(
 
 #[cfg(test)]
 mod tests {
+    use oxmotion_core::Point;
+
     use super::*;
     use crate::css::parse;
 

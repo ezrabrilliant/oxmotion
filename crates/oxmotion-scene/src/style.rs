@@ -3,7 +3,6 @@
 mod declarations;
 mod properties;
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use oxmotion_core::{
@@ -11,10 +10,13 @@ use oxmotion_core::{
 };
 use taffy::prelude::{auto, length, percent};
 
+use crate::cache::StringCache;
 use crate::css::{
-    Background, BoxShadow, Length, MAX_NUMBER, Parser, Position, TransformList, ValueError, parse,
+    Background, BoxShadow, ClipPath, Length, MAX_NUMBER, Parser, Position, TransformList,
+    ValueError, parse,
 };
 use crate::fonts::DEFAULT_FAMILY;
+use crate::picture::Fit;
 pub use declarations::style_declarations;
 use properties::{AppliesTo, PROPERTIES};
 
@@ -34,6 +36,11 @@ pub(crate) struct Style {
     pub(crate) transform_origin: Position,
     pub(crate) filters: Arc<Vec<Filter>>,
     pub(crate) blend: BlendMode,
+    pub(crate) clip: Arc<Option<ClipPath>>,
+    /// How a picture is scaled to its box, if that is set.
+    pub(crate) fit: Option<Fit>,
+    /// Where it goes, if it doesn't fill the box exactly.
+    pub(crate) fit_position: Position,
     pub(crate) text: TextStyle,
 }
 
@@ -100,6 +107,8 @@ impl Style {
         let mut layout = taffy::Style {
             // There is no `static`, so absolute children always refer to their parent.
             position: taffy::Position::Relative,
+            // A picture with an `inset` keeps its size, as in browsers.
+            item_is_replaced: kind.is_picture(),
             ..taffy::Style::default()
         };
         if kind == ElementKind::Fill {
@@ -128,39 +137,24 @@ impl Style {
             transform_origin: Position::CENTER,
             filters: Arc::default(),
             blend: BlendMode::Normal,
+            clip: Arc::default(),
+            fit: None,
+            fit_position: Position::CENTER,
             text,
         }
     }
 }
 
-/// How many different strings a cache keeps. Animated values such as `scale(1.0372)`
-/// rarely repeat, so a full cache is emptied instead of growing for the whole video.
-const CACHE_CAPACITY: usize = 1024;
-
 /// Remembers the parsed form of the strings one property was given.
-struct StringCache<T>(HashMap<String, Result<Arc<T>, ValueError>>);
+type ValueCache<T> = StringCache<Result<Arc<T>, ValueError>>;
 
-impl<T> Default for StringCache<T> {
-    fn default() -> Self {
-        StringCache(HashMap::new())
-    }
-}
-
-impl<T> StringCache<T> {
+impl<T> ValueCache<T> {
     fn parse(
         &mut self,
         text: &str,
         value: for<'a> fn(&mut Parser<'a>) -> Result<T, ValueError>,
     ) -> Result<Arc<T>, ValueError> {
-        if let Some(known) = self.0.get(text) {
-            return known.clone();
-        }
-        let parsed = parse(text, value).map(Arc::new);
-        if self.0.len() >= CACHE_CAPACITY {
-            self.0.clear();
-        }
-        self.0.insert(text.to_string(), parsed.clone());
-        parsed
+        self.get(text, |text| parse(text, value).map(Arc::new))
     }
 }
 
@@ -168,10 +162,11 @@ impl<T> StringCache<T> {
 /// `12px` or `center` are parsed every time.
 #[derive(Default)]
 struct Caches {
-    backgrounds: StringCache<Background>,
-    shadows: StringCache<Vec<BoxShadow>>,
-    transforms: StringCache<TransformList>,
-    filters: StringCache<Vec<Filter>>,
+    backgrounds: ValueCache<Background>,
+    shadows: ValueCache<Vec<BoxShadow>>,
+    transforms: ValueCache<TransformList>,
+    filters: ValueCache<Vec<Filter>>,
+    clips: ValueCache<Option<ClipPath>>,
 }
 
 /// Turns raw styles into typed ones.
@@ -266,23 +261,31 @@ fn unknown_property(name: &str) -> String {
 
 /// Why a property does nothing on this kind of element, if so.
 fn misplaced(applies_to: AppliesTo, kind: ElementKind) -> Option<&'static str> {
-    use ElementKind::{Box, Fill, Span, Text};
+    use ElementKind::{Box, Fill, Path, Span, Text};
     match (applies_to, kind) {
-        (AppliesTo::Boxes, Fill | Box | Text)
+        (AppliesTo::Boxes, Fill | Box | Text | Path)
         | (AppliesTo::Containers, Fill | Box)
+        | (AppliesTo::Pictures, Path)
         | (AppliesTo::Paragraphs, Text)
         | (AppliesTo::Characters, Text | Span) => None,
-        (AppliesTo::Boxes | AppliesTo::Containers, Span) => {
+        (AppliesTo::Boxes | AppliesTo::Containers | AppliesTo::Pictures, Span) => {
             Some("a <Span> only takes text properties")
         }
         (AppliesTo::Paragraphs, Span) => Some("set it on the <Text> around the <Span>"),
         (AppliesTo::Containers, Text) => Some("a <Text> has no child boxes to arrange"),
+        (AppliesTo::Containers, Path) => Some("a <Path> has no children to arrange"),
+        (AppliesTo::Paragraphs | AppliesTo::Characters, Path) => {
+            Some("a <Path> has no text, and its colours are the props fill and stroke")
+        }
+        (AppliesTo::Pictures, Fill | Box | Text) => Some("only pictures such as <Path> have one"),
         _ => Some("set it on the <Text>; text properties aren't inherited from boxes"),
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use super::*;
     use taffy::prelude::{LengthPercentage, LengthPercentageAuto};
 
@@ -294,6 +297,7 @@ mod tests {
                 .iter()
                 .map(|(name, value)| ((*name).to_string(), value.clone()))
                 .collect(),
+            props: BTreeMap::new(),
             text: None,
             source: None,
         }
@@ -766,13 +770,13 @@ mod tests {
     #[test]
     fn a_full_cache_is_emptied() {
         let mut cache = StringCache::default();
-        for i in 0..CACHE_CAPACITY + 1 {
+        for i in 0..crate::cache::CAPACITY + 1 {
             cache
                 .parse(&format!("scale({i})"), crate::css::transform_list)
                 .unwrap();
         }
-        assert_eq!(cache.0.len(), 1);
+        assert_eq!(cache.len(), 1);
         assert!(cache.parse("nope", crate::css::transform_list).is_err());
-        assert_eq!(cache.0.len(), 2);
+        assert_eq!(cache.len(), 2);
     }
 }

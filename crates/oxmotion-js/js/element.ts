@@ -9,7 +9,7 @@ export const Fragment: (props: { children?: Node }) => OxElement = Symbol.for(
 ) as unknown as (props: { children?: Node }) => OxElement;
 
 /** @internal Native elements are plain strings; Rust knows how to lay them out and draw them. */
-export const NATIVE_ELEMENTS: readonly string[] = ["Fill", "Box", "Text", "Span"];
+export const NATIVE_ELEMENTS: readonly string[] = ["Fill", "Box", "Text", "Span", "Path"];
 
 export type Source = { fileName: string; lineNumber: number; columnNumber: number };
 /** Everything a component can return, and everything that can stand between two tags. */

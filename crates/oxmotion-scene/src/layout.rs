@@ -2,6 +2,7 @@ use oxmotion_core::{ElementTree, Rect};
 use taffy::prelude::length;
 use taffy::{AvailableSpace, Baselines, NodeId, ResolveOrZero, Size, TaffyTree};
 
+use crate::picture::Picture;
 use crate::style::Style;
 use crate::text::Paragraph;
 
@@ -29,13 +30,15 @@ impl LayoutBox {
     }
 }
 
-/// Lays out the tree in a frame of `width` × `height` pixels. `styles` and `paragraphs`
-/// have one entry per node; a `<Text>` has a paragraph. The result has one box per node.
+/// Lays out the tree in a frame of `width` × `height` pixels. `styles`, `paragraphs` and
+/// `pictures` have one entry per node; a `<Text>` has a paragraph. The result has one box per
+/// node.
 /// `<Span>` and text nodes, which have no box of their own, keep an empty one.
 pub(crate) fn layout(
     tree: &ElementTree,
     styles: &[Style],
     paragraphs: &mut [Option<Paragraph>],
+    pictures: &[Option<Picture>],
     width: u32,
     height: u32,
 ) -> Vec<LayoutBox> {
@@ -75,7 +78,12 @@ pub(crate) fn layout(
             },
             |inputs, _, index, style| {
                 let no_calc = |_, _| 0.0;
-                let mut paragraph = index.and_then(|index| paragraphs[*index].as_mut());
+                let index = index.map(|index| *index);
+                if let Some(picture) = index.and_then(|index| pictures[index].as_ref()) {
+                    let size = picture.measure(&inputs, style);
+                    return taffy::compute_leaf_layout(inputs, style, no_calc, |_, _| size);
+                }
+                let mut paragraph = index.and_then(|index| paragraphs[index].as_mut());
                 let mut output =
                     taffy::compute_leaf_layout(inputs, style, no_calc, |_, available| {
                         // The known size taffy passes here still has the border and
@@ -136,6 +144,7 @@ mod tests {
     use taffy::prelude::TaffyMaxContent;
 
     use super::*;
+    use crate::picture::PictureReader;
     use crate::testing::{styles, test_fonts, tree};
     use crate::text::TextEngine;
 
@@ -151,7 +160,10 @@ mod tests {
         let mut paragraphs = TextEngine::new(test_fonts())
             .paragraphs(&tree, &styles)
             .unwrap();
-        let boxes = layout(&tree, &styles, &mut paragraphs, 200, 100);
+        let mut warnings = Vec::new();
+        let pictures = PictureReader::default().pictures(&tree, &styles, &mut warnings);
+        assert_eq!(warnings, []);
+        let boxes = layout(&tree, &styles, &mut paragraphs, &pictures, 200, 100);
         (boxes, paragraphs)
     }
 
@@ -259,6 +271,173 @@ mod tests {
             ),
             ["0 0 200x20", "0 0 0x0", "0 0 0x0", "0 0 0x0", "0 0 200x20"]
         );
+    }
+
+    /// The sizes are those that Chrome gives an `<img>` with the same styles.
+    #[test]
+    fn pictures_are_sized_as_in_a_browser() {
+        // The style of the parent, and for each style of the picture, which is 40×20 by itself,
+        // where it ends up.
+        type Cases = &'static [(&'static str, &'static str)];
+        let cases: &[(&str, Cases)] = &[
+            (
+                r#"{"height":100,"alignItems":"flex-start"}"#,
+                &[
+                    (r#"{}"#, "0 0 40x20"),
+                    (r#"{"width":80}"#, "0 0 80x40"),
+                    (r#"{"height":50}"#, "0 0 100x50"),
+                    (r#"{"width":80,"height":80}"#, "0 0 80x80"),
+                    (r#"{"maxWidth":20}"#, "0 0 20x10"),
+                    (r#"{"maxHeight":15}"#, "0 0 30x15"),
+                    (r#"{"minWidth":60}"#, "0 0 60x30"),
+                    (r#"{"minHeight":60}"#, "0 0 120x60"),
+                    (r#"{"minWidth":60,"maxHeight":10}"#, "0 0 60x10"),
+                    (r#"{"maxWidth":10,"minHeight":60}"#, "0 0 10x60"),
+                    (r#"{"width":80,"maxWidth":50}"#, "0 0 50x25"),
+                    (r#"{"width":80,"maxHeight":10}"#, "0 0 80x10"),
+                    (r#"{"height":50,"maxWidth":50}"#, "0 0 50x50"),
+                    (r#"{"padding":5}"#, "0 0 50x30"),
+                    (r#"{"padding":5,"width":80}"#, "0 0 80x45"),
+                    (r#"{"padding":"5px 10px","height":50}"#, "0 0 100x50"),
+                    (r#"{"padding":5,"maxWidth":30}"#, "0 0 30x20"),
+                    (r#"{"border":"2px solid red","width":"50%"}"#, "0 0 100x52"),
+                    (r#"{"height":"50%"}"#, "0 0 100x50"),
+                    (r#"{"flex":1}"#, "0 0 200x100"),
+                    (r#"{"flexGrow":1}"#, "0 0 200x100"),
+                    (r#"{"position":"absolute","inset":0}"#, "0 0 40x20"),
+                    (
+                        r#"{"position":"absolute","inset":0,"width":"100%"}"#,
+                        "0 0 200x100",
+                    ),
+                    (
+                        r#"{"position":"absolute","inset":0,"width":"100%","height":"100%"}"#,
+                        "0 0 200x100",
+                    ),
+                    (
+                        r#"{"position":"absolute","top":0,"bottom":0,"height":"100%"}"#,
+                        "0 0 200x100",
+                    ),
+                    (
+                        r#"{"position":"absolute","top":10,"left":10}"#,
+                        "10 10 40x20",
+                    ),
+                    (
+                        r#"{"position":"absolute","right":10,"bottom":10,"width":80}"#,
+                        "110 50 80x40",
+                    ),
+                    (r#"{"position":"absolute","left":0,"right":0}"#, "0 0 40x20"),
+                    (r#"{"aspectRatio":1}"#, "0 0 40x40"),
+                    (r#"{"aspectRatio":1,"width":50}"#, "0 0 50x50"),
+                    (r#"{"aspectRatio":"1 / 1","height":50}"#, "0 0 50x50"),
+                    (r#"{"width":0}"#, "0 0 0x0"),
+                    (r#"{"margin":10}"#, "10 10 40x20"),
+                    (
+                        r#"{"position":"absolute","inset":0,"margin":"auto"}"#,
+                        "80 40 40x20",
+                    ),
+                    (
+                        r#"{"position":"absolute","inset":10,"margin":"auto","height":"100%"}"#,
+                        "10 0 200x100",
+                    ),
+                    (
+                        r#"{"position":"absolute","inset":0,"maxWidth":20}"#,
+                        "0 0 20x10",
+                    ),
+                    (
+                        r#"{"position":"absolute","inset":0,"height":50,"padding":5}"#,
+                        "0 0 90x50",
+                    ),
+                    (
+                        r#"{"position":"absolute","inset":0,"padding":5,"border":"1px solid red"}"#,
+                        "0 0 52x32",
+                    ),
+                    (r#"{"width":"100%","height":"100%"}"#, "0 0 200x100"),
+                    (r#"{"height":30,"minWidth":80}"#, "0 0 80x30"),
+                    (r#"{"width":30,"minHeight":80}"#, "0 0 30x80"),
+                ],
+            ),
+            (
+                r#"{"height":100}"#,
+                &[
+                    (r#"{}"#, "0 0 200x100"),
+                    (r#"{"width":80}"#, "0 0 80x100"),
+                    (r#"{"height":50}"#, "0 0 100x50"),
+                    (r#"{"flex":1}"#, "0 0 200x100"),
+                ],
+            ),
+            (
+                r#"{"height":100,"flexDirection":"column"}"#,
+                &[
+                    (r#"{}"#, "0 0 200x100"),
+                    (r#"{"height":50}"#, "0 0 200x50"),
+                    (r#"{"flex":1}"#, "0 0 200x100"),
+                ],
+            ),
+            (
+                r#"{"height":100,"flexDirection":"column","alignItems":"center"}"#,
+                &[
+                    (r#"{"maxWidth":"10%"}"#, "90 0 20x10"),
+                    (r#"{"flex":1}"#, "0 0 200x100"),
+                ],
+            ),
+            (
+                r#"{"height":100,"width":30,"alignItems":"flex-start"}"#,
+                &[(r#"{}"#, "0 0 40x20"), (r#"{"minWidth":0}"#, "0 0 30x15")],
+            ),
+            (
+                r#"{"height":100,"width":30,"flexDirection":"column","alignItems":"flex-start"}"#,
+                &[
+                    (r#"{}"#, "0 0 40x20"),
+                    (r#"{"maxWidth":"100%"}"#, "0 0 30x15"),
+                ],
+            ),
+            (
+                r#"{"height":10,"flexDirection":"column","alignItems":"flex-start"}"#,
+                &[(r#"{}"#, "0 0 40x20"), (r#"{"minHeight":0}"#, "0 0 20x10")],
+            ),
+            (
+                r#"{"height":100,"padding":10}"#,
+                &[(r#"{"width":"100%"}"#, "10 10 180x80")],
+            ),
+            (
+                r#"{"height":100,"alignItems":"center","justifyContent":"center"}"#,
+                &[(r#"{"height":"50%"}"#, "50 25 100x50")],
+            ),
+            (
+                r#"{"height":100,"alignItems":"center","gap":10}"#,
+                &[(r#"{"flex":"1","minWidth":0,"maxWidth":60}"#, "0 35 60x30")],
+            ),
+        ];
+        for (parent, pictures) in cases {
+            for (style, expected) in *pictures {
+                let nodes = format!(
+                    r#"[
+                        {{"kind":"Fill","parent":null}},
+                        {{"kind":"Box","parent":0,"style":{parent}}},
+                        {{"kind":"Path","parent":1,"style":{style},
+                          "props":{{"d":"M0 0H1","viewBox":"0 0 40 20"}}}}
+                    ]"#
+                );
+                assert_eq!(rects(&nodes)[2], *expected, "{style} in {parent}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_path_without_a_view_box_is_as_large_as_its_outline() {
+        let path = |style: &str| {
+            let nodes = format!(
+                r#"[
+                    {{"kind":"Box","parent":null,"style":{{"alignItems":"flex-start"}}}},
+                    {{"kind":"Path","parent":0,"style":{style},"props":{{"d":"M10 5H40V20"}}}}
+                ]"#
+            );
+            rects(&nodes).swap_remove(1)
+        };
+        assert_eq!(path("{}"), "0 0 40x20");
+        // It has no shape to keep, because a unit stays a pixel.
+        assert_eq!(path(r#"{"width":80}"#), "0 0 80x20");
+        assert_eq!(path(r#"{"height":10,"padding":5}"#), "0 0 50x10");
     }
 
     #[test]

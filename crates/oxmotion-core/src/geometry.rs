@@ -86,6 +86,36 @@ impl RoundedRect {
         }
     }
 
+    /// A rectangle with these corners. Radii that don't fit are all scaled down by the same
+    /// factor, as in CSS, so very large ones make a pill. A corner with only one radius is
+    /// sharp.
+    pub fn fitted(rect: Rect, radii: [Radius; 4]) -> Self {
+        let [tl, tr, br, bl] = radii;
+        let scale = [
+            (rect.width, tl.x + tr.x),
+            (rect.width, bl.x + br.x),
+            (rect.height, tl.y + bl.y),
+            (rect.height, tr.y + br.y),
+        ]
+        .into_iter()
+        .filter(|(_, needed)| *needed > 0.0)
+        .map(|(size, needed)| size / needed)
+        .fold(1.0, f64::min);
+        let radii = radii.map(|r| {
+            let scaled = Radius {
+                x: r.x * scale,
+                y: r.y * scale,
+            };
+            // A corner needs both radii to be round.
+            if scaled.x > 0.0 && scaled.y > 0.0 {
+                scaled
+            } else {
+                Radius::default()
+            }
+        });
+        RoundedRect { rect, radii }
+    }
+
     /// The one circular radius all four corners share, if they do.
     fn uniform_radius(&self) -> Option<f64> {
         let first = self.radii[0];
@@ -149,6 +179,12 @@ impl Transform {
         ])
     }
 
+    /// How much longer a line can get: that of the direction that grows most.
+    pub fn largest_scale(&self) -> f64 {
+        let [a, b, c, d, ..] = self.0;
+        ((a + d).hypot(b - c) + (a - d).hypot(b + c)) / 2.0
+    }
+
     pub fn apply(&self, p: Point) -> Point {
         let [a, b, c, d, e, f] = self.0;
         Point::new(a * p.x + c * p.y + e, b * p.x + d * p.y + f)
@@ -191,6 +227,20 @@ mod tests {
         let quarter = Transform::rotate(std::f64::consts::FRAC_PI_2);
         // Pointing right becomes pointing down, because y grows downwards.
         assert_close(quarter.apply(Point::new(1.0, 0.0)), 0.0, 1.0);
+    }
+
+    #[test]
+    fn the_largest_scale_is_that_of_the_longest_direction() {
+        let scaled = Transform::scale(2.0, -3.0);
+        let turned = Transform::rotate(0.7).then_inner(&scaled);
+        let both = turned.then_inner(&Transform::rotate(1.1));
+        for transform in [scaled, turned, both] {
+            assert!((transform.largest_scale() - 3.0).abs() < 1e-12);
+        }
+        assert_eq!(Transform::IDENTITY.largest_scale(), 1.0);
+        // skewX(45deg) stretches a diagonal by the golden ratio.
+        let skewed = Transform::skew(std::f64::consts::FRAC_PI_4, 0.0);
+        assert!((skewed.largest_scale() - std::f64::consts::GOLDEN_RATIO).abs() < 1e-9);
     }
 
     #[test]

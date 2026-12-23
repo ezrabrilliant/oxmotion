@@ -8,6 +8,7 @@ mod painter;
 mod shadow;
 #[cfg(test)]
 mod tests;
+mod trim;
 
 use oxmotion_core::{DisplayList, FrameBuffer};
 

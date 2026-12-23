@@ -5,6 +5,7 @@ use oxmotion_core::{
 
 use crate::css::BoxShadow;
 use crate::layout::LayoutBox;
+use crate::picture::Picture;
 use crate::style::Style;
 use crate::text::{Paragraph, quoted};
 
@@ -14,6 +15,7 @@ pub(crate) fn paint(
     styles: &[Style],
     boxes: &[LayoutBox],
     paragraphs: &[Option<Paragraph>],
+    pictures: &[Option<Picture>],
     warnings: &mut Vec<Warning>,
 ) -> Vec<DisplayItem> {
     let mut painter = Painter { items: Vec::new() };
@@ -26,7 +28,11 @@ pub(crate) fn paint(
         let parent = node.parent.map(|parent| parent as usize);
         let inherited = parent.map_or(Some(Transform::IDENTITY), |parent| transforms[parent]);
         let style = &styles[index];
-        let transform = inherited.and_then(|t| element_transform(style, &boxes[index], &t));
+        let clip = style.clip.as_ref().as_ref();
+        let clip = clip.map(|clip| clip.shape(boxes[index].rect));
+        let transform = inherited
+            .filter(|_| clip != Some(None))
+            .and_then(|t| element_transform(style, &boxes[index], &t));
         transforms.push(transform);
         // `<Span>` and text nodes are drawn with their `<Text>`.
         let Some(transform) = transform.filter(|_| !node.kind.is_inline()) else {
@@ -35,9 +41,18 @@ pub(crate) fn paint(
         while open.last().is_some_and(|(o, _)| Some(*o) != parent) {
             painter.pop(open.pop().map_or(0, |(_, layers)| layers));
         }
-        let layers = painter.element(style, &boxes[index], transform, blends_inside[index]);
+        let layers = painter.element(
+            style,
+            &boxes[index],
+            clip.flatten(),
+            transform,
+            blends_inside[index],
+        );
+        let content = boxes[index].content_box();
+        if let Some(picture) = &pictures[index] {
+            picture.draw(content, &transform, style, &mut painter.items);
+        }
         if let Some(paragraph) = &paragraphs[index] {
-            let content = boxes[index].content_box();
             let runs = paragraph.glyph_runs(Point::new(content.x, content.y));
             let glyphs = runs
                 .into_iter()
@@ -126,18 +141,19 @@ impl Painter {
         });
     }
 
-    /// Draws an element without its content. Returns how many layers it left open for
-    /// the content.
+    /// Draws an element without its content. `clip` is the shape of its `clipPath`. Returns
+    /// how many layers it left open for the content.
     fn element(
         &mut self,
         style: &Style,
         layout: &LayoutBox,
+        clip: Option<Shape>,
         transform: Transform,
         blends_inside: bool,
     ) -> usize {
         let mut layers = 0;
-        // As in CSS, blend modes don't reach out of a transformed element.
-        let isolates = blends_inside && !style.transform.is_empty();
+        // As in CSS, blend modes don't reach out of a transformed or clipped element.
+        let isolates = blends_inside && (!style.transform.is_empty() || clip.is_some());
         if style.opacity < 1.0 || style.blend != BlendMode::Normal || isolates {
             let layer = Layer::Group {
                 opacity: style.opacity,
@@ -146,16 +162,17 @@ impl Painter {
             self.push(layer, transform);
             layers += 1;
         }
+        if let Some(clip) = clip {
+            self.push(Layer::Clip(clip), transform);
+            layers += 1;
+        }
         // The first filter applies first, so it is the innermost layer.
         for filter in style.filters.iter().rev() {
             self.push(Layer::Filter(*filter), transform);
             layers += 1;
         }
 
-        let border_box = RoundedRect {
-            rect: layout.rect,
-            radii: corner_radii(style, layout.rect),
-        };
+        let border_box = border_box(style, layout.rect);
         let padding_box = shrink(&border_box, layout.border);
         // The first shadow and the first gradient are on top.
         for shadow in style.shadows.iter().rev() {
@@ -285,42 +302,13 @@ fn border_side(
     area
 }
 
-/// The corner radii in pixels. Radii that don't fit are all scaled down by the same
-/// factor, as in CSS, so `borderRadius: 999` makes a pill.
-fn corner_radii(style: &Style, rect: Rect) -> [Radius; 4] {
+/// The border box, with its rounded corners.
+fn border_box(style: &Style, rect: Rect) -> RoundedRect {
     let radii = style.radii.map(|[x, y]| Radius {
         x: x.resolve(rect.width),
         y: y.resolve(rect.height),
     });
-    fit_radii(radii, rect)
-}
-
-/// Scales down radii that don't fit the rectangle, all by the same factor, and makes
-/// corners with only one radius sharp.
-fn fit_radii(radii: [Radius; 4], rect: Rect) -> [Radius; 4] {
-    let [tl, tr, br, bl] = radii;
-    let scale = [
-        (rect.width, tl.x + tr.x),
-        (rect.width, bl.x + br.x),
-        (rect.height, tl.y + bl.y),
-        (rect.height, tr.y + br.y),
-    ]
-    .into_iter()
-    .filter(|(_, needed)| *needed > 0.0)
-    .map(|(size, needed)| size / needed)
-    .fold(1.0, f64::min);
-    radii.map(|r| {
-        let scaled = Radius {
-            x: r.x * scale,
-            y: r.y * scale,
-        };
-        // A corner needs both radii to be round.
-        if scaled.x > 0.0 && scaled.y > 0.0 {
-            scaled
-        } else {
-            Radius::default()
-        }
-    })
+    RoundedRect::fitted(rect, radii)
 }
 
 /// The rounded rectangle inside a border with these widths.
@@ -338,10 +326,7 @@ fn shrink(outer: &RoundedRect, border: [f64; 4]) -> RoundedRect {
         radius(br, right, bottom),
         radius(bl, left, bottom),
     ];
-    RoundedRect {
-        rect,
-        radii: fit_radii(radii, rect),
-    }
+    RoundedRect::fitted(rect, radii)
 }
 
 /// The shape of a shadow with this spread.
@@ -361,10 +346,7 @@ fn grow(caster: &RoundedRect, spread: f64) -> RoundedRect {
         y: radius(r.y),
     });
     // A negative spread can leave less room than the corners need.
-    RoundedRect {
-        rect,
-        radii: fit_radii(radii, rect),
-    }
+    RoundedRect::fitted(rect, radii)
 }
 
 #[cfg(test)]

@@ -1,4 +1,4 @@
-use oxmotion_core::Color;
+use oxmotion_core::{Color, Point, Rect};
 
 /// Why a CSS value was rejected, e.g. `expected a length such as 12px, found "2x"
 /// (character 6)`.
@@ -60,6 +60,13 @@ impl Position {
         x: Length::Percent(0.5),
         y: Length::Percent(0.5),
     };
+
+    pub(crate) fn in_rect(self, rect: Rect) -> Point {
+        Point::new(
+            rect.x + self.x.resolve(rect.width),
+            rect.y + self.y.resolve(rect.height),
+        )
+    }
 }
 
 /// Parses the whole of `input` with `value`.
@@ -308,6 +315,66 @@ impl<'a> Parser<'a> {
                 _ => None,
             }
         })
+    }
+
+    /// A length that isn't negative.
+    pub(crate) fn radius(&mut self) -> Result<Length, ValueError> {
+        match self.length()? {
+            Length::Px(n) | Length::Percent(n) if n < 0.0 => {
+                Err(ValueError::new("a radius must be 0 or more"))
+            }
+            length => Ok(length),
+        }
+    }
+
+    /// What `border-radius` takes: up to four horizontal radii, and after a slash as many
+    /// vertical ones. The result starts at the top left corner, clockwise.
+    pub(crate) fn corner_radii(&mut self) -> Result<[[Length; 2]; 4], ValueError> {
+        let x = self.four(Self::radius)?;
+        let y = if self.eat('/') {
+            self.four(Self::radius)?
+        } else {
+            x
+        };
+        Ok([0, 1, 2, 3].map(|i| [x[i], y[i]]))
+    }
+
+    /// Text in single or double quotes, without them.
+    pub(crate) fn quoted(&mut self) -> Result<&'a str, ValueError> {
+        let rest = self.rest();
+        let quote = rest.chars().next().filter(|c| matches!(c, '"' | '\''));
+        if let Some(quote) = quote
+            && let Some(length) = rest[1..].find(quote)
+        {
+            self.at += length + 2;
+            return Ok(&rest[1..=length]);
+        }
+        Err(self.expected("text in quotes"))
+    }
+
+    /// One to four values. Missing ones copy the opposite side, as in CSS.
+    pub(crate) fn four<T: Copy>(
+        &mut self,
+        value: impl Fn(&mut Self) -> Result<T, ValueError>,
+    ) -> Result<[T; 4], ValueError> {
+        let mut values = vec![value(self)?];
+        while values.len() < 4 && !self.is_at_list_end() {
+            values.push(value(self)?);
+        }
+        let top = values[0];
+        let right = values.get(1).copied().unwrap_or(top);
+        let bottom = values.get(2).copied().unwrap_or(top);
+        let left = values.get(3).copied().unwrap_or(right);
+        Ok([top, right, bottom, left])
+    }
+
+    /// Whether a list of values without commas is over: at the end, or before a symbol or
+    /// `round`.
+    fn is_at_list_end(&mut self) -> bool {
+        self.is_at_end()
+            || self.is_at('/')
+            || self.is_at(')')
+            || self.peek_word().eq_ignore_ascii_case("round")
     }
 
     pub(crate) fn color(&mut self) -> Result<Color, ValueError> {

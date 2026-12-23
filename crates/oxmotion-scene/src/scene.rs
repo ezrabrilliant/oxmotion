@@ -2,6 +2,7 @@ use oxmotion_core::{DisplayList, ElementTree, Warning};
 
 use crate::layout::layout;
 use crate::paint::paint;
+use crate::picture::PictureReader;
 use crate::style::StyleResolver;
 use crate::text::TextEngine;
 use crate::{FontLibrary, SceneError};
@@ -11,6 +12,7 @@ use crate::{FontLibrary, SceneError};
 pub struct SceneBuilder {
     styles: StyleResolver,
     text: TextEngine,
+    pictures: PictureReader,
 }
 
 impl SceneBuilder {
@@ -18,6 +20,7 @@ impl SceneBuilder {
         SceneBuilder {
             styles: StyleResolver::default(),
             text: TextEngine::new(fonts),
+            pictures: PictureReader::default(),
         }
     }
 
@@ -36,8 +39,9 @@ impl SceneBuilder {
         tree.validate()?;
         let styles = self.styles.resolve_tree(tree, warnings);
         let mut paragraphs = self.text.paragraphs(tree, &styles)?;
-        let boxes = layout(tree, &styles, &mut paragraphs, width, height);
-        let items = paint(tree, &styles, &boxes, &paragraphs, warnings);
+        let pictures = self.pictures.pictures(tree, &styles, warnings);
+        let boxes = layout(tree, &styles, &mut paragraphs, &pictures, width, height);
+        let items = paint(tree, &styles, &boxes, &paragraphs, &pictures, warnings);
         Ok(DisplayList {
             width,
             height,

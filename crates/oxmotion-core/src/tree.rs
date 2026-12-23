@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
@@ -14,6 +15,7 @@ pub enum ElementKind {
     Text,
     Span,
     Run,
+    Path,
 }
 
 impl ElementKind {
@@ -21,15 +23,30 @@ impl ElementKind {
     pub fn is_inline(self) -> bool {
         matches!(self, ElementKind::Span | ElementKind::Run)
     }
+
+    /// Whether the element is a picture, which has a size of its own and no children.
+    pub fn is_picture(self) -> bool {
+        matches!(self, ElementKind::Path)
+    }
 }
 
-/// A raw style value exactly as JS produced it. CSS strings are parsed later, in
+/// The raw value of a style or prop, exactly as JS produced it. CSS strings are parsed later, in
 /// `oxmotion-scene`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum StyleValue {
     Number(f64),
     Text(String),
+}
+
+impl StyleValue {
+    /// The value as CSS text; a number is written out.
+    pub fn css_text(&self) -> Cow<'_, str> {
+        match self {
+            StyleValue::Number(n) => n.to_string().into(),
+            StyleValue::Text(text) => text.as_str().into(),
+        }
+    }
 }
 
 /// One element of a frame. Nodes are stored in pre-order: a parent always comes
@@ -41,6 +58,10 @@ pub struct Node {
     pub parent: Option<u32>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub style: BTreeMap<String, StyleValue>,
+    /// What else is set on a picture, such as the `d` of a `<Path>`. Empty for every other
+    /// kind.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub props: BTreeMap<String, StyleValue>,
     /// The text of a `Run`; `None` for every other kind.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
@@ -119,7 +140,9 @@ impl ElementTree {
                         kind: node.kind,
                     });
                 }
-                ElementKind::Fill | ElementKind::Box | ElementKind::Text if in_text => {
+                ElementKind::Fill | ElementKind::Box | ElementKind::Text | ElementKind::Path
+                    if in_text =>
+                {
                     return Err(TreeError::InvalidNesting {
                         index,
                         parent: parent_kind.unwrap_or(ElementKind::Text),
@@ -128,10 +151,12 @@ impl ElementTree {
                 }
                 _ => {}
             }
-            if parent_kind == Some(ElementKind::Run) {
+            if let Some(parent) = parent_kind
+                && (parent == ElementKind::Run || parent.is_picture())
+            {
                 return Err(TreeError::InvalidNesting {
                     index,
-                    parent: ElementKind::Run,
+                    parent,
                     child: node.kind,
                 });
             }
@@ -161,6 +186,7 @@ impl ElementTree {
     ///
     /// ```text
     /// Fill {background: "#000"}  @src/Intro.tsx:9:5
+    ///   Path d="M0 0H9" strokeWidth=2 {width: 24}  @src/Intro.tsx:8:7
     ///   Text {fontSize: 96}  @src/Intro.tsx:10:7
     ///     "Hello"
     /// ```
@@ -182,6 +208,12 @@ impl ElementTree {
                 let _ = writeln!(out, "{indent}{text:?}");
             } else {
                 let _ = write!(out, "{indent}{:?}", node.kind);
+                for (name, value) in &node.props {
+                    let _ = match value {
+                        StyleValue::Number(n) => write!(out, " {name}={n}"),
+                        StyleValue::Text(s) => write!(out, " {name}={s:?}"),
+                    };
+                }
                 if !node.style.is_empty() {
                     let props: Vec<String> = node
                         .style
@@ -215,6 +247,7 @@ mod tests {
             kind,
             parent,
             style: BTreeMap::new(),
+            props: BTreeMap::new(),
             text: None,
             source: None,
         }

@@ -4,7 +4,7 @@ use glifo::{GlyphPrepCache, GlyphRunBackend, GlyphRunBuilder};
 use vello_common::filter_effects::Filter;
 use vello_common::kurbo::{Affine, BezPath};
 use vello_common::paint::{ImageSource, PaintType};
-use vello_common::peniko::{BlendMode, FontData};
+use vello_common::peniko::{BlendMode, Fill, FontData};
 use vello_common::pixmap::Pixmap;
 use vello_cpu::{CpuGlyphRunBackend, RenderContext, Resources};
 use vello_gpu::Scene;
@@ -31,6 +31,8 @@ pub(crate) trait Canvas {
     fn set_paint(&mut self, paint: impl Into<PaintType>);
     fn set_paint_transform(&mut self, transform: Affine);
     fn reset_paint_transform(&mut self);
+    /// How to tell the inside of the paths that follow, also of clips.
+    fn set_fill_rule(&mut self, rule: Fill);
     fn fill_path(&mut self, path: &BezPath);
     fn push_clip_path(&mut self, path: &BezPath);
     /// Undoes `push_clip_path`.
@@ -65,6 +67,10 @@ macro_rules! same_for_every_backend {
 
         fn reset_paint_transform(&mut self) {
             self.context.reset_paint_transform();
+        }
+
+        fn set_fill_rule(&mut self, rule: Fill) {
+            self.context.set_fill_rule(rule);
         }
 
         fn fill_path(&mut self, path: &BezPath) {

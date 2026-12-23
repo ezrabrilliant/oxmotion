@@ -3538,6 +3538,7 @@ name = "oxmotion-core"
 version = "0.0.0"
 dependencies = [
  "color",
+ "kurbo",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -3626,10 +3627,12 @@ name = "oxmotion-scene"
 version = "0.0.0"
 dependencies = [
  "fontique 0.14.0",
+ "kurbo",
  "oxmotion-core",
  "parley",
  "serde_json",
  "skrifa 0.50.0",
+ "svgtypes",
  "taffy",
  "thiserror 2.0.21",
 ]
@@ -4653,6 +4656,16 @@ name = "strsim"
 version = "0.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7da8b5736845d9f2fcb837ea5d9e2628564b3b043a70948a3f0b778838c5fb4f"
+
+[[package]]
+name = "svgtypes"
+version = "0.16.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9f12b12995e3638c70618c1facb1ce65302f6a6f706b675f07c58a5d7391120e"
+dependencies = [
+ "kurbo",
+ "siphasher",
+]
 
 [[package]]
 name = "syn"

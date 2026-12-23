@@ -15,6 +15,7 @@ pub fn style_declarations() -> String {
         ("BoxStyle", "`<Fill>` and `<Box>`", ElementKind::Box),
         ("TextStyle", "`<Text>`", ElementKind::Text),
         ("SpanStyle", "`<Span>`", ElementKind::Span),
+        ("PictureStyle", "`<Path>`", ElementKind::Path),
     ] {
         let _ = writeln!(
             out,
@@ -59,7 +60,7 @@ mod tests {
     fn each_element_has_the_properties_that_it_can_use() {
         let text = style_declarations();
         let types: Vec<&str> = text.split("export type ").skip(1).collect();
-        let [container, paragraph, span] = types[..] else {
+        let [container, paragraph, span, picture] = types[..] else {
             panic!("{text}");
         };
         for (style, expected) in [
@@ -75,13 +76,22 @@ mod tests {
             (paragraph, "\tfontFamily?: string;\n"),
             (span, "SpanStyle = {\n"),
             (span, "\tfontSize?: number | string;\n"),
+            (picture, "PictureStyle = {\n"),
+            (picture, "\twidth?: number | string;\n"),
+            (picture, "\tobjectPosition?: number | string;\n"),
         ] {
             assert!(
                 style.contains(expected),
                 "{expected:?} is missing in {style}"
             );
         }
-        for (style, other) in [(paragraph, "\talignItems?"), (span, "\twidth?")] {
+        for (style, other) in [
+            (paragraph, "\talignItems?"),
+            (span, "\twidth?"),
+            (picture, "\talignItems?"),
+            (picture, "\tcolor?"),
+            (container, "\tobjectFit?"),
+        ] {
             assert!(!style.contains(other), "{other:?} is in {style}");
         }
     }

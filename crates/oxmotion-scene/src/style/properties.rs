@@ -8,8 +8,10 @@ use taffy::prelude::{Dimension, LengthPercentage, LengthPercentageAuto, auto};
 
 use super::{Caches, LineHeight, Style, TextAlign, WhiteSpace};
 use crate::css::{
-    Length, Parser, Position, ValueError, background, box_shadows, filters, parse, transform_list,
+    Length, Parser, Position, ValueError, background, box_shadows, clip_path, filters, parse,
+    transform_list,
 };
+use crate::picture::Fit;
 
 /// Which elements a property has an effect on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -22,6 +24,8 @@ pub(super) enum AppliesTo {
     Paragraphs,
     /// `<Text>` and `<Span>`.
     Characters,
+    /// `<Path>`.
+    Pictures,
 }
 
 type Setter = fn(&mut Style, &StyleValue, &mut Caches) -> Result<(), ValueError>;
@@ -53,7 +57,7 @@ pub(super) fn find(name: &str) -> Option<usize> {
     INDEX.get(name).copied()
 }
 
-use AppliesTo::{Boxes, Characters, Containers, Paragraphs};
+use AppliesTo::{Boxes, Characters, Containers, Paragraphs, Pictures};
 
 /// Applied in this order, so a shorthand must come before its longhands.
 pub(super) static PROPERTIES: &[Property] = &[
@@ -279,7 +283,7 @@ pub(super) static PROPERTIES: &[Property] = &[
     }),
     // Visuals
     property("background", Boxes, |s, v, caches| {
-        let parsed = caches.backgrounds.parse(&css_text(v), background)?;
+        let parsed = caches.backgrounds.parse(&v.css_text(), background)?;
         s.background_color = parsed.color;
         s.background = parsed;
         Ok(())
@@ -299,7 +303,7 @@ pub(super) static PROPERTIES: &[Property] = &[
         Ok(())
     }),
     property("borderColor", Boxes, |s, v, _| {
-        s.border_colors = value(v, |p| four(p, Parser::color))?;
+        s.border_colors = value(v, |p| p.four(Parser::color))?;
         Ok(())
     }),
     property("borderStyle", Boxes, |s, v, _| {
@@ -362,11 +366,7 @@ pub(super) static PROPERTIES: &[Property] = &[
     property("borderRadius", Boxes, |s, v, _| {
         s.radii = match v {
             StyleValue::Number(n) => [[radius(px(*n))?; 2]; 4],
-            StyleValue::Text(text) => parse(text, |p| {
-                let x = four(p, corner)?;
-                let y = if p.eat('/') { four(p, corner)? } else { x };
-                Ok([0, 1, 2, 3].map(|i| [x[i], y[i]]))
-            })?,
+            StyleValue::Text(text) => parse(text, Parser::corner_radii)?,
         };
         Ok(())
     }),
@@ -387,7 +387,7 @@ pub(super) static PROPERTIES: &[Property] = &[
         Ok(())
     }),
     property("boxShadow", Boxes, |s, v, caches| {
-        s.shadows = caches.shadows.parse(&css_text(v), box_shadows)?;
+        s.shadows = caches.shadows.parse(&v.css_text(), box_shadows)?;
         Ok(())
     }),
     property("opacity", Boxes, |s, v, _| {
@@ -395,21 +395,19 @@ pub(super) static PROPERTIES: &[Property] = &[
         Ok(())
     }),
     property("transform", Boxes, |s, v, caches| {
-        s.transform = caches.transforms.parse(&css_text(v), transform_list)?;
+        s.transform = caches.transforms.parse(&v.css_text(), transform_list)?;
         Ok(())
     }),
     property("transformOrigin", Boxes, |s, v, _| {
-        s.transform_origin = match v {
-            StyleValue::Number(n) => Position {
-                x: Length::Px(*n as f32),
-                ..Position::CENTER
-            },
-            StyleValue::Text(text) => parse(text, |p| p.position())?,
-        };
+        s.transform_origin = position(v)?;
         Ok(())
     }),
     property("filter", Boxes, |s, v, caches| {
-        s.filters = caches.filters.parse(&css_text(v), filters)?;
+        s.filters = caches.filters.parse(&v.css_text(), filters)?;
+        Ok(())
+    }),
+    property("clipPath", Boxes, |s, v, caches| {
+        s.clip = caches.clips.parse(&v.css_text(), clip_path)?;
         Ok(())
     }),
     property("mixBlendMode", Boxes, |s, v, _| {
@@ -448,6 +446,24 @@ pub(super) static PROPERTIES: &[Property] = &[
             x: overflow,
             y: overflow,
         };
+        Ok(())
+    }),
+    // Pictures
+    property("objectFit", Pictures, |s, v, _| {
+        s.fit = Some(keyword(
+            v,
+            &[
+                ("fill", Fit::Fill),
+                ("contain", Fit::Contain),
+                ("cover", Fit::Cover),
+                ("none", Fit::None),
+                ("scale-down", Fit::ScaleDown),
+            ],
+        )?);
+        Ok(())
+    }),
+    property("objectPosition", Pictures, |s, v, _| {
+        s.fit_position = position(v)?;
         Ok(())
     }),
     // Text
@@ -576,20 +592,23 @@ const DISTRIBUTIONS: &[(&str, taffy::AlignContent)] = &[
     ("space-evenly", taffy::AlignContent::SPACE_EVENLY),
 ];
 
-/// The value as CSS text; a number is written out.
-fn css_text(value: &StyleValue) -> std::borrow::Cow<'_, str> {
-    match value {
-        StyleValue::Number(n) => n.to_string().into(),
-        StyleValue::Text(text) => text.as_str().into(),
-    }
-}
-
 /// Parses a value in which a plain number isn't a length.
 fn value<T>(
     value: &StyleValue,
     parser: impl FnOnce(&mut Parser<'_>) -> Result<T, ValueError>,
 ) -> Result<T, ValueError> {
-    parse(&css_text(value), parser)
+    parse(&value.css_text(), parser)
+}
+
+/// A place in a box. A single number is how far it is from the left.
+fn position(v: &StyleValue) -> Result<Position, ValueError> {
+    match v {
+        StyleValue::Number(n) => Ok(Position {
+            x: Length::Px(*n as f32),
+            ..Position::CENTER
+        }),
+        StyleValue::Text(text) => parse(text, |p| p.position()),
+    }
 }
 
 fn keyword<T: Copy>(v: &StyleValue, keywords: &[(&str, T)]) -> Result<T, ValueError> {
@@ -648,24 +667,8 @@ fn sides<T: Copy>(
 ) -> Result<[T; 4], ValueError> {
     match v {
         StyleValue::Number(n) => convert(px(*n)).map(|value| [value; 4]),
-        StyleValue::Text(text) => parse(text, |p| four(p, |p| convert(read(p)?))),
+        StyleValue::Text(text) => parse(text, |p| p.four(|p| convert(read(p)?))),
     }
-}
-
-/// One to four values. Missing ones copy the opposite side, as in CSS.
-fn four<'a, T: Copy>(
-    p: &mut Parser<'a>,
-    value: impl Fn(&mut Parser<'a>) -> Result<T, ValueError>,
-) -> Result<[T; 4], ValueError> {
-    let mut values = vec![value(p)?];
-    while values.len() < 4 && !p.is_at_end() && !p.is_at('/') {
-        values.push(value(p)?);
-    }
-    let top = values[0];
-    let right = values.get(1).copied().unwrap_or(top);
-    let bottom = values.get(2).copied().unwrap_or(top);
-    let left = values.get(3).copied().unwrap_or(right);
-    Ok([top, right, bottom, left])
 }
 
 fn rect<T>([top, right, bottom, left]: [T; 4]) -> taffy::Rect<T> {
@@ -750,11 +753,6 @@ fn radius(length: LengthOrAuto) -> Result<Length, ValueError> {
         Some(length) if !is_negative(length) => Ok(length),
         _ => Err(ValueError::new("a radius must be 0 or more")),
     }
-}
-
-fn corner(p: &mut Parser<'_>) -> Result<Length, ValueError> {
-    let length = p.length()?;
-    radius(Some(length))
 }
 
 /// A border shorthand; a bare number is a solid black border of that width.

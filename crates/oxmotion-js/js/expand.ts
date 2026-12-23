@@ -16,6 +16,7 @@ import {
   type Source,
   type Warning,
 } from "./element.ts";
+import { PICTURES } from "./pictures.ts";
 import { Composition, getComposition, type Registered } from "./registry.ts";
 import { installRandom } from "./random.ts";
 import {
@@ -29,14 +30,17 @@ import {
   type SeriesSequenceProps,
 } from "./timing.ts";
 
+type Values = Record<string, string | number>;
 type FlatNode = {
   kind: string;
   parent: number | null;
-  style?: Record<string, string | number>;
+  style?: Values;
+  props?: Values;
   text?: string;
   source?: Location;
 };
-type ParentKind = "root" | "Fill" | "Box" | "Text" | "Span";
+type NativeKind = "Fill" | "Box" | "Text" | "Span" | "Path";
+type ParentKind = "root" | NativeKind;
 
 type FrameState = {
   frames: number[];
@@ -294,7 +298,7 @@ function warn(group: string, message: string, source: Source | null): void {
 
 function emitNative(element: OxElement, parent: number | null, parentKind: ParentKind): void {
   const s = current as FrameState;
-  const kind = element.type as "Fill" | "Box" | "Text" | "Span";
+  const kind = element.type as NativeKind;
   const { props, source } = element;
   const inText = parentKind === "Text" || parentKind === "Span";
   if (inText && kind !== "Span") {
@@ -309,8 +313,22 @@ function emitNative(element: OxElement, parent: number | null, parentKind: Paren
   if (Object.keys(style).length > 0) node.style = style;
   if (source) node.source = location(source);
   s.nodes.push(node);
-  s.warnings.push(...unknownProps(`<${kind}>`, props, NATIVE_PROPS, source));
-  expand(props.children, index, kind, source);
+  const pictureProps = PICTURES.get(kind);
+  if (pictureProps === undefined) {
+    s.warnings.push(...unknownProps(`<${kind}>`, props, NATIVE_PROPS, source));
+    expand(props.children, index, kind, source);
+    return;
+  }
+  s.warnings.push(...unknownProps(`<${kind}>`, props, ["style", ...pictureProps], source));
+  const own = pictureProps.filter((name) => name in props).map((name): [string, unknown] => [name, joined(props[name])]);
+  const values = normalizeValues(Object.fromEntries(own), `<${kind}> `, "prop.", source);
+  if (Object.keys(values).length > 0) node.props = values;
+}
+
+/** A list of numbers as CSS and SVG write it. Any other value stays what it is. */
+function joined(value: unknown): unknown {
+  const isList = Array.isArray(value) && value.every((item) => typeof item === "number" && Number.isFinite(item));
+  return isList ? value.join(" ") : value;
 }
 
 function emitText(text: string, parent: number | null, parentKind: ParentKind, owner: Source | null): void {
@@ -323,14 +341,27 @@ function emitText(text: string, parent: number | null, parentKind: ParentKind, o
   (current as FrameState).nodes.push({ kind: "Run", parent, text: text.toWellFormed() });
 }
 
-function normalizeStyle(style: unknown, kind: string, source: Source | null): Record<string, string | number> {
-  const out: Record<string, string | number> = {};
-  if (style === undefined || style === null) return out;
+function normalizeStyle(style: unknown, kind: string, source: Source | null): Values {
+  if (style === undefined || style === null) return {};
   if (typeof style !== "object" || Array.isArray(style)) {
     warn("style", `<${kind}> style must be an object, got ${describe(style)}`, source);
-    return out;
+    return {};
   }
-  for (const [rawKey, value] of Object.entries(style as Record<string, unknown>)) {
+  return normalizeValues(style as Record<string, unknown>, `<${kind}> style.`, "style.", source);
+}
+
+/**
+ * The strings and numbers among `values`, ready for Rust, and a warning for each other value.
+ * `label` comes before the name in messages, and `group` before the name of the warning's group.
+ */
+function normalizeValues(
+  values: Record<string, unknown>,
+  label: string,
+  group: string,
+  source: Source | null,
+): Values {
+  const out: Values = {};
+  for (const [rawKey, value] of Object.entries(values)) {
     const key = rawKey.toWellFormed();
     if (value === undefined || value === null) continue;
     if (typeof value === "string") {
@@ -338,9 +369,9 @@ function normalizeStyle(style: unknown, kind: string, source: Source | null): Re
     } else if (typeof value === "number" && Number.isFinite(value)) {
       out[key] = value;
     } else if (typeof value === "number") {
-      warn(`style.${key}`, `<${kind}> style.${key}: the value is ${value}, so it was skipped`, source);
+      warn(group + key, `${label}${key}: the value is ${value}, so it was skipped`, source);
     } else {
-      warn(`style.${key}`, `<${kind}> style.${key}: must be a string or a number, got ${describe(value)}`, source);
+      warn(group + key, `${label}${key}: must be a string or a number, got ${describe(value)}`, source);
     }
   }
   return out;

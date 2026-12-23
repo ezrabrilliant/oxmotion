@@ -1,0 +1,105 @@
+---
+source: crates/oxmotion-render/tests/scenes.rs
+---
+Fill {alignContent: "flex-start", background: "white", flexDirection: "row", flexWrap: "wrap", gap: 4, padding: 8}  @scenes/clips.tsx:11:3
+  Box {background: "linear-gradient(135deg, #4338ca, #f472b6)", border: "4px solid #fbbf24", clipPath: "circle()", height: 48, width: 56}  @scenes/clips.tsx:5:3
+    Box {background: "#22d3ee", height: 40, left: 20, position: "absolute", top: 20, width: 40}  @scenes/clips.tsx:6:5
+  Box {background: "linear-gradient(135deg, #4338ca, #f472b6)", border: "4px solid #fbbf24", clipPath: "circle(20px at 0 100%)", height: 48, width: 56}  @scenes/clips.tsx:5:3
+    Box {background: "#22d3ee", height: 40, left: 20, position: "absolute", top: 20, width: 40}  @scenes/clips.tsx:6:5
+  Box {background: "linear-gradient(135deg, #4338ca, #f472b6)", border: "4px solid #fbbf24", clipPath: "ellipse(farthest-side closest-side at 30% 50%)", height: 48, width: 56}  @scenes/clips.tsx:5:3
+    Box {background: "#22d3ee", height: 40, left: 20, position: "absolute", top: 20, width: 40}  @scenes/clips.tsx:6:5
+  Box {background: "linear-gradient(135deg, #4338ca, #f472b6)", border: "4px solid #fbbf24", clipPath: "inset(8px 4px 0 round 12px 0)", height: 48, width: 56}  @scenes/clips.tsx:5:3
+    Box {background: "#22d3ee", height: 40, left: 20, position: "absolute", top: 20, width: 40}  @scenes/clips.tsx:6:5
+  Box {background: "linear-gradient(135deg, #4338ca, #f472b6)", border: "4px solid #fbbf24", clipPath: "polygon(50% 0, 100% 100%, 0 100%)", height: 48, width: 56}  @scenes/clips.tsx:5:3
+    Box {background: "#22d3ee", height: 40, left: 20, position: "absolute", top: 20, width: 40}  @scenes/clips.tsx:6:5
+  Box {background: "linear-gradient(135deg, #4338ca, #f472b6)", border: "4px solid #fbbf24", clipPath: "polygon(evenodd, 50% 0, 80% 100%, 0 35%, 100% 35%, 20% 100%)", height: 48, width: 56}  @scenes/clips.tsx:5:3
+    Box {background: "#22d3ee", height: 40, left: 20, position: "absolute", top: 20, width: 40}  @scenes/clips.tsx:6:5
+  Box {background: "linear-gradient(135deg, #4338ca, #f472b6)", border: "4px solid #fbbf24", clipPath: "path(\"M4 24 Q16 0 28 24 T52 24 V44 H4 Z\")", height: 48, width: 56}  @scenes/clips.tsx:5:3
+    Box {background: "#22d3ee", height: 40, left: 20, position: "absolute", top: 20, width: 40}  @scenes/clips.tsx:6:5
+  Box {background: "linear-gradient(135deg, #4338ca, #f472b6)", border: "4px solid #fbbf24", clipPath: "circle(40%)", filter: "drop-shadow(4px 4px 2px black)", height: 48, width: 56}  @scenes/clips.tsx:5:3
+    Box {background: "#22d3ee", height: 40, left: 20, position: "absolute", top: 20, width: 40}  @scenes/clips.tsx:6:5
+  Box {background: "linear-gradient(135deg, #4338ca, #f472b6)", border: "4px solid #fbbf24", clipPath: "circle(40%)", height: 48, opacity: 0.5, transform: "rotate(30deg) scale(1.2, 0.8)", width: 56}  @scenes/clips.tsx:5:3
+    Box {background: "#22d3ee", height: 40, left: 20, position: "absolute", top: 20, width: 40}  @scenes/clips.tsx:6:5
+  Box {background: "linear-gradient(135deg, #4338ca, #f472b6)", border: "4px solid #fbbf24", borderRadius: 16, clipPath: "circle(70%)", height: 48, overflow: "hidden", width: 56}  @scenes/clips.tsx:5:3
+    Box {background: "#22d3ee", height: 40, left: 20, position: "absolute", top: 20, width: 40}  @scenes/clips.tsx:6:5
+  Box {filter: "drop-shadow(4px 4px 2px black)"}  @scenes/clips.tsx:22:5
+    Box {background: "linear-gradient(135deg, #4338ca, #f472b6)", border: "4px solid #fbbf24", clipPath: "polygon(0 0, 100% 50%, 0 100%)", height: 48, width: 56}  @scenes/clips.tsx:5:3
+      Box {background: "#22d3ee", height: 40, left: 20, position: "absolute", top: 20, width: 40}  @scenes/clips.tsx:6:5
+  Path d="M24 4 L36 42 L4 18 H44 L12 42 Z" fill="#f59e0b" viewBox="0 0 48 48" {background: "#1e293b", clipPath: "circle(20px)", height: 48, width: 48}  @scenes/clips.tsx:25:5
+  Box {background: "linear-gradient(135deg, #4338ca, #f472b6)", border: "4px solid #fbbf24", clipPath: "circle(0)", height: 48, width: 56}  @scenes/clips.tsx:5:3
+    Box {background: "#22d3ee", height: 40, left: 20, position: "absolute", top: 20, width: 40}  @scenes/clips.tsx:6:5
+  Box {background: "linear-gradient(135deg, #4338ca, #f472b6)", border: "4px solid #fbbf24", clipPath: "none", height: 48, width: 56}  @scenes/clips.tsx:5:3
+    Box {background: "#22d3ee", height: 40, left: 20, position: "absolute", top: 20, width: 40}  @scenes/clips.tsx:6:5
+
+frame 320x180
+fill 0 0 320x180  #ffffff
+push clip 12 8 48x48 r=24
+  fill 8 8 56x48  linear(14 10 to 58 54, #4338ca 0, #f472b6 1)
+  fill ring(8 8 56x48 minus 12 12 48x40)  #fbbf24
+  fill 32 32 40x40  #22d3ee
+pop
+push clip 48 36 40x40 r=20
+  fill 68 8 56x48  linear(74 10 to 118 54, #4338ca 0, #f472b6 1)
+  fill ring(68 8 56x48 minus 72 12 48x40)  #fbbf24
+  fill 92 32 40x40  #22d3ee
+pop
+push clip 105.6 8 78.4x48 r=[39.2/24 39.2/24 39.2/24 39.2/24]
+  fill 128 8 56x48  linear(134 10 to 178 54, #4338ca 0, #f472b6 1)
+  fill ring(128 8 56x48 minus 132 12 48x40)  #fbbf24
+  fill 152 32 40x40  #22d3ee
+pop
+push clip 192 16 48x40 r=[12/12 0/0 12/12 0/0]
+  fill 188 8 56x48  linear(194 10 to 238 54, #4338ca 0, #f472b6 1)
+  fill ring(188 8 56x48 minus 192 12 48x40)  #fbbf24
+  fill 212 32 40x40  #22d3ee
+pop
+push clip polygon(276 8, 304 56, 248 56)
+  fill 248 8 56x48  linear(254 10 to 298 54, #4338ca 0, #f472b6 1)
+  fill ring(248 8 56x48 minus 252 12 48x40)  #fbbf24
+  fill 272 32 40x40  #22d3ee
+pop
+push clip evenodd path(M36 60 L52.8 108 L8 76.8 L64 76.8 L19.2 108 Z)
+  fill 8 60 56x48  linear(14 62 to 58 106, #4338ca 0, #f472b6 1)
+  fill ring(8 60 56x48 minus 12 64 48x40)  #fbbf24
+  fill 32 84 40x40  #22d3ee
+pop
+push clip path(M72 84 Q84 60 96 84 Q108 108 120 84 L120 104 L72 104 Z)
+  fill 68 60 56x48  linear(74 62 to 118 106, #4338ca 0, #f472b6 1)
+  fill ring(68 60 56x48 minus 72 64 48x40)  #fbbf24
+  fill 92 84 40x40  #22d3ee
+pop
+push clip 135.14 63.14 41.72x41.72 r=20.86
+  push drop-shadow 4 4  blur=2  #000000
+    fill 128 60 56x48  linear(134 62 to 178 106, #4338ca 0, #f472b6 1)
+    fill ring(128 60 56x48 minus 132 64 48x40)  #fbbf24
+    fill 152 84 40x40  #22d3ee
+  pop
+pop
+push group opacity=0.5  matrix(1.04 0.6 -0.4 0.69 25.13 -103.8)
+  push clip 195.14 63.14 41.72x41.72 r=20.86  matrix(1.04 0.6 -0.4 0.69 25.13 -103.8)
+    fill 188 60 56x48  linear(194 62 to 238 106, #4338ca 0, #f472b6 1)  matrix(1.04 0.6 -0.4 0.69 25.13 -103.8)
+    fill ring(188 60 56x48 minus 192 64 48x40)  #fbbf24  matrix(1.04 0.6 -0.4 0.69 25.13 -103.8)
+    fill 212 84 40x40  #22d3ee  matrix(1.04 0.6 -0.4 0.69 25.13 -103.8)
+  pop
+pop
+push clip 239.49 47.49 73.02x73.02 r=36.51
+  fill 248 60 56x48 r=16  linear(254 62 to 298 106, #4338ca 0, #f472b6 1)
+  fill ring(248 60 56x48 r=16 minus 252 64 48x40 r=12)  #fbbf24
+  push clip 252 64 48x40 r=12
+    fill 272 84 40x40  #22d3ee
+  pop
+pop
+push drop-shadow 4 4  blur=2  #000000
+  push clip polygon(8 112, 64 136, 8 160)
+    fill 8 112 56x48  linear(14 114 to 58 158, #4338ca 0, #f472b6 1)
+    fill ring(8 112 56x48 minus 12 116 48x40)  #fbbf24
+    fill 32 136 40x40  #22d3ee
+  pop
+pop
+push clip 72 116 40x40 r=20
+  fill 68 112 48x48  #1e293b
+  fill path(M24 4 L36 42 L4 18 L44 18 L12 42 Z)  #f59e0b  matrix(1 0 0 1 68 112)
+pop
+fill 180 112 56x48  linear(186 114 to 230 158, #4338ca 0, #f472b6 1)
+fill ring(180 112 56x48 minus 184 116 48x40)  #fbbf24
+fill 204 136 40x40  #22d3ee

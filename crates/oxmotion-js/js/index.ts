@@ -1,5 +1,6 @@
 // The "oxmotion" module: everything a video imports.
-import type { NativeElement } from "./element.ts";
+import type { NativeElement, OxElement } from "./element.ts";
+import type { PathProps } from "./pictures.ts";
 // This module has only types and doesn't exist here: Rust writes its declarations from the
 // table of style properties (`style_declarations` in oxmotion-scene).
 import type { BoxStyle, SpanStyle, TextStyle } from "./style.ts";
@@ -11,6 +12,7 @@ export { Loop, Sequence, Series } from "./timing.ts";
 
 // Native elements. Rust lays them out and draws them, and knows them by these names.
 const native = <Style>(name: string) => name as unknown as NativeElement<Style>;
+const picture = <Props>(name: string) => name as unknown as (props: Props) => OxElement;
 
 /** A layer that covers the whole frame (like Remotion's AbsoluteFill). */
 export const Fill: NativeElement<BoxStyle> = native("Fill");
@@ -20,6 +22,8 @@ export const Box: NativeElement<BoxStyle> = native("Box");
 export const Text: NativeElement<TextStyle> = native("Text");
 /** A styled run of text inside <Text>. */
 export const Span: NativeElement<SpanStyle> = native("Span");
+/** A shape or line from an SVG path. */
+export const Path: (props: PathProps) => OxElement = picture("Path");
 
 // Animation helpers. They return the same numbers as Remotion's.
 export { interpolate } from "./interpolate.ts";
@@ -34,7 +38,8 @@ export { loadFont, staticFile } from "./fonts.ts";
 
 // Types, for props and helpers of your own.
 export type { Node } from "./element.ts";
-export type { BoxStyle, SpanStyle, TextStyle } from "./style.ts";
+export type { BoxStyle, PictureStyle, SpanStyle, TextStyle } from "./style.ts";
+export type { PathProps } from "./pictures.ts";
 export type { CompositionProps } from "./registry.ts";
 export type { VideoConfig } from "./expand.ts";
 export type { LoopProps, SequenceProps, SeriesProps, SeriesSequenceProps } from "./timing.ts";
