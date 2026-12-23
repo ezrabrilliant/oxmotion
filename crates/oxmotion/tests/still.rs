@@ -205,3 +205,54 @@ fn a_closed_stderr_does_not_fail_a_finished_still() {
     assert_eq!(output.status.code(), Some(0));
     assert!(dir.path().join("out/Main.png").is_file());
 }
+
+#[test]
+fn console_messages_are_printed_also_when_the_render_fails() {
+    let dir = write_project(
+        r#"import { Box, Composition, useCurrentFrame } from "oxmotion";
+console.log("loading");
+function Main() {
+  const frame = useCurrentFrame();
+  console.log("state", { frame, on: true });
+  if (frame === 1) throw new Error("boom");
+  return <Box />;
+}
+export default <Composition id="Main" component={Main} width={4} height={4} fps={30} durationInFrames={2} />;
+"#,
+    );
+    let output = oxmotion(dir.path(), &["still", "Main"]);
+    assert_eq!(
+        output.stderr,
+        "[log] src/index.tsx:2:9: loading\n[log] src/index.tsx:5:11: frame 0: state { frame: 0, on: true }\n"
+    );
+    assert_eq!(
+        (output.code, output.stdout.as_str()),
+        (0, "out/Main.png (4x4, frame 0)\n")
+    );
+
+    let output = oxmotion(dir.path(), &["still", "Main", "--frame", "1"]);
+    let (messages, error) = output.stderr.split_once("error: ").unwrap();
+    assert!(
+        messages.ends_with("frame 1: state { frame: 1, on: true }\n"),
+        "{messages}"
+    );
+    assert!(error.contains("boom"), "{error}");
+    assert_eq!(output.code, 1);
+}
+
+#[test]
+fn licenses_come_with_the_program() {
+    let output = oxmotion(Path::new("."), &["licenses"]);
+    assert_eq!((output.code, output.stderr.as_str()), (0, ""));
+    for text in [
+        "MIT or Apache-2.0",
+        "The Inter Project Authors",
+        "SIL OPEN FONT LICENSE Version 1.1",
+    ] {
+        assert!(
+            output.stdout.contains(text),
+            "{text} is missing:\n{}",
+            output.stdout
+        );
+    }
+}

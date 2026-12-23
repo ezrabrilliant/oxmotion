@@ -18,6 +18,10 @@ pub(crate) const DEFAULT_FAMILY: &str = "Inter";
 /// Inter: a variable font with weights from 100 to 900 and an optical size axis.
 static INTER: &[u8] = include_bytes!("../assets/Inter.ttf");
 
+/// The licence of the built-in font Inter, the SIL Open Font License. It has to come with
+/// every program that contains the font.
+pub const INTER_LICENSE: &str = include_str!("../assets/Inter-OFL.txt");
+
 /// The fonts a project can use: the built-in Inter, files registered with `loadFont()`
 /// and, if wanted, the fonts installed on this machine. A project's own font named
 /// "Inter" replaces the built-in one, as `@font-face` does in CSS. Clones share the font

@@ -321,6 +321,31 @@ fn warnings_are_counted_and_strict_makes_them_errors() {
 
 #[test]
 #[ignore = "needs FFmpeg"]
+fn console_messages_are_printed_in_order_and_strict_ignores_them() {
+    let dir = write_project(
+        r#"import { Box, Composition, useCurrentFrame } from "oxmotion";
+console.log("loading");
+function Main() {
+  useCurrentFrame() % 2 ? console.warn("odd") : console.log("even");
+  return <Box />;
+}
+export default <Composition id="Main" component={Main} width={64} height={64} fps={30} durationInFrames={4} />;
+"#,
+    );
+    let output = oxmotion(dir.path(), &["render", "Main", "--strict"]);
+    let expected = "\
+[log] src/index.tsx:2:9: loading
+[log] src/index.tsx:4:57: frame 0: even
+[warn] src/index.tsx:4:35: frame 1: odd
+[log] src/index.tsx:4:57: frame 2: even
+[warn] src/index.tsx:4:35: frame 3: odd
+";
+    assert_eq!(output.stderr, expected);
+    assert_eq!(output.code, 0);
+}
+
+#[test]
+#[ignore = "needs FFmpeg"]
 fn a_failed_render_keeps_the_old_video() {
     let dir = warning_project();
     std::fs::write(dir.path().join("old.mp4"), "the old video").unwrap();

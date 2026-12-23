@@ -4,7 +4,8 @@ description = "Turns oxmotion element trees into display lists: CSS values, layo
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license.workspace = true
+# The code is MIT OR Apache-2.0; the font in assets/ is OFL-1.1.
+license = "(MIT OR Apache-2.0) AND OFL-1.1"
 repository.workspace = true
 
 [dependencies]

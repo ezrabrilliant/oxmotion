@@ -13,5 +13,5 @@ mod testing;
 mod text;
 
 pub use error::SceneError;
-pub use fonts::FontLibrary;
+pub use fonts::{FontLibrary, INTER_LICENSE};
 pub use scene::SceneBuilder;

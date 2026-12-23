@@ -29,5 +29,9 @@ export default <Composition id="Main" component={Main} width={100} height={100} 
 "#;
 
 pub fn load(root: &Path) -> Result<QuickJsEngine, JsError> {
-    QuickJsEngine::load(root, "src/index.tsx", LoadOptions::default())
+    load_with(root, LoadOptions::default())
+}
+
+pub fn load_with(root: &Path, options: LoadOptions) -> Result<QuickJsEngine, JsError> {
+    QuickJsEngine::load(root, "src/index.tsx", options)
 }

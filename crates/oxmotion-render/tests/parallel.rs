@@ -146,3 +146,40 @@ fn a_panic_in_the_callback_does_not_hang() {
         |_| -> Result<(), RenderError> { panic!("the callback panics") },
     );
 }
+
+#[test]
+fn messages_come_in_the_order_of_the_frames() {
+    let main = r#"import { Box, useCurrentFrame } from "oxmotion";
+console.log("loading");
+export const Main = () => {
+  const frame = useCurrentFrame();
+  let sum = 0;
+  for (let i = 0; i < (frame % 5) * 20000; i++) sum += i;
+  console.log("hello");
+  if (frame === 9) throw new Error("boom");
+  return <Box />;
+};
+"#;
+    let dir = project(main);
+    let options = RenderOptions {
+        system_fonts: false,
+        ..RenderOptions::default()
+    };
+    let console = options.js.console.clone();
+    let project = Project::load(dir.path(), "src/index.tsx", options).unwrap();
+    let loading: Vec<String> = console.take().iter().map(ToString::to_string).collect();
+    assert_eq!(loading, ["[log] src/Main.tsx:2:9: loading"]);
+
+    // Every worker loads the project again, but that isn't repeated here.
+    let mut logged = Vec::new();
+    let result = project.render_frames("Main", 0..=39, 6, &AtomicBool::new(false), |frame| {
+        logged.extend(frame.logs.iter().map(ToString::to_string));
+        frame.pixels.map(drop)
+    });
+    assert!(result.is_err());
+    let expected: Vec<String> = (0..=9)
+        .map(|frame| format!("[log] src/Main.tsx:7:11: frame {frame}: hello"))
+        .collect();
+    assert_eq!(logged, expected);
+    assert!(console.take().is_empty());
+}

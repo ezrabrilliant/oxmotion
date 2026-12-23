@@ -1,5 +1,6 @@
 //! The `oxmotion` command.
 
+mod licenses;
 mod project;
 mod render;
 mod signals;
@@ -10,7 +11,7 @@ use std::io::Write;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
-use oxmotion_render::{EncodeError, JsError, RenderError};
+use oxmotion_render::{Console, EncodeError, JsError, RenderError};
 
 /// Programmatic video in TSX, rendered natively.
 #[derive(Parser)]
@@ -26,6 +27,8 @@ enum Command {
     Render(render::RenderArgs),
     /// Render one frame as a PNG image
     Still(still::StillArgs),
+    /// Show the licences of oxmotion and of the font it contains
+    Licenses,
 }
 
 /// Why a command failed, which decides the exit code.
@@ -50,7 +53,9 @@ impl From<RenderError> for CliError {
             )
             // The output, FFmpeg and the threads are on this machine, so the user changes
             // them and not the project.
-            | RenderError::Encode(EncodeError::Output { .. } | EncodeError::Start(_))
+            | RenderError::Encode(
+                EncodeError::Output { .. } | EncodeError::Replace { .. } | EncodeError::Start(_),
+            )
             | RenderError::Threads(_) => CliError::Usage(message),
             RenderError::Cancelled => CliError::Cancelled,
             _ => CliError::Render(message),
@@ -62,6 +67,10 @@ fn main() -> ExitCode {
     let result = match Cli::parse().command {
         Command::Render(args) => render::run(args),
         Command::Still(args) => still::run(&args),
+        Command::Licenses => {
+            licenses::run();
+            Ok(())
+        }
     };
     let (message, code) = match result {
         Ok(()) => return ExitCode::SUCCESS,
@@ -71,6 +80,14 @@ fn main() -> ExitCode {
     };
     print_error(format_args!("error: {message}\n"));
     ExitCode::from(code)
+}
+
+/// Prints what the project logged with `console.log`. It goes to stderr, like the warnings:
+/// stdout only says what was written.
+fn print_logs(console: &Console) {
+    for message in console.take() {
+        print_error(format_args!("{message}\n"));
+    }
 }
 
 /// Writes to stderr. Unlike `eprint!`, it doesn't panic when nobody reads stderr any more,

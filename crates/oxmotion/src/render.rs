@@ -6,11 +6,13 @@ use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
 use clap::Args;
-use oxmotion_render::{Ffmpeg, LoadOptions, Progress, Project, RenderOptions, Video, WarningLog};
+use oxmotion_render::{
+    Event, Ffmpeg, LoadOptions, Progress, Project, RenderOptions, Video, WarningLog,
+};
 
 use crate::project::{ENTRY, find_project, read_props};
 use crate::signals;
-use crate::{CliError, print_error};
+use crate::{CliError, print_error, print_logs};
 
 #[derive(Args)]
 pub struct RenderArgs {
@@ -87,12 +89,26 @@ pub fn run(args: RenderArgs) -> Result<(), CliError> {
     signals::cancel_on_signal(&cancelled)
         .map_err(|e| CliError::Usage(format!("can't listen for Ctrl+C: {e}")))?;
 
-    let project = Project::load(&root, ENTRY, options)?;
+    let console = options.js.console.clone();
+    let project = Project::load(&root, ENTRY, options);
+    print_logs(&console);
+    let project = project?;
     let mut warnings = WarningLog::default();
     let mut line = ProgressLine::new();
-    let rendered = project.render_video(&video, &ffmpeg, &cancelled, &mut warnings, |progress| {
-        line.show(progress);
-    });
+    let rendered =
+        project.render_video(
+            &video,
+            &ffmpeg,
+            &cancelled,
+            &mut warnings,
+            |event| match event {
+                Event::Log(message) => {
+                    line.clear();
+                    print_error(format_args!("{message}\n"));
+                }
+                Event::Progress(progress) => line.show(progress),
+            },
+        );
     match rendered {
         Ok(_) => line.end(),
         Err(_) => line.clear(),
@@ -152,8 +168,9 @@ impl ProgressLine {
         }
     }
 
-    fn clear(&self) {
-        if self.shown.is_some() {
+    /// Removes the line. The next `show` draws it again.
+    fn clear(&mut self) {
+        if self.shown.take().is_some() {
             print_error(format_args!("\r{:60}\r", ""));
         }
     }

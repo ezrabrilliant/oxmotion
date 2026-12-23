@@ -94,6 +94,13 @@ caching.
 - Each runtime has a **memory limit** (default 512 MB) and an **interrupt handler** that
   enforces a time budget per frame (section 12). Memory limits only work with QuickJS's own
   allocator, so rquickjs's `rust-alloc`/`allocator` features stay off.
+- **`console`:** QuickJS has none, so oxmotion adds `log`, `info`, `debug`, `warn` and
+  `error`. A message keeps its frame and its place in the TSX. Messages are collected in
+  Rust, so those of a frame that fails, or of a project that doesn't load, aren't lost. They
+  go to stderr in frame order (`[log] src/Intro.tsx:12:3: frame 45: hello`). What a project
+  prints while it loads is shown once, not once per worker. A frame keeps its first 1,000
+  messages, and a message its first 10,000 characters. `console.warn` and `console.error`
+  aren't oxmotion warnings, so `--strict` ignores them.
 
 ### 3.3 Modules
 
@@ -374,6 +381,9 @@ FFmpeg        encode N−1    encode N      encode N+1
   two renders to one output don't damage each other: the last one to finish wins.
 - An output that couldn't be replaced (a folder, or on Windows a read-only file or one that
   another program holds) is refused before the first frame.
+- If the output can't be replaced after all, because another program took the old video
+  during the render, the finished video stays in the `.part` file, and the error names it
+  (exit code 2).
 - On any error, on Ctrl+C, and on Unix on SIGTERM, oxmotion stops the workers and FFmpeg,
   deletes the `.part` file and exits with a non-zero code, also while FFmpeg is finishing
   the video. Each worker finishes its current frame first.
@@ -542,6 +552,7 @@ oxmotion render <composition> [options]    export a video
     --crf <n>                 H.264 quality (default 18)
     --strict                  treat warnings as errors
 oxmotion still <composition> [--frame <n>] [-o <file.png>] [--gpu] [--props …]
+oxmotion licenses                          print the licences of oxmotion and its font
 ```
 
 Exit codes: `0` success, `1` render error, `2` usage or environment error (bad flag, FFmpeg
@@ -573,7 +584,8 @@ Unix, SIGTERM.
 | `--gpu` with no usable GPU | Error (exit code 2), not a silent fallback, because a hidden 5× slowdown is worse than an error. The preview falls back to the CPU and shows a banner |
 | A character from a font that wasn't named | A warning with the character, the named fonts and the font that draws it |
 | A character that no tried font has | A warning that names it |
-| Output that can't be replaced | Refused before the first frame (exit code 2) |
+| Output that can't be replaced | Refused before the first frame (exit code 2). If it only shows after the render, the finished video stays in the `.part` file, and the error says so |
+| `console.log` | The message with its frame and TSX line, also when that frame fails |
 | `Math.random()` used | Works deterministically (3.5), plus a hint to use `random(seed)`, shown once |
 
 The known exceptions to "Nothing fails or degrades silently":

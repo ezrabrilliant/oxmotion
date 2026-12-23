@@ -2,7 +2,8 @@ use std::ops::RangeInclusive;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use oxmotion_encode::{Ffmpeg, VideoEncoder, VideoSettings};
+use oxmotion_core::LogMessage;
+use oxmotion_encode::{EncodeError, Ffmpeg, VideoEncoder, VideoSettings};
 
 use crate::{Project, RenderError, WarningLog};
 
@@ -43,6 +44,16 @@ pub fn default_concurrency() -> usize {
     (cores - 1).max(1)
 }
 
+/// What `render_video` reports while it works.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Event {
+    /// The project printed something with `console.log`. The messages come in the order of
+    /// the frames, also those of a frame that fails.
+    Log(LogMessage),
+    /// A frame was written.
+    Progress(Progress),
+}
+
 /// How far a render is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Progress {
@@ -51,18 +62,20 @@ pub struct Progress {
 }
 
 impl Project {
-    /// Renders a video and encodes it as H.264. `progress` is called after every frame.
+    /// Renders a video and encodes it as H.264. `report` is called for every message and
+    /// after every frame.
     ///
     /// What is worth telling the user is added to `warnings`, also when the render fails.
-    /// If it fails or is cancelled, `video.output` stays as it was. Returns the number of
-    /// frames written.
+    /// If it fails or is cancelled, `video.output` stays as it was. A complete video that
+    /// can't get that name is kept: see `EncodeError::Replace`. Returns the number of frames
+    /// written.
     pub fn render_video(
         &self,
         video: &Video,
         ffmpeg: &Ffmpeg,
         cancelled: &AtomicBool,
         warnings: &mut WarningLog,
-        mut progress: impl FnMut(Progress),
+        mut report: impl FnMut(Event),
     ) -> Result<u32, RenderError> {
         let info = self.composition(&video.composition)?;
         warnings.add(self.warnings().iter().cloned());
@@ -93,24 +106,26 @@ impl Project {
             video.concurrency,
             cancelled,
             |frame| {
+                for message in frame.logs {
+                    report(Event::Log(message));
+                }
                 warnings.add(frame.warnings);
                 let pixels = frame.pixels?;
                 check(warnings)?;
                 encoder.write(&pixels.pixels)?;
                 written += 1;
-                progress(Progress { written, total });
+                report(Event::Progress(Progress { written, total }));
                 Ok::<_, RenderError>(())
             },
         );
         rendered
             .and_then(|()| Ok(encoder.finish(cancelled)?))
-            .map_err(|error| {
+            .map_err(|error| match error {
+                // Says where the video is, so it isn't replaced.
+                RenderError::Encode(EncodeError::Replace { .. }) => error,
                 // Ctrl+C reaches FFmpeg too, which then fails first.
-                if cancelled.load(Ordering::Relaxed) {
-                    RenderError::Cancelled
-                } else {
-                    error
-                }
+                _ if cancelled.load(Ordering::Relaxed) => RenderError::Cancelled,
+                _ => error,
             })?;
         Ok(written)
     }

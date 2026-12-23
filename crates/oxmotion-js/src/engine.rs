@@ -3,7 +3,9 @@ use std::path::Path;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use oxmotion_core::{CompositionInfo, FontRegistration, FrameOutput, SourceLocation, Warning};
+use oxmotion_core::{
+    CompositionInfo, FontRegistration, FrameOutput, LogLevel, LogMessage, SourceLocation, Warning,
+};
 use rquickjs::{
     CatchResultExt, CaughtError, Coerced, Context, Ctx, Function, Module, Object, Persistent,
     Runtime, Value,
@@ -13,7 +15,7 @@ use serde::Deserialize;
 use crate::loader::{IMPORT_ERROR_KEY, ModuleRegistry, OxLoader, OxResolver, SharedRegistry};
 use crate::resolve::project_module_id;
 use crate::stack::map_stack;
-use crate::{JsError, StackFrame};
+use crate::{Console, JsError, StackFrame};
 
 /// Runs a project's JS and returns one element tree per frame.
 ///
@@ -47,6 +49,9 @@ pub struct LoadOptions {
     /// `QuickJsEngine`), and never more than 16 MiB, the most QuickJS can check; 0
     /// means as much as the thread allows.
     pub max_stack_bytes: usize,
+    /// Where `console.log` goes. Keep a clone to read the messages, also when the loading
+    /// fails.
+    pub console: Console,
 }
 
 /// The most `LoadOptions::max_stack_bytes` can be: rquickjs turns larger values into
@@ -87,6 +92,7 @@ impl Default for LoadOptions {
             memory_limit_bytes: 512 * 1024 * 1024,
             // About 800 nested components, and 8 MiB to spare on a 16 MiB thread.
             max_stack_bytes: 8 << 20,
+            console: Console::default(),
         }
     }
 }
@@ -114,6 +120,8 @@ pub struct QuickJsEngine {
     context: Context,
     registry: SharedRegistry,
     budget: Budget,
+    /// The frame being rendered, for `console.log`.
+    current_frame: Rc<Cell<Option<u32>>>,
     render: Persistent<Function<'static>>,
     /// expand.ts's `failureSite`: where a failed frame's error passed through.
     failure_site: Persistent<Function<'static>>,
@@ -144,7 +152,7 @@ struct LoadedFont {
 impl LoadedFont {
     /// Fills in where in the user's source the font was loaded.
     fn locate(self, registry: &ModuleRegistry) -> FontRegistration {
-        let call = map_stack(registry, &self.stack).into_iter().next();
+        let call = map_stack(registry, &self.stack).next();
         FontRegistration {
             source: call.map(|frame| frame.location),
             ..self.font
@@ -224,11 +232,17 @@ impl QuickJsEngine {
         runtime.set_interrupt_handler(Some(budget.handler()));
         let context = Context::full(&runtime)?;
 
+        let current_frame = Rc::new(Cell::new(None));
+
         budget.arm(options.time_budget);
         let loaded = context.with(|ctx| -> Result<_, JsError> {
             let fail = |caught| convert(&registry, &budget, &options, caught, None, None);
-            // Seeds Math.random before any project module runs. The entry's own imports
-            // may run modules that never import "oxmotion".
+            // Both change globals, so they run before any project module. The entry's own
+            // imports may run modules that never import "oxmotion".
+            let console_module = import(&ctx, "oxmotion/internal/console.ts").map_err(fail)?;
+            let install: Function = console_module.get("installConsole")?;
+            let print = print_function(&registry, &options.console, &current_frame);
+            install.call::<_, ()>((Function::new(ctx.clone(), print)?,))?;
             import(&ctx, "oxmotion/internal/random.ts").map_err(fail)?;
             let entry_module = import(&ctx, entry).map_err(fail)?;
             let root_value: Value = entry_module.get("default")?;
@@ -269,6 +283,7 @@ impl QuickJsEngine {
             context,
             registry,
             budget,
+            current_frame,
             render,
             failure_site,
             compositions: registration.compositions,
@@ -341,6 +356,7 @@ impl JsEngine for QuickJsEngine {
         }
         self.registry.borrow_mut().clear_pending_errors();
         self.budget.arm(self.options.time_budget);
+        self.current_frame.set(Some(frame));
         let result = self.context.with(|ctx| -> Result<String, JsError> {
             let render = self.render.clone().restore(&ctx)?;
             render
@@ -358,9 +374,34 @@ impl JsEngine for QuickJsEngine {
                     )
                 })
         });
+        self.current_frame.set(None);
         self.budget.disarm();
         serde_json::from_str(&result?)
             .map_err(|e| JsError::Internal(format!("invalid frame output: {e}")))
+    }
+}
+
+/// What console.ts calls for every message: it takes the level, the text and the JS stack
+/// of the call.
+fn print_function(
+    registry: &SharedRegistry,
+    console: &Console,
+    current_frame: &Rc<Cell<Option<u32>>>,
+) -> impl Fn(String, String, String) + 'static {
+    let (registry, console) = (registry.clone(), console.clone());
+    let current_frame = current_frame.clone();
+    move |level, text, stack| {
+        let call = map_stack(&registry.borrow(), &stack).next();
+        console.add(LogMessage {
+            level: match level.as_str() {
+                "warn" => LogLevel::Warn,
+                "error" => LogLevel::Error,
+                _ => LogLevel::Log,
+            },
+            frame: current_frame.get(),
+            source: call.map(|frame| frame.location),
+            text,
+        });
     }
 }
 
@@ -504,7 +545,7 @@ fn convert(
                 .ok()
                 .flatten()
                 .map(|stack| well_formed_text(exception.ctx().clone(), stack.0))
-                .map(|stack| map_stack(&registry.borrow(), &stack))
+                .map(|stack| map_stack(&registry.borrow(), &stack).collect())
                 .unwrap_or_default();
             let message = match name {
                 Some(name) if !name.is_empty() => format!("{name}: {message}"),

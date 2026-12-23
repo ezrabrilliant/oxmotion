@@ -6,7 +6,10 @@ use crate::loader::ModuleRegistry;
 /// Maps a QuickJS stack trace (`    at Badge (src/Badge.tsx:5:12)`, positions in the
 /// compiled JS) back to positions in the user's source files. Frames inside the
 /// built-in oxmotion modules and native functions are left out.
-pub(crate) fn map_stack(registry: &ModuleRegistry, stack: &str) -> Vec<StackFrame> {
+pub(crate) fn map_stack(
+    registry: &ModuleRegistry,
+    stack: &str,
+) -> impl Iterator<Item = StackFrame> {
     stack
         .lines()
         .filter_map(parse_line)
@@ -27,7 +30,6 @@ pub(crate) fn map_stack(registry: &ModuleRegistry, stack: &str) -> Vec<StackFram
                 .unwrap_or(SourceLocation { file, line, column });
             StackFrame { function, location }
         })
-        .collect()
 }
 
 /// Parses `at name (file:line:column)` or `at file:line:column`.

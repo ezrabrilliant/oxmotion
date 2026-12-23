@@ -2,7 +2,7 @@ use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use oxmotion_core::{CompositionInfo, FrameBuffer, Warning};
+use oxmotion_core::{CompositionInfo, FrameBuffer, LogMessage, Warning};
 use oxmotion_js::{JsEngine, JsError, QuickJsEngine};
 use oxmotion_scene::FontLibrary;
 
@@ -31,11 +31,14 @@ pub struct RenderedFrame {
     pub pixels: Result<FrameBuffer, RenderError>,
     /// What is worth telling the user, also when the frame failed.
     pub warnings: Vec<Warning>,
+    /// What the frame printed with `console.log`, also when it failed.
+    pub logs: Vec<LogMessage>,
 }
 
 impl Project {
     /// Loads the project at `root`, whose compositions are registered in `entry` (such as
-    /// `src/index.tsx`), and its fonts.
+    /// `src/index.tsx`), and its fonts. What it prints meanwhile with `console.log` goes to
+    /// `options.js.console`.
     pub fn load(root: &Path, entry: &str, options: RenderOptions) -> Result<Self, RenderError> {
         crate::on_render_thread(|| {
             let engine = QuickJsEngine::load(root, entry, options.js.clone())?;
@@ -154,6 +157,10 @@ impl Project {
                 frame,
                 pixels,
                 warnings,
+                logs: renderer
+                    .as_mut()
+                    .map(FrameRenderer::take_logs)
+                    .unwrap_or_default(),
             }
         });
     }

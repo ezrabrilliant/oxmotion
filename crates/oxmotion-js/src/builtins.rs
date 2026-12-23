@@ -20,6 +20,10 @@ const BUILTINS: &[(&str, &str)] = &[
         "oxmotion/internal/expand.ts",
         include_str!("../js/expand.ts"),
     ),
+    (
+        "oxmotion/internal/console.ts",
+        include_str!("../js/console.ts"),
+    ),
     ("oxmotion/internal/fonts.ts", include_str!("../js/fonts.ts")),
     (
         "oxmotion/internal/random.ts",

@@ -7,6 +7,7 @@ mod font;
 mod frame;
 mod geometry;
 mod location;
+mod log;
 mod tree;
 
 pub use composition::CompositionInfo;
@@ -18,4 +19,5 @@ pub use font::{FontData, FontRegistration, FontSlant};
 pub use frame::FrameBuffer;
 pub use geometry::{Point, Radius, Rect, RoundedRect, Transform};
 pub use location::SourceLocation;
+pub use log::{LogLevel, LogMessage};
 pub use tree::{ElementKind, ElementTree, FrameOutput, Node, StyleValue, TreeError, Warning};

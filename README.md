@@ -71,6 +71,8 @@ Both commands take `--props`, so one composition makes many videos: `--props '{ 
 
 `<Text>` uses the built-in font Inter unless you name another, so it looks the same on every machine. Fonts of your own go in `public/`: `loadFont({ family: "Brand", src: staticFile("Brand.ttf") })`, then `fontFamily: "Brand"`. Installed fonts work by their name too (on Linux, they're found through fontconfig). oxmotion warns when a character comes from a font you didn't name.
 
+`console.log` prints to the terminal, with the frame and the line in your code: `[log] src/index.tsx:4:11: frame 12: 0.8`. To look at one frame only, use `oxmotion still Intro --frame 12`.
+
 ## How it works
 
 ```
@@ -106,6 +108,6 @@ Licensed under either of
 
 at your option.
 
-The built-in font Inter (`crates/oxmotion-scene/assets/Inter.ttf`) is licensed under the [SIL Open Font License 1.1](crates/oxmotion-scene/assets/Inter-OFL.txt).
+The built-in font Inter (`crates/oxmotion-scene/assets/Inter.ttf`) is licensed under the [SIL Open Font License 1.1](crates/oxmotion-scene/assets/Inter-OFL.txt). `oxmotion licenses` prints that licence.
 
 Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in oxmotion by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.

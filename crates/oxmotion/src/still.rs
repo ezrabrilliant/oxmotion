@@ -7,7 +7,7 @@ use oxmotion_render::{
 };
 
 use crate::project::{ENTRY, find_project, read_props};
-use crate::{CliError, print_error};
+use crate::{CliError, print_error, print_logs};
 
 #[derive(Args)]
 pub struct StillArgs {
@@ -49,6 +49,7 @@ pub fn run(args: &StillArgs) -> Result<(), CliError> {
         ..RenderOptions::default()
     };
 
+    let console = options.js.console.clone();
     let mut warnings = WarningLog::default();
     let rendered = on_render_thread(|| {
         let mut renderer = FrameRenderer::load(&root, ENTRY, options)?;
@@ -58,7 +59,8 @@ pub fn run(args: &StillArgs) -> Result<(), CliError> {
         warnings.add(found);
         pixels
     });
-    // The warnings come out even when the render fails, since they explain it.
+    // Messages and warnings come out even when the render fails, since they explain it.
+    print_logs(&console);
     print_error(&warnings);
     let pixels = rendered?;
 

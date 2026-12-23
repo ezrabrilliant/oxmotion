@@ -1,9 +1,9 @@
 use std::path::Path;
 
 use oxmotion_core::{
-    CompositionInfo, DisplayList, ElementTree, FontRegistration, FrameBuffer, Warning,
+    CompositionInfo, DisplayList, ElementTree, FontRegistration, FrameBuffer, LogMessage, Warning,
 };
-use oxmotion_js::{JsEngine, JsError, LoadOptions, QuickJsEngine};
+use oxmotion_js::{Console, JsEngine, JsError, LoadOptions, QuickJsEngine};
 use oxmotion_raster::{CpuRasterizer, Rasterizer};
 use oxmotion_scene::{FontLibrary, SceneBuilder};
 
@@ -35,6 +35,7 @@ impl Default for RenderOptions {
 /// renders has its own. Use `on_render_thread` for a thread with enough stack.
 pub struct FrameRenderer {
     engine: QuickJsEngine,
+    console: Console,
     scenes: SceneBuilder,
     rasterizer: CpuRasterizer,
 }
@@ -43,25 +44,39 @@ impl FrameRenderer {
     /// Loads the project at `root`, whose compositions are registered in `entry` (such as
     /// `src/index.tsx`), and its fonts.
     pub fn load(root: &Path, entry: &str, options: RenderOptions) -> Result<Self, RenderError> {
+        let console = options.js.console.clone();
         let engine = QuickJsEngine::load(root, entry, options.js)?;
         let fonts = load_fonts(root, engine.fonts(), options.system_fonts)?;
-        Ok(Self::new(engine, fonts, options.raster_threads))
+        Ok(Self::new(engine, console, fonts, options.raster_threads))
     }
 
-    /// Like `load`, with fonts that were read before.
+    /// Like `load`, with fonts that were read before. The renderer has a console of its own,
+    /// and what the project logged while it loaded isn't in it: `load` had that already.
     pub(crate) fn with_fonts(
         root: &Path,
         entry: &str,
         options: RenderOptions,
         fonts: FontLibrary,
     ) -> Result<Self, RenderError> {
-        let engine = QuickJsEngine::load(root, entry, options.js)?;
-        Ok(Self::new(engine, fonts, options.raster_threads))
+        let console = Console::default();
+        let js = LoadOptions {
+            console: console.clone(),
+            ..options.js
+        };
+        let engine = QuickJsEngine::load(root, entry, js)?;
+        console.take();
+        Ok(Self::new(engine, console, fonts, options.raster_threads))
     }
 
-    fn new(engine: QuickJsEngine, fonts: FontLibrary, raster_threads: u16) -> Self {
+    fn new(
+        engine: QuickJsEngine,
+        console: Console,
+        fonts: FontLibrary,
+        raster_threads: u16,
+    ) -> Self {
         FrameRenderer {
             engine,
+            console,
             scenes: SceneBuilder::new(fonts),
             rasterizer: CpuRasterizer::new(raster_threads),
         }
@@ -74,6 +89,12 @@ impl FrameRenderer {
     /// Problems found while loading that didn't stop it.
     pub fn load_warnings(&self) -> &[Warning] {
         self.engine.load_warnings()
+    }
+
+    /// What the project printed with `console.log` since the last call, also in frames that
+    /// failed.
+    pub fn take_logs(&mut self) -> Vec<LogMessage> {
+        self.console.take()
     }
 
     /// Draws one frame. What is worth telling the user is added to `warnings`, also when
