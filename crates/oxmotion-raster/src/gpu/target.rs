@@ -1,0 +1,217 @@
+use std::sync::mpsc;
+
+use glifo::GlyphPrepCache;
+use oxmotion_core::{DisplayList, FrameBuffer};
+use vello_common::geometry::SizeU16;
+use vello_common::pixmap::Pixmap;
+use vello_gpu::{
+    LayersConfig, MemorySettings, RenderOptions, RenderSettings, RenderSize, RenderTarget,
+    RenderTargetConfig, Renderer, Resources, Scene, TextureBindings,
+};
+use wgpu::{BufferUsages, Extent3d, TextureUsages};
+
+use super::{Gpu, Pictures};
+use crate::RasterError;
+use crate::canvas::GpuCanvas;
+use crate::painter::paint;
+
+/// Premultiplied RGBA, like a `FrameBuffer`.
+const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+
+/// How much smaller than the largest texture a filter's bitmap stays. vello_gpu adds up to
+/// 12 pixels to what the painter asks for.
+const TEXTURE_MARGIN: u32 = 32;
+
+/// What it takes to draw frames of one size.
+pub(super) struct Target {
+    size: RenderSize,
+    renderer: Renderer,
+    /// Belongs to `renderer`, and can't be used with another one.
+    resources: Resources,
+    scene: Scene,
+    outlines: GlyphPrepCache,
+    texture: wgpu::Texture,
+    view: wgpu::TextureView,
+    depth: wgpu::TextureView,
+    /// Where the frame is copied to, for the processor to read.
+    buffer: wgpu::Buffer,
+}
+
+impl Target {
+    pub fn new(gpu: &Gpu, width: u16, height: u16) -> Self {
+        let size = RenderSize { width, height };
+        let max_side = u16::try_from(gpu.max_texture_side()).unwrap_or(u16::MAX);
+        let settings = RenderSettings::default().with_memory_settings(MemorySettings {
+            layers_config: LayersConfig {
+                max_texture_size: SizeU16::new(max_side),
+                ..LayersConfig::default()
+            },
+            ..MemorySettings::default()
+        });
+        let config = RenderTargetConfig {
+            format: FORMAT,
+            width,
+            height,
+        };
+        let (renderer, resources) = Renderer::new_with(&gpu.device, &gpu.queue, &config, settings);
+        let usage = TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC;
+        let texture = texture(gpu, width, height, usage);
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let depth = renderer.create_depth_texture_view(&size);
+        let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("frame"),
+            size: u64::from(padded_row(width)) * u64::from(height),
+            usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        Target {
+            size,
+            renderer,
+            resources,
+            scene: Scene::new(width, height),
+            outlines: GlyphPrepCache::default(),
+            texture,
+            view,
+            depth,
+            buffer,
+        }
+    }
+
+    pub fn size(&self) -> (u16, u16) {
+        (self.size.width, self.size.height)
+    }
+
+    /// Draws a list and waits for its pixels.
+    pub fn draw(&mut self, gpu: &Gpu, list: &DisplayList) -> Result<FrameBuffer, RasterError> {
+        self.scene.reset();
+        let mut pictures = Pictures::default();
+        let mut canvas = GpuCanvas {
+            context: &mut self.scene,
+            outlines: &mut self.outlines,
+            pictures: &mut pictures,
+        };
+        let max_side = gpu.max_texture_side() - TEXTURE_MARGIN;
+        paint(list, &mut canvas, max_side.into())?;
+        self.outlines.maintain();
+
+        let mut textures = TextureBindings::new();
+        for (id, picture) in pictures.iter() {
+            textures.insert(id, upload(gpu, picture));
+        }
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        self.renderer
+            .render(
+                &self.scene,
+                &mut self.resources,
+                &mut encoder,
+                RenderTarget {
+                    view: &self.view,
+                    depth_view: Some(&self.depth),
+                },
+                &textures,
+                RenderOptions::default(),
+            )
+            .map_err(|error| gpu.failed(error.to_string()))?;
+        encoder.copy_texture_to_buffer(
+            self.texture.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &self.buffer,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(padded_row(self.size.width)),
+                    rows_per_image: None,
+                },
+            },
+            self.texture.size(),
+        );
+        let submitted = gpu.queue.submit([encoder.finish()]);
+        self.read(gpu, submitted)
+    }
+
+    /// Waits for the frame, and copies it out of the buffer.
+    fn read(
+        &self,
+        gpu: &Gpu,
+        submitted: wgpu::SubmissionIndex,
+    ) -> Result<FrameBuffer, RasterError> {
+        let (sender, mapped) = mpsc::channel();
+        let all = self.buffer.slice(..);
+        all.map_async(wgpu::MapMode::Read, move |result| {
+            let _ = sender.send(result);
+        });
+        gpu.device
+            .poll(wgpu::PollType::Wait {
+                submission_index: Some(submitted),
+                timeout: None,
+            })
+            .map_err(|error| gpu.failed(error.to_string()))?;
+        mapped
+            .recv()
+            .map_err(|error| gpu.failed(error.to_string()))?
+            .map_err(|error| gpu.failed(error.to_string()))?;
+
+        let mut frame = FrameBuffer::new(self.size.width.into(), self.size.height.into());
+        {
+            let bytes = all
+                .get_mapped_range()
+                .map_err(|error| gpu.failed(error.to_string()))?;
+            let row = usize::from(self.size.width) * 4;
+            let padded = bytes.chunks_exact(padded_row(self.size.width) as usize);
+            for (to, from) in frame.pixels.chunks_exact_mut(row).zip(padded) {
+                to.copy_from_slice(&from[..row]);
+            }
+        }
+        self.buffer.unmap();
+        Ok(frame)
+    }
+}
+
+fn texture(gpu: &Gpu, width: u16, height: u16, usage: TextureUsages) -> wgpu::Texture {
+    gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("oxmotion"),
+        size: Extent3d {
+            width: width.into(),
+            height: height.into(),
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: FORMAT,
+        usage,
+        view_formats: &[],
+    })
+}
+
+/// Makes a texture of a picture, which must be premultiplied.
+fn upload(gpu: &Gpu, picture: &Pixmap) -> wgpu::TextureView {
+    let usage = TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST;
+    let texture = texture(gpu, picture.width(), picture.height(), usage);
+    gpu.queue.write_texture(
+        texture.as_image_copy(),
+        picture.data_as_u8_slice(),
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(u32::from(picture.width()) * 4),
+            rows_per_image: None,
+        },
+        texture.size(),
+    );
+    texture.create_view(&wgpu::TextureViewDescriptor::default())
+}
+
+/// The bytes that a row of a frame takes in a buffer. GPUs copy rows in multiples of 256.
+fn padded_row(width: u16) -> u32 {
+    (u32::from(width) * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rows_are_padded_to_multiples_of_256_bytes() {
+        let rows = [1, 7, 64, 65, 1080, 1920, 3840, u16::MAX].map(padded_row);
+        assert_eq!(rows, [256, 256, 256, 512, 4352, 7680, 15360, 262_144]);
+    }
+}

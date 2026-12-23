@@ -1,11 +1,15 @@
-use std::sync::Arc;
+//! Tests of what both rasterizers draw. They always check the CPU. With `OXMOTION_GPU` set to
+//! `hardware` or `software`, each frame is also drawn on the GPU, and must look the same.
+
+use std::sync::{Arc, OnceLock};
 
 use oxmotion_core::{
     BlendMode, Color, DisplayItem, DisplayList, Filter, FontData, FrameBuffer, GlyphRun, Gradient,
     GradientKind, GradientStop, Layer, Paint, Point, Radius, Rect, RoundedRect, Shape, Transform,
 };
+use vello_common::pixmap::Pixmap;
 
-use crate::{CpuRasterizer, RasterError, Rasterizer, frame_size};
+use crate::{CpuRasterizer, Driver, Gpu, GpuRasterizer, RasterError, Rasterizer, frame_size};
 
 const RED: Color = Color::rgba(255, 0, 0, 255);
 const BLUE: Color = Color::rgba(0, 0, 255, 255);
@@ -49,9 +53,54 @@ fn list(items: Vec<DisplayItem>) -> DisplayList {
     }
 }
 
+/// The GPU to test, if `OXMOTION_GPU` is set.
+pub(crate) fn gpu() -> Option<Gpu> {
+    static GPU: OnceLock<Option<Gpu>> = OnceLock::new();
+    let open = || {
+        Driver::from_env()
+            .unwrap()
+            .map(|driver| Gpu::open(driver).unwrap())
+    };
+    GPU.get_or_init(open).clone()
+}
+
+/// The largest difference between the CPU's and the GPU's pixels, of 255. Both calculate in
+/// their own way, and blurs differ the most.
+const GPU_TOLERANCE: u8 = 4;
+
+/// Draws a frame on the CPU, and checks that the GPU draws the same.
+fn render(list: &DisplayList) -> FrameBuffer {
+    let frame = CpuRasterizer::new(0).render(list).unwrap();
+    if let Some(gpu) = gpu() {
+        let on_gpu = GpuRasterizer::new(gpu).render(list).unwrap();
+        for (i, (cpu, gpu)) in frame.pixels.iter().zip(&on_gpu.pixels).enumerate() {
+            assert!(
+                cpu.abs_diff(*gpu) <= GPU_TOLERANCE,
+                "the pixel at ({}, {}) is {:?} on the CPU and {:?} on the GPU",
+                i as u32 / 4 % list.width,
+                i as u32 / 4 / list.width,
+                &frame.pixels[i / 4 * 4..][..4],
+                &on_gpu.pixels[i / 4 * 4..][..4],
+            );
+        }
+    }
+    frame
+}
+
+/// Every rasterizer to test, and the longest side of the frames it can draw. For tests of
+/// their limits, where they don't draw the same.
+fn rasterizers() -> Vec<(Box<dyn Rasterizer>, u32)> {
+    let mut all: Vec<(Box<dyn Rasterizer>, u32)> = vec![(Box::new(CpuRasterizer::new(0)), 65_000)];
+    if let Some(gpu) = gpu() {
+        let largest = gpu.largest_frame_side();
+        all.push((Box::new(GpuRasterizer::new(gpu)), largest));
+    }
+    all
+}
+
 /// Draws a 40×40 frame.
 fn draw(items: Vec<DisplayItem>) -> FrameBuffer {
-    CpuRasterizer::new(0).render(&list(items)).unwrap()
+    render(&list(items))
 }
 
 fn assert_close(actual: [u8; 4], expected: [u8; 4]) {
@@ -106,41 +155,39 @@ fn the_area_of_a_frame_is_limited_too() {
 
 #[test]
 fn the_largest_frames_can_be_drawn_and_filtered() {
-    for (width, height) in [(65_000, 1), (1, 65_000)] {
-        let whole = || {
-            solid(
-                sharp(0.0, 0.0, f64::from(width), f64::from(height)),
-                Color::BLACK,
-            )
-        };
-        // Blurs reach far along the long side, where vello has little room left.
-        let stretched = if width > height {
-            Transform::scale(100.0, 1.0)
-        } else {
-            Transform::scale(1.0, 100.0)
-        };
-        let blur = |std_dev| DisplayItem::Push {
-            layer: Layer::Filter(Filter::Blur { std_dev }),
-            transform: stretched,
-        };
-        let nested = vec![
-            blur(3.0),
-            blur(3.0),
-            whole(),
-            DisplayItem::Pop,
-            DisplayItem::Pop,
-        ];
-        for (threads, items) in [(0, vec![whole()]), (2, vec![whole()]), (0, nested)] {
-            let blurred = items.len() > 1;
-            let list = DisplayList {
-                width,
-                height,
-                items,
+    let mut all = rasterizers();
+    all.push((Box::new(CpuRasterizer::new(2)), 65_000));
+    for (rasterizer, side) in &mut all {
+        for (width, height) in [(*side, 1), (1, *side)] {
+            let whole = || {
+                solid(
+                    sharp(0.0, 0.0, f64::from(width), f64::from(height)),
+                    Color::BLACK,
+                )
             };
-            let frame = CpuRasterizer::new(threads).render(&list).unwrap();
-            let last = frame.pixel(width - 1, height - 1)[3];
-            assert!(last == 255 || blurred && last > 0, "{width}x{height}");
-            assert!(frame.pixel(width / 2, height / 2)[3] > 0);
+            // Blurs reach far along the long side, where vello has little room left.
+            let stretched = if width > height {
+                Transform::scale(100.0, 1.0)
+            } else {
+                Transform::scale(1.0, 100.0)
+            };
+            let blur = || DisplayItem::Push {
+                layer: Layer::Filter(Filter::Blur { std_dev: 3.0 }),
+                transform: stretched,
+            };
+            let nested = vec![blur(), blur(), whole(), DisplayItem::Pop, DisplayItem::Pop];
+            for items in [vec![whole()], nested] {
+                let blurred = items.len() > 1;
+                let list = DisplayList {
+                    width,
+                    height,
+                    items,
+                };
+                let frame = rasterizer.render(&list).unwrap();
+                let last = frame.pixel(width - 1, height - 1)[3];
+                assert!(last == 255 || blurred && last > 0, "{width}x{height}");
+                assert!(frame.pixel(width / 2, height / 2)[3] > 0);
+            }
         }
     }
 }
@@ -294,7 +341,7 @@ fn a_deviation_below_zero_does_not_blur() {
 
 /// The alpha of the pixels at `at` in a 700 pixels wide frame, whose left half is
 /// black and blurred by `std_dev` pixels sideways.
-fn blurred_edge(std_dev: f64, at: [u32; 3]) -> [u8; 3] {
+fn blurred_edge(rasterizer: &mut dyn Rasterizer, std_dev: f64, at: [u32; 3]) -> [u8; 3] {
     let scale = std_dev / 3.0;
     let transform = Transform::scale(scale, 1.0);
     let list = DisplayList {
@@ -309,51 +356,56 @@ fn blurred_edge(std_dev: f64, at: [u32; 3]) -> [u8; 3] {
             DisplayItem::Pop,
         ],
     };
-    let frame = CpuRasterizer::new(0).render(&list).unwrap();
+    let frame = rasterizer.render(&list).unwrap();
     at.map(|x| frame.pixel(x, 2)[3])
 }
 
 #[test]
 fn wide_blurs_are_exact_and_extreme_ones_do_not_panic() {
-    // A Gaussian has 84.1% of its weight up to 1 standard deviation.
-    let [before, middle, after] = blurred_edge(300.0, [50, 350, 650]);
-    assert!(before.abs_diff(215) <= 3, "{before}");
-    assert!(middle.abs_diff(128) <= 2, "{middle}");
-    assert!(after.abs_diff(40) <= 3, "{after}");
-    for std_dev in [3_000.0, 12_000.0, 1e6, 1e12] {
-        let [before, middle, after] = blurred_edge(std_dev, [0, 350, 699]);
-        assert!(
-            before > middle && middle > after,
-            "{before} {middle} {after}"
-        );
-        assert!(middle.abs_diff(128) <= 4, "{middle}");
+    for (mut rasterizer, _) in rasterizers() {
+        // A Gaussian has 84.1% of its weight up to 1 standard deviation.
+        let [before, middle, after] = blurred_edge(&mut *rasterizer, 300.0, [50, 350, 650]);
+        assert!(before.abs_diff(215) <= 3, "{before}");
+        assert!(middle.abs_diff(128) <= 2, "{middle}");
+        assert!(after.abs_diff(40) <= 3, "{after}");
+        for std_dev in [3_000.0, 12_000.0, 1e6, 1e12] {
+            let [before, middle, after] = blurred_edge(&mut *rasterizer, std_dev, [0, 350, 699]);
+            assert!(
+                before > middle && middle > after,
+                "{before} {middle} {after}"
+            );
+            assert!(middle.abs_diff(128) <= 4, "{middle}");
+        }
     }
 }
 
 #[test]
 fn a_closed_filter_takes_no_room_from_the_next_one() {
-    // So wide that vello has only room for one of these blurs.
-    let blurred = |content: Option<DisplayItem>| {
-        let blur = DisplayItem::Push {
-            layer: Layer::Filter(Filter::Blur { std_dev: 3.0 }),
-            transform: Transform::scale(100.0, 1.0),
+    for (mut rasterizer, width) in rasterizers() {
+        // So wide that vello has only room for one of these blurs.
+        let blurred = |content: Option<DisplayItem>| {
+            let blur = DisplayItem::Push {
+                layer: Layer::Filter(Filter::Blur { std_dev: 3.0 }),
+                transform: Transform::scale(100.0, 1.0),
+            };
+            [Some(blur), content, Some(DisplayItem::Pop)]
+                .into_iter()
+                .flatten()
         };
-        [Some(blur), content, Some(DisplayItem::Pop)]
-            .into_iter()
-            .flatten()
-    };
-    let half = || Some(solid(sharp(0.0, 0.0, 32_500.0, 1.0), Color::BLACK));
-    let render = |items| {
-        let list = DisplayList {
-            width: 65_000,
-            height: 1,
-            items,
+        let middle = width / 2;
+        let half = || Some(solid(sharp(0.0, 0.0, middle.into(), 1.0), Color::BLACK));
+        let mut render = |items| {
+            let list = DisplayList {
+                width,
+                height: 1,
+                items,
+            };
+            rasterizer.render(&list).unwrap()
         };
-        CpuRasterizer::new(0).render(&list).unwrap()
-    };
-    let alone = render(blurred(half()).collect());
-    assert!((1..100).contains(&alone.pixel(32_550, 0)[3]));
-    assert!(render(blurred(None).chain(blurred(half())).collect()) == alone);
+        let alone = render(blurred(half()).collect());
+        assert!((1..100).contains(&alone.pixel(middle + 50, 0)[3]));
+        assert!(render(blurred(None).chain(blurred(half())).collect()) == alone);
+    }
 }
 
 #[test]
@@ -553,7 +605,7 @@ fn drop_shadows_do_not_change_at_the_frame_edge() {
                     height: 40 + 2 * margin,
                     items: vec![shadow, content, DisplayItem::Pop],
                 };
-                CpuRasterizer::new(0).render(&list).unwrap()
+                render(&list)
             };
             let (frame, larger) = (render(0), render(100));
             for (px, py) in (0..40).flat_map(|py| (0..40).map(move |px| (px, py))) {
@@ -611,7 +663,7 @@ fn far_drop_shadows_land_where_css_puts_them() {
                 DisplayItem::Pop,
             ],
         };
-        let frame = CpuRasterizer::new(0).render(&list).unwrap();
+        let frame = render(&list);
         let blue = |i| if down { frame.pixel(100, i) } else { frame.pixel(i, 100) }[2];
         let shadow: Vec<u32> = (0..1920).filter(|i| blue(*i) > 127).collect();
         let expected = (start + offset) as u32;
@@ -782,11 +834,26 @@ const BROKEN: u32 = 2;
 /// Glyphs of a font without outlines, which only has pictures (an `sbix` table):
 /// none for `BLANK`, a red pixel for `PICTURE` and a damaged file for `BROKEN`.
 fn pictures(glyphs: &[u32]) -> DisplayItem {
-    let red = vello_cpu::Pixmap::from_parts(vec![255, 0, 0, 255], 1, 1, Default::default());
+    glyphs_from_pictures(glyphs, vec![255, 0, 0, 255], 1, Transform::IDENTITY)
+}
+
+/// The same glyphs, but `PICTURE` is a square with these premultiplied pixels. `side` is
+/// both its size and the font size it is made for.
+fn glyphs_from_pictures(
+    glyphs: &[u32],
+    pixels: Vec<u8>,
+    side: u8,
+    transform: Transform,
+) -> DisplayItem {
+    let shown = Pixmap::from_parts(pixels, side.into(), side.into(), Default::default());
     let picture = |png: &[u8]| [&[0; 4], b"png ".as_slice(), png].concat();
-    let files = [vec![], picture(&red.into_png().unwrap()), picture(&[0; 24])];
-    // One strike of 1 pixel per em; its offsets count from its own start.
-    let mut strike = vec![0, 1, 0, 72];
+    let files = [
+        vec![],
+        picture(&shown.into_png().unwrap()),
+        picture(&[0; 24]),
+    ];
+    // One strike of `side` pixels per em; its offsets count from its own start.
+    let mut strike = vec![0, side, 0, 72];
     let mut offset = 4 + 4 * (files.len() as u32 + 1);
     strike.extend(offset.to_be_bytes());
     for file in &files {
@@ -831,7 +898,7 @@ fn pictures(glyphs: &[u32]) -> DisplayItem {
             glyphs: glyphs.iter().enumerate().map(place).collect(),
             text: "abc".into(),
         },
-        transform: Transform::IDENTITY,
+        transform,
     }
 }
 
@@ -841,6 +908,25 @@ fn glyphs_without_a_picture_are_blank() {
     assert_eq!(frame.pixel(5, 5), [0; 4]);
     assert_eq!(frame.pixel(15, 5), [255, 0, 0, 255]);
     assert_eq!(frame.pixel(25, 5), [0; 4]);
+}
+
+#[test]
+fn pictures_can_be_turned_and_scaled() {
+    // Colours that run over the picture, with see-through pixels in between.
+    let pixels = (0..20u8).flat_map(|y| {
+        (0..20u8).flat_map(move |x| match (x + y) % 7 {
+            0 => [0; 4],
+            _ => [x * 12, y * 12, 80, 255],
+        })
+    });
+    let pixels: Vec<u8> = pixels.collect();
+    for (scale, turn) in [(1.0, 0.0), (0.5, 0.0), (3.0, 0.0), (1.3, 0.5), (0.4, 2.0)] {
+        let transform = Transform::translate(5.0, 5.0)
+            .then_inner(&Transform::rotate(turn))
+            .then_inner(&Transform::scale(scale, scale));
+        let glyphs = glyphs_from_pictures(&[PICTURE, PICTURE], pixels.clone(), 20, transform);
+        assert!(draw(vec![glyphs]).pixels.iter().any(|byte| *byte > 0));
+    }
 }
 
 #[test]

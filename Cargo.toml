@@ -37,6 +37,11 @@ skrifa = "0.50"
 vello_cpu = { version = "=0.5.0", default-features = false, features = ["std", "text", "png", "u8_pipeline", "multithreading"] }
 # The types that vello's two backends share.
 vello_common = { version = "=0.5.0", default-features = false, features = ["std"] }
+vello_gpu = { version = "=0.5.0", default-features = false, features = ["std", "wgpu", "text"] }
+# The version that vello_gpu uses.
+wgpu = { version = "30", default-features = false, features = ["std", "parking_lot", "wgsl", "dx12", "vulkan", "metal"] }
+# Waits for wgpu's futures.
+pollster = "0.4"
 # vello's glyph renderer.
 glifo = { version = "=0.6.0", default-features = false }
 # Stops FFmpeg together with the programs it has started; its unsafe code stays in the

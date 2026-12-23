@@ -3,6 +3,7 @@
 mod canvas;
 mod convert;
 mod cpu;
+mod gpu;
 mod painter;
 #[cfg(test)]
 mod tests;
@@ -10,6 +11,7 @@ mod tests;
 use oxmotion_core::{DisplayList, FrameBuffer};
 
 pub use cpu::CpuRasterizer;
+pub use gpu::{Driver, Gpu, GpuError, GpuRasterizer};
 
 /// Draws display lists. A rasterizer keeps memory and glyph outlines between frames, so
 /// reuse one for all the frames of a thread.
@@ -39,6 +41,20 @@ pub enum RasterError {
 
     #[error("can't draw the text {text:?}: {reason}")]
     Glyphs { text: String, reason: String },
+
+    #[error(
+        "a frame of {width}x{height} pixels is too large for {gpu}, which can draw at most {largest} pixels on each side"
+    )]
+    GpuFrameSize {
+        width: u32,
+        height: u32,
+        largest: u32,
+        gpu: String,
+    },
+
+    /// The GPU can't be used any more.
+    #[error("{gpu} failed: {reason}")]
+    Gpu { gpu: String, reason: String },
 }
 
 /// The sides of a frame as vello takes them, if a frame of this size can be drawn.

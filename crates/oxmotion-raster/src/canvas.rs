@@ -1,9 +1,12 @@
-use glifo::{GlyphRunBackend, GlyphRunBuilder};
+use glifo::{GlyphPrepCache, GlyphRunBackend, GlyphRunBuilder};
 use vello_common::filter_effects::Filter;
 use vello_common::kurbo::{Affine, BezPath};
 use vello_common::paint::PaintType;
 use vello_common::peniko::{BlendMode, FontData};
 use vello_cpu::{CpuGlyphRunBackend, RenderContext, Resources};
+use vello_gpu::Scene;
+
+use crate::gpu::{Pictures, PicturesBackend};
 
 /// What the painter draws on. vello's backends have the same functions for this, but no
 /// trait in common.
@@ -103,5 +106,35 @@ impl Canvas for CpuCanvas<'_> {
         _: Affine,
     ) -> GlyphRunBuilder<'_, CpuGlyphRunBackend<'_>> {
         self.context.glyph_run(self.resources, font)
+    }
+}
+
+/// Draws with vello_gpu.
+pub(crate) struct GpuCanvas<'c> {
+    pub context: &'c mut Scene,
+    pub outlines: &'c mut GlyphPrepCache,
+    pub pictures: &'c mut Pictures,
+}
+
+impl Canvas for GpuCanvas<'_> {
+    type Glyphs<'a>
+        = PicturesBackend<'a>
+    where
+        Self: 'a;
+
+    same_for_every_backend!();
+
+    fn glyph_run(
+        &mut self,
+        font: &FontData,
+        transform: Affine,
+    ) -> GlyphRunBuilder<'_, PicturesBackend<'_>> {
+        let backend = PicturesBackend {
+            scene: self.context,
+            outlines: self.outlines,
+            pictures: self.pictures,
+        };
+        // Text has a plain colour, so the transform of gradients doesn't matter.
+        GlyphRunBuilder::new(font.clone(), transform, Affine::IDENTITY, backend)
     }
 }

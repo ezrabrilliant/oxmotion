@@ -1,0 +1,175 @@
+//! Draws with vello_gpu.
+
+mod device;
+mod glyphs;
+mod target;
+
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
+
+use oxmotion_core::{DisplayList, FrameBuffer};
+
+pub use device::{Driver, Gpu, GpuError};
+pub(crate) use glyphs::{Pictures, PicturesBackend};
+use target::Target;
+
+use crate::{RasterError, Rasterizer, frame_size};
+
+/// Draws on a GPU. Several rasterizers can share one GPU, each on its own thread.
+pub struct GpuRasterizer {
+    gpu: Gpu,
+    /// Reused while the frame size stays the same.
+    target: Option<Target>,
+}
+
+impl GpuRasterizer {
+    pub fn new(gpu: Gpu) -> Self {
+        GpuRasterizer { gpu, target: None }
+    }
+}
+
+impl Rasterizer for GpuRasterizer {
+    fn render(&mut self, list: &DisplayList) -> Result<FrameBuffer, RasterError> {
+        let (width, height) = frame_size(list.width, list.height)?;
+        let largest = self.gpu.largest_frame_side();
+        if list.width.max(list.height) > largest {
+            return Err(RasterError::GpuFrameSize {
+                width: list.width,
+                height: list.height,
+                largest,
+                gpu: self.gpu.name().to_string(),
+            });
+        }
+        self.gpu.check()?;
+        let old = self.target.take();
+        // vello_gpu panics if the GPU goes away while it draws, for example because its
+        // driver restarts.
+        let drawn = catch_unwind(AssertUnwindSafe(|| {
+            let mut target = match old {
+                Some(target) if target.size() == (width, height) => target,
+                _ => Target::new(&self.gpu, width, height),
+            };
+            let frame = target.draw(&self.gpu, list)?;
+            Ok((target, frame))
+        }));
+        if !matches!(drawn, Ok(Ok(_))) {
+            // wgpu may only say that the GPU is gone when it is asked.
+            let _ = self.gpu.device.poll(wgpu::PollType::Poll);
+        }
+        // What went wrong first says more than the errors that came from it.
+        self.gpu.check()?;
+        let (target, frame) = drawn.unwrap_or_else(|panic| resume_unwind(panic))?;
+        self.target = Some(target);
+        Ok(frame)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use oxmotion_core::{Color, DisplayItem, Paint, Rect, RoundedRect, Shape, Transform};
+
+    use super::*;
+    use crate::CpuRasterizer;
+    use crate::tests::gpu;
+
+    /// A frame of 3 rows whose columns have the colours of `color`.
+    fn columns(width: u32, color: impl Fn(u32) -> Color) -> DisplayList {
+        let column = |x| DisplayItem::Fill {
+            shape: Shape::Rounded(RoundedRect::sharp(Rect::new(f64::from(x), 0.0, 1.0, 3.0))),
+            paint: Paint::Solid(color(x)),
+            transform: Transform::IDENTITY,
+        };
+        DisplayList {
+            width,
+            height: 3,
+            items: (0..width).map(column).collect(),
+        }
+    }
+
+    #[test]
+    fn frames_of_any_width_are_copied_right() {
+        let Some(gpu) = gpu() else { return };
+        let mut rasterizer = GpuRasterizer::new(gpu);
+        // GPUs copy rows in steps of 64 pixels, so most of these are padded.
+        for width in [1, 7, 64, 65, 1080, 64] {
+            let list = columns(width, |x| Color::rgba(x as u8, (x >> 3) as u8, 99, 255));
+            let expected = CpuRasterizer::new(0).render(&list).unwrap();
+            assert!(rasterizer.render(&list).unwrap() == expected, "{width}");
+        }
+    }
+
+    #[test]
+    fn threads_that_share_a_gpu_get_their_own_frames() {
+        let Some(gpu) = gpu() else { return };
+        std::thread::scope(|scope| {
+            for thread in 0..4 {
+                let mut rasterizer = GpuRasterizer::new(gpu.clone());
+                scope.spawn(move || {
+                    for frame in 0..10 {
+                        let color = Color::rgba(thread * 50, frame * 20, 0, 255);
+                        let drawn = rasterizer.render(&columns(20, |_| color)).unwrap();
+                        let expected = [thread * 50, frame * 20, 0, 255];
+                        assert!(drawn.pixels.chunks(4).all(|pixel| pixel == expected));
+                    }
+                });
+            }
+        });
+    }
+
+    #[test]
+    fn frames_that_are_too_large_are_errors() {
+        let Some(gpu) = gpu() else { return };
+        let largest = gpu.largest_frame_side();
+        let mut rasterizer = GpuRasterizer::new(gpu.clone());
+        for (width, height) in [(largest + 1, 1), (1, largest + 1)] {
+            let list = DisplayList {
+                width,
+                height,
+                items: Vec::new(),
+            };
+            let error = rasterizer.render(&list).unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                format!(
+                    "a frame of {width}x{height} pixels is too large for {}, which can draw at most {largest} pixels on each side",
+                    gpu.name()
+                )
+            );
+        }
+        // A size that no rasterizer can draw gives the same error as on the CPU.
+        let error = rasterizer
+            .render(&columns(0, |_| Color::BLACK))
+            .unwrap_err();
+        assert!(matches!(error, RasterError::FrameSize { .. }), "{error}");
+    }
+
+    #[test]
+    fn a_lost_gpu_is_an_error_for_everyone_who_uses_it() {
+        let Some(driver) = Driver::from_env().unwrap() else {
+            return;
+        };
+        // Not the one that the other tests share.
+        let gpu = Gpu::open(driver).unwrap();
+        let list = columns(20, |_| Color::BLACK);
+        let mut busy = GpuRasterizer::new(gpu.clone());
+        busy.render(&list).unwrap();
+        gpu.device.destroy();
+        let expected = format!("{} failed: it stopped working", gpu.name());
+        for rasterizer in [&mut busy, &mut GpuRasterizer::new(gpu)] {
+            for _ in 0..2 {
+                let error = rasterizer.render(&list).unwrap_err().to_string();
+                assert!(error.starts_with(&expected), "{error}");
+            }
+        }
+    }
+
+    #[test]
+    fn drivers_have_names() {
+        assert_eq!("hardware".parse(), Ok(Driver::Hardware));
+        assert_eq!("software".parse(), Ok(Driver::Software));
+        let error = "Software".parse::<Driver>().unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "OXMOTION_GPU must be hardware or software (got \"Software\")"
+        );
+    }
+}
