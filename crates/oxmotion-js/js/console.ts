@@ -19,15 +19,32 @@ export function installConsole(print: (level: string, text: string, stack: strin
       const text = values.map((value) => (typeof value === "string" ? value : inspect(value))).join(" ");
       const more = text.length - MAX_TEXT;
       const shown = more > 0 ? `${text.slice(0, MAX_TEXT)}… ${more} more characters` : text;
-      print(level, shown.toWellFormed(), new Error().stack ?? "");
+      // A project can change what `stack` is, and a function's name can be half an emoji.
+      print(level, shown.toWellFormed(), String(new Error().stack ?? "").toWellFormed());
     };
   };
   const log = method("log");
-  Object.defineProperty(globalThis, "console", {
-    value: { log, info: log, debug: log, warn: method("warn"), error: method("error") },
-    writable: true,
-    configurable: true,
-  });
+  const error = method("error");
+  const assert = (condition: unknown, ...values: unknown[]): void => {
+    if (!condition) error("Assertion failed", ...values);
+  };
+  // Those that only print something are all the same here. `time` and `count` are left out,
+  // because their results depend on which frames a worker has rendered before.
+  const console = {
+    log,
+    info: log,
+    debug: log,
+    dir: log,
+    table: log,
+    trace: log,
+    group: log,
+    groupCollapsed: log,
+    groupEnd: () => {},
+    warn: method("warn"),
+    error,
+    assert,
+  };
+  Object.defineProperty(globalThis, "console", { value: console, writable: true, configurable: true });
 }
 
 /** A value as it could stand in the source, on one line. It never throws. */

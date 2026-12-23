@@ -94,8 +94,8 @@ caching.
 - Each runtime has a **memory limit** (default 512 MB) and an **interrupt handler** that
   enforces a time budget per frame (section 12). Memory limits only work with QuickJS's own
   allocator, so rquickjs's `rust-alloc`/`allocator` features stay off.
-- **`console`:** QuickJS has none, so oxmotion adds `log`, `info`, `debug`, `warn` and
-  `error`. A message keeps its frame and its place in the TSX. Messages are collected in
+- **`console`:** QuickJS has none, so oxmotion adds `log`, `warn`, `error`, `assert`, and
+  `info`, `debug`, `dir`, `table`, `trace` and `group`, which print like `log`. A message keeps its frame and its place in the TSX. Messages are collected in
   Rust, so those of a frame that fails, or of a project that doesn't load, aren't lost. They
   go to stderr in frame order (`[log] src/Intro.tsx:12:3: frame 45: hello`). What a project
   prints while it loads is shown once, not once per worker. A frame keeps its first 1,000

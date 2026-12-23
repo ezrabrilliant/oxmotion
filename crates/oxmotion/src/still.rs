@@ -52,7 +52,10 @@ pub fn run(args: &StillArgs) -> Result<(), CliError> {
     let console = options.js.console.clone();
     let mut warnings = WarningLog::default();
     let rendered = on_render_thread(|| {
-        let mut renderer = FrameRenderer::load(&root, ENTRY, options)?;
+        let loaded = FrameRenderer::load(&root, ENTRY, options);
+        // Before the frame, which has a limit of its own for its messages.
+        print_logs(&console);
+        let mut renderer = loaded?;
         warnings.add(renderer.load_warnings().iter().cloned());
         let mut found = Vec::new();
         let pixels = renderer.render(&args.composition, args.frame, &mut found);

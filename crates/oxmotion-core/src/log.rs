@@ -8,14 +8,15 @@ pub struct LogMessage {
     pub level: LogLevel,
     /// The frame that was being rendered; `None` while the project loads.
     pub frame: Option<u32>,
-    /// Where `console.log` was called.
+    /// Where `console.log` was called. If the call goes over several lines, it can be a line
+    /// inside its arguments.
     pub source: Option<SourceLocation>,
     pub text: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LogLevel {
-    /// `console.log`, `console.info` and `console.debug`.
+    /// `console.log` and the others that only print something, such as `console.info`.
     Log,
     Warn,
     Error,

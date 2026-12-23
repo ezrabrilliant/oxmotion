@@ -183,3 +183,50 @@ fn a_project_can_replace_the_console() {
     load_with(dir.path(), options).unwrap();
     assert_eq!(lines(&console), [""; 0]);
 }
+
+#[test]
+fn a_function_name_with_half_an_emoji_does_not_stop_the_message() {
+    let main = r#"const half = "🚀".slice(0, 1);
+const helpers = { [half]: () => console.log("hi") };
+export const Main = () => { helpers[half](); return null; };
+"#;
+    let dir = project(&[("src/index.tsx", ENTRY), ("src/Main.tsx", main)]);
+    let (console, options) = options();
+    let mut engine = load_with(dir.path(), options).unwrap();
+    engine.render_frame("Main", 0).unwrap();
+    assert_eq!(lines(&console), ["[log] src/Main.tsx:2:41: frame 0: hi"]);
+}
+
+#[test]
+fn the_other_methods_print_too() {
+    let main = r#"export const Main = () => {
+  for (const name of ["info", "debug", "dir", "table", "trace", "group", "groupCollapsed"]) {
+    console[name](name);
+  }
+  console.groupEnd();
+  console.assert(true, "unseen");
+  console.assert(false, "seen", 1);
+  return null;
+};
+"#;
+    let dir = project(&[("src/index.tsx", ENTRY), ("src/Main.tsx", main)]);
+    let (console, options) = options();
+    let mut engine = load_with(dir.path(), options).unwrap();
+    engine.render_frame("Main", 0).unwrap();
+    let messages = console.take();
+    let texts: Vec<&str> = messages.iter().map(|m| m.text.as_str()).collect();
+    assert_eq!(
+        texts,
+        [
+            "info",
+            "debug",
+            "dir",
+            "table",
+            "trace",
+            "group",
+            "groupCollapsed",
+            "Assertion failed seen 1"
+        ]
+    );
+    assert_eq!(messages[7].level, LogLevel::Error);
+}

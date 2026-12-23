@@ -256,3 +256,22 @@ fn licenses_come_with_the_program() {
         );
     }
 }
+
+#[test]
+fn many_messages_while_loading_do_not_hide_those_of_the_frame() {
+    let dir = write_project(
+        r#"import { Box, Composition } from "oxmotion";
+for (let i = 0; i < 1002; i++) console.log(i);
+const Main = () => { console.error("the frame"); return <Box />; };
+export default <Composition id="Main" component={Main} width={4} height={4} fps={30} durationInFrames={1} />;
+"#,
+    );
+    let output = oxmotion(dir.path(), &["still", "Main"]);
+    let lines: Vec<&str> = output.stderr.lines().collect();
+    assert_eq!(lines.len(), 1002);
+    assert_eq!(lines[1000], "[log] … and 2 more messages");
+    assert_eq!(
+        lines[1001],
+        "[error] src/index.tsx:3:30: frame 0: the frame"
+    );
+}
