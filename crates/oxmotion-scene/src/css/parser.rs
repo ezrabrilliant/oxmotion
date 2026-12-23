@@ -103,21 +103,30 @@ impl<'a> Parser<'a> {
 
     /// An error that says what should have been at the current position.
     pub(crate) fn expected(&mut self, what: &str) -> ValueError {
+        let found = match self.word() {
+            "" => "the end".to_string(),
+            word => format!("{word:?}"),
+        };
+        ValueError::new(format!(
+            "expected {what}, found {found} (character {})",
+            self.character()
+        ))
+    }
+
+    /// What is next. One word or function name is enough to recognise the place.
+    fn word(&mut self) -> &'a str {
         let rest = self.rest();
-        // One word or function name is enough to recognise the place.
         let end = rest
             .char_indices()
             .skip(1)
             .find(|(i, c)| c.is_whitespace() || matches!(c, ',' | '(' | ')') || *i >= 24)
             .map_or(rest.len(), |(i, _)| i);
-        let found = match &rest[..end] {
-            "" => "the end".to_string(),
-            word => format!("{word:?}"),
-        };
-        let character = self.input[..self.at].chars().count() + 1;
-        ValueError::new(format!(
-            "expected {what}, found {found} (character {character})"
-        ))
+        &rest[..end]
+    }
+
+    /// The number of the current character, from 1.
+    fn character(&self) -> usize {
+        self.input[..self.at].chars().count() + 1
     }
 
     /// Whether `symbol` is next.
@@ -271,6 +280,15 @@ impl<'a> Parser<'a> {
             return Ok(value);
         }
         self.at = start;
+        let rest = self.rest();
+        let number = rest[..Self::number_length(rest)].parse::<f64>();
+        if number.is_ok_and(|number| number.abs() > MAX_NUMBER) {
+            return Err(ValueError::new(format!(
+                "{:?} is too large, a number can be at most {MAX_NUMBER} (character {})",
+                self.word(),
+                self.character()
+            )));
+        }
         Err(self.expected(what))
     }
 
@@ -524,7 +542,7 @@ mod tests {
         for text in ["1e999px", "1e39px", "-1e39px"] {
             assert_eq!(
                 error(parse(text, Parser::px)),
-                format!("expected a length such as 12px, found \"{text}\" (character 1)")
+                format!("{text:?} is too large, a number can be at most 1000000000 (character 1)")
             );
         }
         assert!(parse("1e39%", Parser::length).is_err());

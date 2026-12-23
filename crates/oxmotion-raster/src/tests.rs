@@ -1,6 +1,7 @@
 //! Tests of what both rasterizers draw. They always check the CPU. With `OXMOTION_GPU` set to
 //! `hardware` or `software`, each frame is also drawn on the GPU, and must look the same.
 
+use std::f64::consts::TAU;
 use std::sync::{Arc, OnceLock};
 
 use oxmotion_core::{
@@ -8,6 +9,7 @@ use oxmotion_core::{
     GradientKind, GradientStop, Image, ImagePaint, Layer, Mixing, Paint, Point, Radius, Rect,
     RoundedRect, Shape, Spread, Transform,
 };
+use vello_common::kurbo::{self, BezPath, Cap, Join, ParamCurveNearest, Shape as _, Stroke};
 use vello_common::pixmap::Pixmap;
 
 use crate::convert::affine;
@@ -1408,6 +1410,22 @@ fn an_image_that_is_scaled_down_does_not_miss_pixels() {
     }
 }
 
+/// Every GPU that is tested allows textures of this size, and most no larger ones.
+#[test]
+fn an_image_as_wide_as_a_texture_is_sharp() {
+    let stripes = image(16_384, 4, |x, _| {
+        [if x % 2 == 0 { 255 } else { 0 }, 0, 0, 255]
+    });
+    let item = picture(
+        sharp(0.0, 0.0, 16_384.0, 4.0),
+        &stripes,
+        Transform::IDENTITY,
+    );
+    let frame = draw(vec![item]);
+    assert_eq!(frame.pixel(6, 1), [255, 0, 0, 255]);
+    assert_eq!(frame.pixel(7, 1), [0, 0, 0, 255]);
+}
+
 #[test]
 fn an_even_image_stays_even_in_every_size() {
     let see_through = image(64, 64, |_, _| [200, 100, 50, 128]);
@@ -1483,4 +1501,88 @@ fn several_threads_draw_the_same_pixels_as_one() {
     for _ in 0..2 {
         assert!(threaded.render(&list(items())).unwrap() == single);
     }
+}
+
+/// Draws along an outline, with round ends and corners.
+fn stroke(outline: BezPath, width: f64) -> DisplayItem {
+    DisplayItem::Stroke {
+        outline: Arc::new(outline),
+        stroke: Stroke::new(width),
+        paint: Paint::Solid(RED),
+        transform: Transform::IDENTITY,
+    }
+}
+
+/// A stroke with round ends and corners is all that is near its line.
+#[test]
+fn strokes_have_no_holes() {
+    let circle = |radius: f64| kurbo::Circle::new((20.0, 20.0), radius).to_path(1e-3);
+    let mut cases = vec![
+        ("a disc", circle(5.0), 14.0),
+        ("a wide disc", circle(1.0), 30.0),
+        (
+            "a disc of short lines",
+            {
+                let mut lines = BezPath::new();
+                for step in 0..40 {
+                    let (sin, cos) = (f64::from(step) * TAU / 40.0).sin_cos();
+                    let to = (20.0 + 4.0 * cos, 20.0 + 4.0 * sin);
+                    match step {
+                        0 => lines.move_to(to),
+                        _ => lines.line_to(to),
+                    }
+                }
+                lines.close_path();
+                lines
+            },
+            12.0,
+        ),
+    ];
+    let bends = [
+        ("a bend", "M5 30C20 0 20 0 35 30", 16.0),
+        ("a sharp bend", "M5 35C22 0 18 0 35 35", 12.0),
+        ("a loop", "M8 32C50 0 -10 0 32 32", 9.0),
+        ("a cusp", "M10 32C30 5 10 5 30 32", 10.0),
+        ("a wave", "M4 20C20 -10 20 50 36 20", 14.0),
+        ("a quadratic curve", "M10 30Q20 -10 30 30", 14.0),
+        ("a back and forth", "M10 20C40 20 0 20 30 20", 8.0),
+    ];
+    cases.extend(bends.map(|(name, d, width)| (name, BezPath::from_svg(d).unwrap(), width)));
+    for (name, outline, width) in cases {
+        let distance = |x: u32, y: u32| {
+            let point = kurbo::Point::new(f64::from(x) + 0.5, f64::from(y) + 0.5);
+            let squares = outline
+                .segments()
+                .map(|s| s.nearest(point, 1e-6).distance_sq);
+            squares.fold(f64::INFINITY, f64::min).sqrt()
+        };
+        let frame = draw(vec![stroke(outline.clone(), width)]);
+        for (x, y) in (0..40).flat_map(|y| (0..40).map(move |x| (x, y))) {
+            let alpha = frame.pixel(x, y)[3];
+            // The distance from the edge, for a pixel that isn't on it.
+            let inside = width / 2.0 - distance(x, y);
+            if inside > 1.0 {
+                assert_eq!(alpha, 255, "{name} at ({x}, {y})");
+            } else if inside < -1.0 {
+                assert_eq!(alpha, 0, "{name} at ({x}, {y})");
+            }
+        }
+    }
+}
+
+/// The short line in the middle doesn't reach into its corners.
+#[test]
+fn corners_of_short_lines_end_where_their_lines_do() {
+    let step = BezPath::from_svg("M5 15H20V17H35").unwrap();
+    let item = DisplayItem::Stroke {
+        outline: Arc::new(step),
+        stroke: Stroke::new(20.0)
+            .with_caps(Cap::Butt)
+            .with_join(Join::Bevel),
+        paint: Paint::Solid(RED),
+        transform: Transform::IDENTITY,
+    };
+    let frame = draw(vec![item]);
+    let column = |x: u32| (0..40).filter(|y| frame.pixel(x, *y)[3] > 127).count();
+    assert_eq!([4, 6, 17, 23, 34, 36].map(column), [0, 20, 20, 20, 20, 0]);
 }

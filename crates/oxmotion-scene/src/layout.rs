@@ -491,9 +491,123 @@ mod tests {
                 ],
                 "0 0 200x100, 0 0 30x30, 0 0 30x15, 0 15 30x15",
             ),
+            (
+                "a row whose height is known only in the end",
+                &[
+                    ("Fill", 0, ""),
+                    ("Box", 0, r#""flexGrow":1"#),
+                    ("Path", 1, r#""maxHeight":50"#),
+                ],
+                "0 0 200x100, 0 0 200x100, 0 0 100x50",
+            ),
+            (
+                "a row that is narrower than its picture",
+                &[
+                    ("Fill", 0, r#""alignItems":"flex-start""#),
+                    ("Box", 0, r#""alignSelf":"center""#),
+                    ("Box", 1, r#""maxWidth":60,"minHeight":40"#),
+                    ("Path", 2, ""),
+                ],
+                "0 0 200x100, 70 0 60x40, 70 0 60x40, 70 0 80x40",
+            ),
+            (
+                "a row of equal parts that is as wide as its content",
+                &[
+                    ("Fill", 0, r#""alignItems":"center""#),
+                    ("Box", 0, r#""gap":10"#),
+                    ("Path", 1, r#""flex":1"#),
+                    ("Path", 1, r#""flex":1"#),
+                    ("Path", 1, r#""flex":1"#),
+                ],
+                "0 0 200x100, 30 0 140x20, 30 0 40x20, 80 0 40x20, 130 0 40x20",
+            ),
+            (
+                "the same with parts that may be narrower than their pictures",
+                &[
+                    ("Fill", 0, r#""alignItems":"center""#),
+                    ("Box", 0, r#""gap":10"#),
+                    ("Path", 1, r#""flex":1,"minWidth":0"#),
+                    ("Path", 1, r#""flex":1,"minWidth":0"#),
+                    ("Path", 1, r#""flex":1,"minWidth":0"#),
+                ],
+                "0 0 200x100, 30 0 140x20, 30 0 40x20, 80 0 40x20, 130 0 40x20",
+            ),
+            (
+                "a column with several lines, whose width isn't that of its pictures",
+                &[
+                    (
+                        "Fill",
+                        0,
+                        r#""flexWrap":"wrap","alignContent":"flex-start""#,
+                    ),
+                    ("Path", 0, ""),
+                    ("Path", 0, r#""height":60"#),
+                    ("Path", 0, r#""height":50"#),
+                ],
+                "0 0 200x100, 0 0 120x20, 0 20 120x60, 120 0 100x50",
+            ),
         ];
         for (name, nodes, expected) in cases {
             assert_eq!(nested(nodes), *expected, "{name}");
+        }
+    }
+
+    /// The cache only knows a part of what the size of a box depends on, so it could give a size
+    /// that was right for something else.
+    #[test]
+    fn the_cache_does_not_change_anything() {
+        const BOXES: [&str; 14] = [
+            "",
+            r#""flexDirection":"column""#,
+            r#""flexWrap":"wrap""#,
+            r#""flexGrow":1"#,
+            r#""flex":1,"minWidth":0"#,
+            r#""alignSelf":"center""#,
+            r#""alignItems":"flex-start""#,
+            r#""alignItems":"center","flexDirection":"column""#,
+            r#""maxWidth":60,"minHeight":40"#,
+            r#""height":50"#,
+            r#""width":70,"padding":5"#,
+            r#""width":"50%","gap":7"#,
+            r#""position":"absolute","right":5"#,
+            r#""maxHeight":30"#,
+        ];
+        const PICTURES: [&str; 8] = [
+            "",
+            r#""maxHeight":50"#,
+            r#""minWidth":60"#,
+            r#""flex":1"#,
+            r#""width":"100%""#,
+            r#""height":30,"alignSelf":"flex-end""#,
+            r#""maxWidth":"100%","minWidth":0"#,
+            r#""flexGrow":1,"padding":3"#,
+        ];
+        let mut state = 1_u64;
+        let mut random = |below: usize| {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1);
+            (state >> 33) as usize % below
+        };
+        for _ in 0..3000 {
+            let mut nodes: Vec<Nested> = vec![("Fill", 0, BOXES[random(BOXES.len())])];
+            // The box that was added last, if it can have children, and those around it.
+            let mut open = vec![0];
+            for id in 1..=2 + random(6) as u32 {
+                open.truncate(1 + random(open.len()));
+                let parent = open[open.len() - 1];
+                nodes.push(if random(2) == 0 {
+                    open.push(id);
+                    ("Box", parent, BOXES[random(BOXES.len())])
+                } else {
+                    ("Path", parent, PICTURES[random(PICTURES.len())])
+                });
+            }
+            let with_cache = nested(&nodes);
+            boxes::WITHOUT_CACHE.set(true);
+            let without = nested(&nodes);
+            boxes::WITHOUT_CACHE.set(false);
+            assert_eq!(with_cache, without, "{nodes:?}");
         }
     }
 

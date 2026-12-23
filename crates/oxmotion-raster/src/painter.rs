@@ -19,6 +19,7 @@ use crate::convert::{
 use crate::image::{Part, enlarged, parts, pixmap};
 use crate::shadow::{REACH, SoftShadow, is_soft};
 use crate::trim::trim;
+use crate::turns::beyond_turns;
 
 /// Limits the area of vello's bitmap for a filter to that of the bitmap around it, with
 /// this many pixels added to both the width and the height.
@@ -39,12 +40,19 @@ const MAX_FILTER_REACH: f64 = 3600.0;
 /// How far the edge of a stroke can be from where it belongs, in pixels.
 const STROKE_ERROR: f64 = 0.05;
 
-/// Draws a list on an empty canvas. `max_side` is the widest or highest bitmap that vello
-/// can draw for a filter.
+/// The longest side that bitmaps can have, in pixels.
+#[derive(Clone, Copy)]
+pub(crate) struct Limits {
+    /// Of those that vello draws into, for filters.
+    pub layer: f64,
+    pub image: f64,
+}
+
+/// Draws a list on an empty canvas.
 pub(crate) fn paint<C: Canvas>(
     list: &DisplayList,
     canvas: &mut C,
-    max_side: f64,
+    limits: Limits,
 ) -> Result<(), RasterError> {
     let size = Size::new(list.width.into(), list.height.into());
     let mut painter = Painter {
@@ -55,7 +63,7 @@ pub(crate) fn paint<C: Canvas>(
         strokes: StrokeCtx::default(),
         frame: size,
         size,
-        max_side,
+        limits,
     };
     for item in &list.items {
         painter.draw(item)?;
@@ -107,7 +115,7 @@ struct Painter<'a, 'list, C> {
     frame: Size,
     /// The size of the bitmap vello draws into: the frame's, or that of the open filter.
     size: Size,
-    max_side: f64,
+    limits: Limits,
 }
 
 impl<'list, C: Canvas> Painter<'_, 'list, C> {
@@ -173,7 +181,7 @@ impl<'list, C: Canvas> Painter<'_, 'list, C> {
 
     fn with_image(&mut self, paint: &ImagePaint, transform: &Transform, draw: impl Fn(&mut Self)) {
         let place = affine(&transform.then_inner(&paint.place));
-        let (first, second) = parts(&paint.image, place, self.max_side);
+        let (first, second) = parts(&paint.image, place, self.limits.image);
         let Some(second) = second else {
             self.set_image(paint, first, transform);
             draw(self);
@@ -233,9 +241,12 @@ impl<'list, C: Canvas> Painter<'_, 'list, C> {
         let tolerance = STROKE_ERROR / transform.largest_scale();
         let options = StrokeOpts::default();
         kurbo::stroke_with(outline, stroke, &options, tolerance, &mut self.strokes);
-        let area = self.bitmap();
-        let line = trim(self.strokes.output(), affine(transform), area);
-        self.canvas.fill_path(&line);
+        let mut line = Cow::Borrowed(self.strokes.output());
+        let more = beyond_turns(outline, stroke, tolerance);
+        if !more.is_empty() {
+            line.to_mut().extend(more);
+        }
+        self.canvas.fill_path(&self.trimmed(&line, transform));
     }
 
     /// Draws a blurred shape, except inside `cutout`.
@@ -256,7 +267,7 @@ impl<'list, C: Canvas> Painter<'_, 'list, C> {
         let outside = self.trimmed(&outside, transform);
         if is_soft(std_dev, transform) {
             let visible = self.visible(transform);
-            let shadow = SoftShadow::new(shape, std_dev, visible, self.max_side);
+            let shadow = SoftShadow::new(shape, std_dev, visible, self.limits.layer);
             let Some((shadow, corner)) = shadow else {
                 return;
             };
@@ -454,7 +465,7 @@ impl<'list, C: Canvas> Painter<'_, 'list, C> {
         let transform = affine(transform);
         let reach = filter(f, transform).source_expansion(&transform).size();
         let size = self.size;
-        let (scale_x, scale_y) = kept_reach(size, reach, self.max_side);
+        let (scale_x, scale_y) = kept_reach(size, reach, self.limits.layer);
         let kept = transform.then_scale_non_uniform(scale_x, scale_y);
         self.canvas.set_transform(kept);
         self.canvas.push_filter_layer(filter(f, kept));

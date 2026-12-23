@@ -10,6 +10,7 @@ mod shadow;
 #[cfg(test)]
 mod tests;
 mod trim;
+mod turns;
 
 use oxmotion_core::{DisplayList, FrameBuffer};
 

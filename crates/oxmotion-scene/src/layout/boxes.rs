@@ -104,6 +104,37 @@ impl<'a> Boxes<'a> {
         &mut self.nodes[usize::from(id)]
     }
 
+    /// CSS makes a row without a width of its own as wide as its content likes to be, if there is
+    /// space for it. In a known space, taffy adds up where the boxes in it start to grow instead,
+    /// which is 0 for `flex: 1`.
+    fn prepare_row(&mut self, id: NodeId, inputs: &mut LayoutInput) {
+        let (None, AvailableSpace::Definite(space)) =
+            (inputs.known_dimensions.width, inputs.available_space.width)
+        else {
+            return;
+        };
+        let mut width = |space| {
+            let only_width = LayoutInput {
+                run_mode: RunMode::ComputeSize,
+                axis: RequestedAxis::Horizontal,
+                available_space: Size {
+                    width: space,
+                    ..inputs.available_space
+                },
+                ..*inputs
+            };
+            let output = taffy::LayoutPartialTree::compute_child_layout(self, id, only_width);
+            output.size.width
+        };
+        let widest = width(AvailableSpace::MaxContent);
+        inputs.known_dimensions.width = Some(if widest <= space {
+            widest
+        } else {
+            let narrowest = width(AvailableSpace::MinContent);
+            space.max(narrowest).min(widest)
+        });
+    }
+
     /// Two things that CSS does differently from taffy in a column.
     fn prepare_column(&mut self, id: NodeId, inputs: &mut LayoutInput) {
         // CSS decides on the width of a box before its height. taffy finds both at once, which
@@ -163,12 +194,14 @@ impl<'a> Boxes<'a> {
         if style.display == Display::None {
             return taffy::compute_hidden_layout(self, id);
         }
-        inputs.known_dimensions = self.known_size(id, &inputs);
         if !node.children.is_empty() {
-            if !is_row(style) {
+            if is_row(style) {
+                self.prepare_row(id, &mut inputs);
+            } else {
                 self.prepare_column(id, &mut inputs);
             }
-            self.node_mut(id).is_height_open = !inputs.known_dimensions_are_definite.height;
+            self.node_mut(id).is_height_open = inputs.known_dimensions.height.is_some()
+                && !inputs.known_dimensions_are_definite.height;
             return taffy::compute_flexbox_layout(self, id, inputs);
         }
         match &mut self.node_mut(id).content {
@@ -250,6 +283,11 @@ impl taffy::LayoutPartialTree for Boxes<'_> {
         if inputs.run_mode == RunMode::PerformHiddenLayout {
             return taffy::compute_hidden_layout(self, id);
         }
+        let mut inputs = inputs;
+        if self.node(id).style.display != Display::None {
+            // The cache has to see this: it doesn't know what this depends on.
+            inputs.known_dimensions = self.known_size(id, &inputs);
+        }
         taffy::compute_cached_layout(self, id, inputs, |boxes, id, inputs| {
             let mut output = boxes.lay_out(id, inputs);
             if inputs.run_mode == RunMode::PerformLayout {
@@ -279,8 +317,18 @@ impl taffy::LayoutContainingBlock for Boxes<'_> {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Whether everything is worked out again each time.
+    pub(super) static WITHOUT_CACHE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 impl CacheTree for Boxes<'_> {
     fn cache_get(&self, id: NodeId, input: &LayoutInput) -> Option<LayoutOutput> {
+        #[cfg(test)]
+        if WITHOUT_CACHE.get() {
+            return None;
+        }
         self.node(id).cache.get(input)
     }
 

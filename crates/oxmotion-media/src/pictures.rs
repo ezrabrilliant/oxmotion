@@ -1,20 +1,22 @@
 //! The pictures of a project: images and drawings.
 
+use std::ops::Range;
 use std::path::Path;
 use std::sync::Arc;
 
 use oxmotion_core::{Color, Drawing, Image};
 
 use crate::AssetError;
-use crate::cache::{Cache, Content, IN_USE};
+use crate::cache::{Cache, Content};
 use crate::decode::decode;
 use crate::svg::Svg;
 
-/// The memory for images that aren't in use: about 8 photos of 12 megapixels.
-const MAX_IMAGE_BYTES: usize = 512 << 20;
+/// The memory for images: about 8 photos of 12 megapixels, and 32 if a video needs that many
+/// again and again.
+const IMAGE_BYTES: Range<usize> = 512 << 20..2 << 30;
 
-/// The memory for drawings that aren't in use.
-const MAX_DRAWING_BYTES: usize = 128 << 20;
+/// The memory for drawings.
+const DRAWING_BYTES: Range<usize> = 128 << 20..512 << 20;
 
 /// Why a picture can't be used.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -55,8 +57,8 @@ pub struct Pictures {
 impl Default for Pictures {
     fn default() -> Self {
         Pictures {
-            images: Cache::new(MAX_IMAGE_BYTES, IN_USE),
-            drawings: Cache::new(MAX_DRAWING_BYTES, IN_USE),
+            images: Cache::new(IMAGE_BYTES),
+            drawings: Cache::new(DRAWING_BYTES),
         }
     }
 }
@@ -107,7 +109,6 @@ impl Content for Image {
 #[cfg(test)]
 mod tests {
     use std::fs;
-    use std::time::Duration;
 
     use image::{Rgb, RgbImage};
 
@@ -168,23 +169,46 @@ mod tests {
     #[test]
     fn old_images_make_room_for_new_ones() {
         let dir = tempfile::tempdir().unwrap();
-        for name in ["a.png", "b.png", "c.png"] {
+        for name in ["a.png", "b.png", "c.png", "d.png"] {
             write(dir.path(), name, (10, 10), [0; 3]);
         }
         // 10x10, 5x5, 3x3, 2x2 and 1x1 pixels.
         let one = (100 + 25 + 9 + 4 + 1) * 4;
         let get = |images: &Cache<Image>, name| images.get(dir.path(), name).unwrap();
-        let images = Cache::new(2 * one, Duration::ZERO);
+        let images = Cache::new(2 * one..9 * one);
         for name in ["a.png", "b.png", "a.png", "c.png"] {
             get(&images, name);
         }
         assert_eq!(images.paths(), ["a.png", "c.png"]);
-        // What is still in use stays, whatever it takes.
-        let images = Cache::new(one, Duration::from_secs(1000));
-        for name in ["a.png", "b.png", "c.png"] {
-            get(&images, name);
-        }
+
+        // What a frame is using stays, whatever it takes.
+        let images = Cache::new(one..one);
+        let frame = ["a.png", "b.png", "c.png"].map(|name| get(&images, name));
         assert_eq!(images.paths(), ["a.png", "b.png", "c.png"]);
+        drop(frame);
+        get(&images, "d.png");
+        assert_eq!(images.paths(), ["d.png"]);
+    }
+
+    #[test]
+    fn images_that_are_needed_again_get_more_room() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["a.png", "b.png", "c.png"] {
+            write(dir.path(), name, (10, 10), [0; 3]);
+        }
+        let one = (100 + 25 + 9 + 4 + 1) * 4;
+        let images: Cache<Image> = Cache::new(one..2 * one);
+        let get = |name| images.get(dir.path(), name).unwrap();
+        get("a.png");
+        get("b.png");
+        assert_eq!(images.paths(), ["b.png"]);
+        get("a.png");
+        assert_eq!(images.paths(), ["a.png", "b.png"]);
+        // This is as far as it goes.
+        for name in ["c.png", "b.png", "a.png", "c.png"] {
+            get(name);
+        }
+        assert_eq!(images.paths(), ["a.png", "c.png"]);
     }
 
     #[test]

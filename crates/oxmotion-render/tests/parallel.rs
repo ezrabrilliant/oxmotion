@@ -197,6 +197,7 @@ export const Main = () => {
 }
 
 #[test]
+#[ignore = "needs OXMOTION_GPU"]
 fn a_gpu_gets_at_most_6_threads() {
     let Some(gpu) = gpu() else { return };
     let dir = project(BARS);

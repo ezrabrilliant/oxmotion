@@ -19,7 +19,8 @@ pub(crate) struct Part {
 /// The one or two copies that an image with this transform is drawn from.
 ///
 /// vello looks at the four pixels around a point. With a copy that is less than 1.2 times too
-/// large, nothing is missed. Up to 1.8 times too large, it is mixed with the next copy, more and
+/// large, nothing is missed. (That is for an image that keeps its shape. If it is squeezed in
+/// one direction, some pixels are missed in that one, and it is less sharp in the other.) Up to 1.8 times too large, it is mixed with the next copy, more and
 /// more, so that a picture that slowly gets smaller never changes at once. From there on, the
 /// next copy alone is sharp enough. `max_side` is the longest side a copy can have.
 pub(crate) fn parts(image: &Image, transform: Affine, max_side: f64) -> (Part, Option<Part>) {

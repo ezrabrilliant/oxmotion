@@ -587,6 +587,11 @@ mod tests {
             dashes(r#""strokeDasharray":1,"strokeDashoffset":0.25,"pathLength":1"#),
             "width=1 dashes=[100] from 25"
         );
+        // All parts of a path together have this length.
+        let two = drawn(
+            r#""props":{"d":"M0 0H100M0 9H100","fill":"none","stroke":"red","strokeDasharray":0.25,"pathLength":1}"#,
+        );
+        assert!(two.contains("dashes=[50]"), "{two}");
         assert_eq!(
             dashes(r#""strokeDasharray":1,"strokeDashoffset":1,"pathLength":1"#),
             ""

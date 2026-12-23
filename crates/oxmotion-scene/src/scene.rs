@@ -123,7 +123,7 @@ fill ring(0 0 100x50 r=8 minus 2 2 96x46 r=6)  #000000
         assert_eq!(
             messages,
             [
-                "<Text> style.paddingLeft: expected a length such as 12px or 50%, found \"2e9px\" (character 1)",
+                "<Text> style.paddingLeft: \"2e9px\" is too large, a number can be at most 1000000000 (character 1)",
                 "<Text> style.borderWidth: 300000000000000000000000000000000000000 is too large",
             ]
         );

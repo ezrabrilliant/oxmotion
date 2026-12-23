@@ -89,6 +89,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "needs OXMOTION_GPU"]
     fn frames_of_any_width_are_copied_right() {
         let Some(gpu) = gpu() else { return };
         let mut rasterizer = GpuRasterizer::new(gpu);
@@ -101,6 +102,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "needs OXMOTION_GPU"]
     fn threads_that_share_a_gpu_get_their_own_frames() {
         let Some(gpu) = gpu() else { return };
         std::thread::scope(|scope| {
@@ -119,6 +121,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "needs OXMOTION_GPU"]
     fn frames_that_are_too_large_are_errors() {
         let Some(gpu) = gpu() else { return };
         let largest = gpu.largest_frame_side();

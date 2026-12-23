@@ -2,7 +2,7 @@ use oxmotion_core::{DisplayItem, DisplayList, FrameBuffer, Layer};
 use vello_cpu::{PixmapMut, RenderContext, RenderSettings, Resources};
 
 use crate::canvas::CpuCanvas;
-use crate::painter::paint;
+use crate::painter::{Limits, paint};
 use crate::shadow::is_soft;
 use crate::{RasterError, Rasterizer, frame_size};
 
@@ -59,7 +59,11 @@ impl Rasterizer for CpuRasterizer {
             context: &mut context,
             resources: &mut self.resources,
         };
-        paint(list, &mut canvas, MAX_BITMAP_SIDE)?;
+        let limits = Limits {
+            layer: MAX_BITMAP_SIDE,
+            image: MAX_BITMAP_SIDE,
+        };
+        paint(list, &mut canvas, limits)?;
         context.flush();
         let mut frame = FrameBuffer::new(list.width, list.height);
         let target = PixmapMut::new(width, height, &mut frame.pixels)

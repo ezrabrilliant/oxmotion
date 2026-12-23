@@ -292,6 +292,7 @@ mod tests {
     use crate::tests::gpu;
 
     #[test]
+    #[ignore = "needs OXMOTION_GPU"]
     fn textures_are_shared_as_long_as_their_picture_exists() {
         let Some(gpu) = gpu() else { return };
         let mut uploads = 0;

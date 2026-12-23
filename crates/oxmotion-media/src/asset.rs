@@ -28,6 +28,9 @@ pub enum AssetError {
     #[error("{path} doesn't exist, but {actual} does; upper and lower case must match")]
     WrongCase { path: String, actual: String },
 
+    #[error("{path} is a folder, not a file")]
+    Folder { path: String },
+
     #[error("can't read {path}: {message}")]
     Unreadable { path: String, message: String },
 }
@@ -86,17 +89,19 @@ fn find_child(
 
 /// Finds the file that `path` names, as `read_asset` does.
 pub(crate) fn locate(root: &Path, path: &str) -> Result<PathBuf, AssetError> {
-    walk(root, path).map_err(|error| match error {
-        AssetError::NotFound { path } => {
+    match walk(root, path) {
+        // Windows would only say that it can't be accessed.
+        Ok(file) if file.is_dir() => Err(AssetError::Folder { path: path.into() }),
+        Err(AssetError::NotFound { path }) => {
             let public = walk(root, &format!("public/{path}"));
-            if public.is_ok_and(|file| file.is_file()) {
+            Err(if public.is_ok_and(|file| file.is_file()) {
                 AssetError::InPublic { path }
             } else {
                 AssetError::NotFound { path }
-            }
+            })
         }
-        error => error,
-    })
+        result => result,
+    }
 }
 
 /// Walks down from `root` one name at a time, comparing each name with what the folder
@@ -295,6 +300,9 @@ mod tests {
 
     #[test]
     fn folders_are_not_files() {
-        assert!(error("public/fonts").starts_with("can't read public/fonts: "));
+        assert_eq!(
+            error("public/fonts"),
+            "public/fonts is a folder, not a file"
+        );
     }
 }

@@ -13,7 +13,7 @@ use wgpu::{BufferUsages, Extent3d, TextureUsages};
 use super::{Gpu, PATIENCE, Pictures};
 use crate::RasterError;
 use crate::canvas::GpuCanvas;
-use crate::painter::paint;
+use crate::painter::{Limits, paint};
 
 /// Premultiplied RGBA, like a `FrameBuffer`.
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
@@ -93,8 +93,12 @@ impl Target {
             outlines: &mut self.outlines,
             pictures: &mut pictures,
         };
-        let max_side = gpu.max_texture_side() - TEXTURE_MARGIN;
-        paint(list, &mut canvas, max_side.into())?;
+        let max_side = gpu.max_texture_side();
+        let limits = Limits {
+            layer: (max_side - TEXTURE_MARGIN).into(),
+            image: max_side.into(),
+        };
+        paint(list, &mut canvas, limits)?;
         self.outlines.maintain();
 
         let mut textures = TextureBindings::new();

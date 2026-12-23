@@ -1,18 +1,19 @@
 //! Remembers what was read from files.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use crate::PictureError;
 use crate::asset::unreadable;
 use crate::version::Version;
 
-/// What was used so recently is still in use: the next frames need it, too.
-pub(crate) const IN_USE: Duration = Duration::from_secs(2);
+/// How many of the files that were forgotten a cache knows by name.
+const MAX_FORGOTTEN: usize = 4096;
 
 /// How often to try again if another program has locked a file, and how long to wait each time.
 /// Virus scanners and backups do that for a moment after it was saved.
@@ -34,10 +35,14 @@ pub(crate) struct Cache<T>(Arc<Mutex<Entries<T>>>);
 
 struct Entries<T> {
     entries: HashMap<Key, Entry<T>>,
+    /// What was forgotten to make room. If one of them is needed again, the limit is too low.
+    forgotten: HashSet<Key>,
     /// Counts the calls of `recheck`.
     generation: u64,
-    max_bytes: usize,
-    in_use: Duration,
+    /// Counts how often something was used.
+    uses: u64,
+    /// How much memory it may take. It grows up to the end of the range.
+    limit: Range<usize>,
 }
 
 /// A project's folder, and a path in it.
@@ -46,7 +51,8 @@ type Key = (PathBuf, String);
 struct Entry<T> {
     slot: Arc<Slot<T>>,
     generation: u64,
-    last_used: Instant,
+    /// Which use of the cache was the last one of this entry.
+    last_use: u64,
 }
 
 /// One file, which the first thread that needs it reads while others wait.
@@ -77,13 +83,19 @@ impl<T> Clone for Loaded<T> {
 }
 
 impl<T: Content> Cache<T> {
-    /// A cache that keeps up to `max_bytes` of what wasn't used for `in_use`.
-    pub(crate) fn new(max_bytes: usize, in_use: Duration) -> Self {
+    /// A cache that forgets what nothing uses, once all of it takes more bytes than the start
+    /// of `limit`.
+    ///
+    /// That is enough for a video in which each frame shows a new picture. If the pictures of
+    /// one frame take more, all of them would be read again for each frame. So the limit grows
+    /// when something is needed again that was forgotten, but only up to the end of `limit`.
+    pub(crate) fn new(limit: Range<usize>) -> Self {
         Cache(Arc::new(Mutex::new(Entries {
             entries: HashMap::new(),
+            forgotten: HashSet::new(),
             generation: 0,
-            max_bytes,
-            in_use,
+            uses: 0,
+            limit,
         })))
     }
 
@@ -101,15 +113,17 @@ impl<T: Content> Cache<T> {
             let before = slot.before.lock().unwrap_or_else(PoisonError::into_inner);
             load(root, path, before.clone())
         });
+        let content = loaded.as_ref().map(|loaded| Arc::clone(&loaded.content));
         if is_new {
             // The last version isn't needed any more, and may be the only user of its memory.
             *slot.before.lock().unwrap_or_else(PoisonError::into_inner) = None;
-            self.lock().forget_unused();
+            let mut entries = self.lock();
+            if let Ok(content) = &content {
+                entries.grow(root, path, content.bytes());
+            }
+            entries.make_room();
         }
-        loaded
-            .as_ref()
-            .map(|loaded| Arc::clone(&loaded.content))
-            .map_err(Clone::clone)
+        content.map_err(Clone::clone)
     }
 
     /// Looks at each file again before it is used the next time. A file that is still the same
@@ -132,12 +146,13 @@ impl<T: Content> Entries<T> {
     fn slot(&mut self, root: &Path, path: &str) -> Arc<Slot<T>> {
         let generation = self.generation;
         let key = (root.to_path_buf(), path.to_string());
+        self.uses += 1;
         let entry = self.entries.entry(key).or_insert_with(|| Entry {
             slot: Slot::after(None),
             generation,
-            last_used: Instant::now(),
+            last_use: 0,
         });
-        entry.last_used = Instant::now();
+        entry.last_use = self.uses;
         if entry.generation != generation {
             let before = entry.slot.loaded.get().and_then(|l| l.as_ref().ok());
             entry.slot = Slot::after(before.cloned());
@@ -146,22 +161,32 @@ impl<T: Content> Entries<T> {
         Arc::clone(&entry.slot)
     }
 
+    /// Raises the limit if a file of this size was read again only because it was forgotten.
+    fn grow(&mut self, root: &Path, path: &str, bytes: usize) {
+        let key = (root.to_path_buf(), path.to_string());
+        if self.forgotten.remove(&key) {
+            let start = self.limit.start.saturating_add(bytes);
+            self.limit.start = start.min(self.limit.end);
+        }
+    }
+
     /// Forgets what wasn't used for the longest time, until the rest takes less memory than the
-    /// limit.
-    fn forget_unused(&mut self) {
+    /// limit. What a frame is using right now takes its memory in any case, so it stays.
+    fn make_room(&mut self) {
         let mut bytes: usize = self.entries.values().map(Entry::bytes).sum();
-        while bytes > self.max_bytes {
-            let unused = self
-                .entries
-                .iter()
-                .filter(|(_, e)| e.bytes() > 0 && e.last_used.elapsed() >= self.in_use);
+        while bytes > self.limit.start {
+            let unused = self.entries.iter().filter(|(_, e)| e.is_unused());
             let Some(key) = unused
-                .min_by_key(|(_, e)| e.last_used)
+                .min_by_key(|(_, e)| e.last_use)
                 .map(|(key, _)| key.clone())
             else {
                 return;
             };
             bytes -= self.entries.remove(&key).map_or(0, |entry| entry.bytes());
+            if self.forgotten.len() >= MAX_FORGOTTEN {
+                self.forgotten.clear();
+            }
+            self.forgotten.insert(key);
         }
     }
 }
@@ -177,8 +202,17 @@ impl<T> Slot<T> {
 
 impl<T: Content> Entry<T> {
     fn bytes(&self) -> usize {
-        let loaded = self.slot.loaded.get().and_then(|l| l.as_ref().ok());
-        loaded.map_or(0, |loaded| loaded.content.bytes())
+        self.loaded().map_or(0, |loaded| loaded.content.bytes())
+    }
+
+    /// Whether it could be forgotten, and that would free memory.
+    fn is_unused(&self) -> bool {
+        let count = self.loaded().map(|l| Arc::strong_count(&l.content));
+        count == Some(1)
+    }
+
+    fn loaded(&self) -> Option<&Loaded<T>> {
+        self.slot.loaded.get()?.as_ref().ok()
     }
 }
 
