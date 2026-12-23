@@ -1,6 +1,6 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::str::FromStr;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use super::PATIENCE;
@@ -12,6 +12,13 @@ const MAX_TEXTURE_SIDE: u32 = 65_408;
 /// How much larger than a frame a texture can be, so that blurs have room beyond the frame.
 /// It is the same on the CPU.
 const FILTER_ROOM: u32 = 408;
+
+/// Held while a GPU is opened.
+///
+/// Some versions of the Vulkan loader, among them 1.4.313, unload drivers without a GPU when
+/// the GPUs are listed. If another thread looks up a device at that moment, for example because
+/// it opens one too, the process crashes.
+static OPENING: Mutex<()> = Mutex::new(());
 
 /// Which kind of graphics driver to draw with.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -108,8 +115,12 @@ impl Gpu {
     /// Opens a graphics card if there is one, or else the GPU inside the processor.
     /// `WGPU_BACKEND` can name the interface to use, for example `vulkan` or `dx12`.
     pub fn open(driver: Driver) -> Result<Self, GpuError> {
+        let _opening = OPENING.lock().unwrap_or_else(PoisonError::into_inner);
         let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
         descriptor.backends = wgpu::Backends::PRIMARY.with_env();
+        // In debug builds, wgpu gives everything a name for debuggers. With Vulkan, each name
+        // looks up the device, so drawing could crash while another GPU is opened.
+        descriptor.flags.remove(wgpu::InstanceFlags::DEBUG);
         let options = wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,
             force_fallback_adapter: driver == Driver::Software,
