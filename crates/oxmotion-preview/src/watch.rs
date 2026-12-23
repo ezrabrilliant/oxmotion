@@ -16,7 +16,17 @@ const QUIET: Duration = Duration::from_millis(50);
 const LONGEST: Duration = Duration::from_millis(500);
 
 /// Folders whose files don't belong to the video, next to those that start with a dot.
-const IGNORED: [&str; 3] = ["node_modules", "out", "target"];
+const IGNORED: [&str; 3] = [PACKAGES, "out", "target"];
+
+const PACKAGES: &str = "node_modules";
+
+/// What npm, pnpm and Yarn write into `node_modules` after they changed something there.
+const INSTALLED: [&str; 4] = [
+    ".package-lock.json",
+    ".modules.yaml",
+    ".yarn-integrity",
+    ".yarn-state.yml",
+];
 
 /// The files outside of `public` that a video can be made of.
 const SOURCES: [&str; 5] = ["tsx", "ts", "jsx", "js", "json"];
@@ -105,10 +115,16 @@ impl Files {
 
     /// Watches a folder of the project, unless it is ignored.
     fn watch_folder(&mut self, path: &Path) -> notify::Result<()> {
-        if path.is_dir() && !path.file_name().is_some_and(is_ignored) {
-            self.watcher.watch(path, RecursiveMode::Recursive)?;
+        let Some(name) = path.file_name().filter(|_| path.is_dir()) else {
+            return Ok(());
+        };
+        if name == PACKAGES {
+            self.watcher.watch(path, RecursiveMode::NonRecursive)
+        } else if is_ignored(name) {
+            Ok(())
+        } else {
+            self.watcher.watch(path, RecursiveMode::Recursive)
         }
-        Ok(())
     }
 
     /// Calls `changed` once for changes that happen together.
@@ -191,7 +207,9 @@ fn is_part_of(root: &Path, path: &Path) -> bool {
         return true;
     };
     if in_ignored(inside) {
-        return false;
+        return INSTALLED
+            .iter()
+            .any(|name| inside == Path::new(PACKAGES).join(name));
     }
     let extension = inside.extension().map(OsStr::to_ascii_lowercase);
     match extension.as_deref().and_then(OsStr::to_str) {
@@ -230,12 +248,17 @@ mod tests {
             "public/logo.svg",
             "public/fonts/Mine.ttf",
             "src/parts",
+            "package.json",
+            "node_modules/.package-lock.json",
             "",
         ] {
             assert!(part_of(path), "{path}");
         }
         for path in [
+            "node_modules",
+            "node_modules/x",
             "node_modules/x/index.js",
+            "node_modules/x/.package-lock.json",
             "out/Intro.mp4",
             "out",
             ".git/index",
@@ -296,6 +319,11 @@ mod tests {
             set_readonly(&file, false);
             assert!(is_quiet(), "{file:?}");
         }
+
+        // When packages were installed, this file is written last.
+        fs::write(root.join("node_modules/.package-lock.json"), "{}").unwrap();
+        assert!(is_reported());
+        while !is_quiet() {}
 
         // A folder that wasn't there at the start.
         fs::create_dir(root.join("public")).unwrap();

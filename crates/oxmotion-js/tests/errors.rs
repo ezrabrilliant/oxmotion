@@ -40,7 +40,7 @@ fn unsupported_imports_explain_why() {
         ),
         (
             "import { scaleLinear } from \"d3-scale\";\nvoid scaleLinear;",
-            "can't import \"d3-scale\" from src/Main.tsx: npm packages aren't supported yet; only relative imports and \"oxmotion\" work",
+            "can't import \"d3-scale\" from src/Main.tsx: the package d3-scale isn't installed; run `npm install d3-scale` in the project's folder",
         ),
         (
             "import { x } from \"./missing\";\nvoid x;",

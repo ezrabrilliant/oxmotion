@@ -113,7 +113,18 @@ caching.
 - Bare imports such as `import { scaleLinear } from "d3-scale"` are resolved from
   `node_modules` with `oxc_resolver`. **In v0.1 these packages must be ESM.** A CommonJS
   package fails with an error that names the package. Node built-ins (`fs`, `path`, …) are
-  not available; importing one is an error.
+  not available; importing one is an error, and so is React.
+  - A package's `exports` are read with the conditions `module`, `import` and `default`. Without
+    `exports`, its `module` field comes before `main`.
+  - Whether a file is an ES module is read from its code, as bundlers do, and not from the `type`
+    in its package.json, which many packages for bundlers leave out.
+  - `process.env.NODE_ENV` is `"production"`, as in a bundle.
+  - Packages in folders above the project work too, and so do the links of pnpm and of
+    workspaces. In messages, their files are named by the path from the project
+    (`../../node_modules/d3-scale/src/linear.js`). Yarn's Plug'n'Play isn't supported.
+- `setTimeout` and `setInterval` exist for packages that start a timer while they are set up,
+  such as d3-force and GSAP, but their functions are never called: a frame is drawn at once. In a
+  project's own code, they are an error that says so.
 
 ### 3.4 JSX runtime and the expand pass
 
@@ -146,7 +157,8 @@ order and each worker has its own JS runtime.
 - `Math.random()` is re-seeded from the frame number at the start of every frame. It returns
   the same values on every worker and every run. Each frame that calls it comes with a hint
   to use `random(seed)` instead, so a frame's output never depends on which frames the same
-  worker rendered before. The hint is shown once, and `--strict` ignores it.
+  worker rendered before. The hint is shown once, and `--strict` ignores it. A package that keeps
+  the function when it loads gets the same values.
 - Module-level mutable state is not shared between workers. The docs say so plainly; v0.1
   doesn't try to detect it.
 
@@ -170,7 +182,7 @@ my-video/
 
 There is no `package.json` and no `npm install`: the types come with the program. `oxmotion
 preview` writes them again if they differ, so they always belong to the version that renders.
-Only a project that imports npm packages (milestone 3) needs npm.
+Only a project that imports npm packages needs npm.
 
 ### 4.2 Registering compositions (`src/index.tsx`)
 
@@ -641,7 +653,9 @@ Unix, SIGTERM.
 | Unsupported CSS property or invalid value | A live warning in the preview. A render prints each unique warning once with a count; `--strict` turns it into an error. Warnings about the same property at the same place count as one, and the first one is shown |
 | Missing asset | Names the element and the path. A case mismatch (`logo.PNG` vs `logo.png`) is reported even on Windows, where it would work, because it breaks on Linux |
 | Font family not found | Names the family and the element, and lists the families that are available |
-| CommonJS or Node built-in import | Names the package or module and says v0.1 supports ESM only |
+| CommonJS, Node built-in or React import | Names the package or module and the file that imports it, and says what oxmotion supports |
+| Package that isn't installed | Names it, with the `npm install` command |
+| Import of a name that isn't exported | The place of the import and the code around it |
 | FFmpeg missing or too old | Checked before frame 0, with an install hint for the user's OS |
 | FFmpeg crashes | Its exit code and the last 20 lines of its stderr |
 | `--gpu` with no usable GPU | Error (exit code 2), not a silent fallback, because a hidden slowdown is worse than an error. A driver that draws on the processor doesn't count as a GPU. The preview falls back to the CPU and shows a banner |
@@ -911,7 +925,7 @@ Each milestone gets its own implementation plan. The first plan covers milestone
 | `egui`, `eframe`, `egui-wgpu` | 0.38.1 | egui-wgpu depends on wgpu ^30 |
 | `rquickjs` | 0.15.0 | `Runtime` is `Send` only with `parallel`; memory limit doesn't work with custom allocators |
 | `oxc` | 0.162.0 | automatic JSX runtime with `importSource`, source maps |
-| `oxc_resolver` | 11.25.0 | Node-style resolution for npm imports |
+| `oxc_resolver` | 11.25.1 | Node-style resolution for npm imports |
 | `taffy` | 0.17.0 | flexbox layout |
 | `parley` | 0.14.0 | text layout and shaping |
 | `color` | 0.3.3 | CSS colour parsing; vello and parley use it too |

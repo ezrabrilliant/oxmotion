@@ -101,6 +101,16 @@ Videos work the same way, and take a style like images do:
 
 They play their sound too, unless they are `muted`. After its end, a video keeps showing its last picture. A video can have any frame rate, WebM and MOV files can be transparent, and HDR videos, as phones record them, become normal ones. GIFs are videos as well.
 
+Packages from npm work if they are ES modules and don't need a browser, Node.js or React. D3 does, for example, so `npm install d3-scale @types/d3-scale` in the project's folder is all it takes for this:
+
+```tsx
+import { scaleLinear } from "d3-scale";
+
+const x = scaleLinear().domain([0, 40]).range([0, 1600]);
+```
+
+Each frame is drawn at once, so timers never end. Animation libraries work if they can jump to a time, such as GSAP with a paused timeline: `timeline.seek(frame / fps)`. If a package is CommonJS, which is the older format, oxmotion says so. Most of them can be converted: `npx esbuild svgpath --bundle --format=esm --outfile=src/svgpath.js`, and then `import svgpath from "./svgpath"`.
+
 The preview draws on the GPU if there is one. With `--gpu`, the other two commands do too: `oxmotion render Intro --gpu`. That can pay off for heavy frames with many blurs and shadows. Simple videos are as fast or faster without it, because there FFmpeg or your own code takes most of the time. `--gpu` needs a graphics card or a built-in GPU, with a driver for DirectX 12 or Vulkan on Windows, for Vulkan on Linux, or for Metal on macOS. Virtual machines, containers and servers often have none; there, leave `--gpu` out.
 
 `console.log` prints to the messages of the preview, and to the terminal when you render, with the frame and the line in your code: `[log] src/Intro.tsx:8:3: frame 12: 0.8`.
@@ -122,9 +132,9 @@ The preview draws on the GPU if there is one. With `--gpu`, the other two comman
 
 ## Planned for v0.1
 
-Today: `useCurrentFrame`, `interpolate`, `interpolateColors`, `spring`, `random`, `noise2D`, `measureText` and `fitText`; `<Sequence>`, `<Series>` and `<Loop>`; `<Fill>`, `<Box>`, `<Text>`, `<Img>`, `<Svg>`, `<Path>`, `<Audio>` and `<Video>`; flexbox, gradients, shadows, transforms, clip paths, blur and blend modes; the preview; and MP4 export on the CPU or the GPU.
+Today: `useCurrentFrame`, `interpolate`, `interpolateColors`, `spring`, `random`, `noise2D`, `measureText` and `fitText`; `<Sequence>`, `<Series>` and `<Loop>`; `<Fill>`, `<Box>`, `<Text>`, `<Img>`, `<Svg>`, `<Path>`, `<Audio>` and `<Video>`; flexbox, gradients, shadows, transforms, clip paths, blur and blend modes; packages from npm; the preview; and MP4 export on the CPU or the GPU.
 
-- Packages from npm
+What is left is the release itself.
 
 ## License
 

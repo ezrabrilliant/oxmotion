@@ -13,18 +13,24 @@ function generator(seed: number): () => number {
   };
 }
 
+// Module code that runs before the first frame gets a deterministic generator too.
+let next = generator(0);
+let onUse: (() => void) | null = null;
+
+/** Always the same function, because packages such as d3-random keep it when they load. */
+function random(): number {
+  if (onUse !== null) {
+    const callback = onUse;
+    onUse = null;
+    callback();
+  }
+  return next();
+}
+Math.random = random;
+
 /** @internal Seeds Math.random for `frame`. `onFirstUse` runs the first time this frame calls it. */
 export function installRandom(frame: number, onFirstUse: () => void): void {
-  const next = generator(frame);
-  let used = false;
-  Math.random = () => {
-    if (!used) {
-      used = true;
-      onFirstUse();
-    }
-    return next();
-  };
+  next = generator(frame);
+  onUse = onFirstUse;
+  Math.random = random;
 }
-
-// Module code that runs before the first frame gets a deterministic generator too.
-Math.random = generator(0);

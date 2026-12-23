@@ -18,6 +18,8 @@
       "oxmotion/jsx-dev-runtime": ["./.oxmotion/types/jsx-dev-runtime.d.ts"]
     },
     "types": [],
+    // The types of many npm packages expect a browser.
+    "skipLibCheck": true,
     "strict": true,
     "noEmit": true
   },

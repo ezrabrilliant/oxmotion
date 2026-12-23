@@ -7,7 +7,9 @@ use oxc::diagnostics::OxcDiagnostic;
 use oxc::parser::Parser;
 use oxc::semantic::SemanticBuilder;
 use oxc::span::SourceType;
+use oxc::syntax::module_record::{ExportImportName, ImportImportName};
 use oxc::transformer::{JsxOptions, JsxRuntime, TransformOptions, Transformer};
+use oxc::transformer_plugins::{ReplaceGlobalDefines, ReplaceGlobalDefinesConfig};
 use oxc_sourcemap::SourceMap;
 use oxmotion_core::SourceLocation;
 
@@ -18,6 +20,24 @@ use crate::JsError;
 pub struct Transformed {
     pub code: String,
     pub map: SourceMap<'static>,
+    /// The file is a CommonJS module, which works with `require` and `module.exports`. As an
+    /// ES module, it exports nothing.
+    pub is_commonjs: bool,
+}
+
+/// The names that a file uses to export and import if it is a CommonJS module.
+const COMMONJS_NAMES: [&str; 3] = ["module", "exports", "require"];
+
+/// Packages ask for this to leave out their checks. There is no `process`, so bundlers
+/// replace it, and oxmotion does the same.
+const NODE_ENV: &str = "process.env.NODE_ENV";
+
+pub(crate) const NO_SCRIPT: &str =
+    "only .ts, .tsx, .js, .jsx, .mjs and .json files can be imported";
+
+/// The language of a file, by its extension. `None` if it isn't JS or TS.
+pub(crate) fn source_type(module_id: &str) -> Option<SourceType> {
+    SourceType::from_path(module_id).ok()
 }
 
 /// Strips TypeScript and compiles JSX with the automatic runtime from `oxmotion`,
@@ -27,16 +47,17 @@ pub struct Transformed {
 /// the language, and it is the file name used in errors and stack traces.
 pub fn transform(module_id: &str, source: &str) -> Result<Transformed, JsError> {
     let path = Path::new(module_id);
-    let source_type = SourceType::from_path(path).map_err(|_| JsError::Import {
+    let source_type = source_type(module_id).ok_or_else(|| JsError::Import {
         specifier: module_id.to_string(),
         importer: module_id.to_string(),
-        reason: "only .ts, .tsx, .js, .jsx and .json files can be imported".to_string(),
+        reason: NO_SCRIPT.to_string(),
     })?;
     let allocator = Allocator::default();
     let parsed = Parser::new(&allocator, source, source_type).parse();
     if let Some(error) = first_error(&parsed.diagnostics) {
         return Err(syntax_error(module_id, source, error));
     }
+    let is_es_module = parsed.module_record.has_module_syntax;
     let mut program = parsed.program;
     let scoping = SemanticBuilder::new()
         // The transformer needs the values of enum members.
@@ -44,6 +65,21 @@ pub fn transform(module_id: &str, source: &str) -> Result<Transformed, JsError> 
         .build(&program)
         .semantic
         .into_scoping();
+    let is_commonjs = !is_es_module && {
+        let globals = scoping.root_unresolved_references();
+        COMMONJS_NAMES
+            .iter()
+            .any(|name| globals.contains_key(*name))
+    };
+    let scoping = if source.contains(NODE_ENV) {
+        let replacement = ReplaceGlobalDefinesConfig::new(&[(NODE_ENV, r#""production""#)])
+            .map_err(|errors| JsError::Internal(format!("{NODE_ENV}: {errors:?}")))?;
+        ReplaceGlobalDefines::new(&allocator, replacement)
+            .build(scoping, &mut program)
+            .scoping
+    } else {
+        scoping
+    };
     let options = TransformOptions {
         jsx: JsxOptions {
             runtime: JsxRuntime::Automatic,
@@ -70,6 +106,53 @@ pub fn transform(module_id: &str, source: &str) -> Result<Transformed, JsError> 
     Ok(Transformed {
         code: output.code,
         map: map.into_owned(),
+        is_commonjs,
+    })
+}
+
+/// Where a module imports or exports `name` from another one, which `is_from` recognizes by
+/// what stands in the import. The error says that it isn't there.
+pub(crate) fn missing_export(
+    module_id: &str,
+    source: &str,
+    name: &str,
+    is_from: impl Fn(&str) -> bool,
+) -> Option<JsError> {
+    let source_type = source_type(module_id)?;
+    let allocator = Allocator::default();
+    let record = Parser::new(&allocator, source, source_type)
+        .parse()
+        .module_record;
+    let imports = record.import_entries.iter().filter_map(|import| {
+        let (imported, span) = match &import.import_name {
+            ImportImportName::Name(name) => (name.name.as_str(), name.span),
+            ImportImportName::Default(span) => ("default", *span),
+            _ => return None,
+        };
+        (!import.is_type).then_some((&import.module_request, imported, span))
+    });
+    let exports = record.indirect_export_entries.iter().filter_map(|export| {
+        let ExportImportName::Name(name) = &export.import_name else {
+            return None;
+        };
+        let module = export.module_request.as_ref()?;
+        (!export.is_type).then_some((module, name.name.as_str(), name.span))
+    });
+    let (module, _, span) = imports
+        .chain(exports)
+        .find(|(module, imported, _)| *imported == name && is_from(&module.name))?;
+    let mut message = match name {
+        "default" => format!("\"{}\" has no default export", module.name),
+        _ => format!("\"{}\" has no export \"{name}\"", module.name),
+    };
+    if source_type.is_typescript() && name != "default" {
+        message += "; if it is a type, write `type` in front of it";
+    }
+    let location = location_at(module_id, source, span.start as usize);
+    Some(JsError::Syntax {
+        code_frame: code_frame(source, location.line, location.column),
+        message,
+        location,
     })
 }
 

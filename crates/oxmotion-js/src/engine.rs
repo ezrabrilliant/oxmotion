@@ -16,6 +16,7 @@ use rquickjs::{
 use serde::Deserialize;
 
 use crate::loader::{IMPORT_ERROR_KEY, ModuleRegistry, OxLoader, OxResolver, SharedRegistry};
+use crate::packages::is_package_file;
 use crate::resolve::project_module_id;
 use crate::stack::map_stack;
 use crate::text::{self, SharedMeasurer};
@@ -264,9 +265,10 @@ impl QuickJsEngine {
             import(&ctx, "oxmotion/internal/numbers.ts").map_err(fail)?;
             let native_module = import(&ctx, "oxmotion/internal/native.ts").map_err(fail)?;
             let install: Function = native_module.get("installNative")?;
-            let functions = native_functions(&ctx)?;
+            let functions = native_functions(&ctx, &registry)?;
             text::add_functions(&ctx, &functions, &text_measurer, &registry)?;
             install.call::<_, ()>((functions,))?;
+            import(&ctx, "oxmotion/internal/timers.ts").map_err(fail)?;
             let entry_module = import(&ctx, entry).map_err(fail)?;
             let root_value: Value = entry_module.get("default")?;
             if root_value.is_undefined() {
@@ -410,10 +412,19 @@ impl JsEngine for QuickJsEngine {
 }
 
 /// What native.ts needs from Rust, but for the functions of `text::add_functions`.
-fn native_functions<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
+fn native_functions<'js>(
+    ctx: &Ctx<'js>,
+    registry: &SharedRegistry,
+) -> rquickjs::Result<Object<'js>> {
     let functions = Object::new(ctx.clone())?;
     let parse_color = |text: String| Color::parse(&text).map(|c| vec![c.r, c.g, c.b, c.a]);
     functions.set("parseColor", Function::new(ctx.clone(), parse_color)?)?;
+    let registry = registry.clone();
+    let is_package = move |stack: String| {
+        let call = map_stack(&registry.borrow(), &stack).next();
+        call.is_some_and(|frame| is_package_file(&frame.location.file))
+    };
+    functions.set("isPackage", Function::new(ctx.clone(), is_package)?)?;
     Ok(functions)
 }
 
@@ -573,6 +584,9 @@ fn convert(
                     frame,
                     limit_bytes: options.memory_limit_bytes,
                 };
+            }
+            if let Some(error) = registry.borrow().missing_export(&message) {
+                return error;
             }
             let name = exception
                 .get::<_, Option<rquickjs::String>>("name")

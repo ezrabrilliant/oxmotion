@@ -1,2 +1,4 @@
 # Rendered videos and images
 /out/
+# Packages from npm
+node_modules/

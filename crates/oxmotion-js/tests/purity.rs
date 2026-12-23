@@ -65,6 +65,24 @@ export const Main = () => <Text>{seed}</Text>;
 }
 
 #[test]
+fn a_kept_math_random_is_seeded_from_the_frame_number_too() {
+    // d3-random and others keep the function when they load.
+    let main = r#"import { Text } from "oxmotion";
+const { random } = Math;
+export const Main = () => <Text>{random()}</Text>;
+"#;
+    let dir = project(&[("src/index.tsx", ENTRY), ("src/Main.tsx", main)]);
+    let mut first = load(dir.path()).unwrap();
+    let mut second = load(dir.path()).unwrap();
+    for frame in 0..5 {
+        first.render_frame("Main", frame).unwrap();
+    }
+    assert_eq!(random_text(&mut first, 7), random_text(&mut second, 7));
+    assert_ne!(random_text(&mut first, 7), random_text(&mut first, 8));
+    assert_eq!(first.render_frame("Main", 9).unwrap().warnings.len(), 1);
+}
+
+#[test]
 fn math_random_is_seeded_before_any_project_module_runs() {
     // stars.ts runs before anything imports "oxmotion", so it must not see QuickJS's
     // own generator, which is seeded from the OS.

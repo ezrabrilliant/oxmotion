@@ -10,6 +10,7 @@ repository.workspace = true
 [dependencies]
 oxmotion-core.workspace = true
 oxc.workspace = true
+oxc_resolver.workspace = true
 oxc_sourcemap.workspace = true
 rquickjs.workspace = true
 serde.workspace = true

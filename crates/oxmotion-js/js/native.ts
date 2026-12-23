@@ -10,6 +10,8 @@ export type Native = {
   fitText(text: string, style: string, width: number): string;
   /** Where in the project a function was called, given its JS stack: a `Location` as JSON, or null. */
   locate(stack: string): string;
+  /** Whether that place is in an npm package. */
+  isPackage(stack: string): boolean;
 };
 
 let functions: Native | null = null;

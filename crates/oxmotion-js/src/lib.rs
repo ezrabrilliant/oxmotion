@@ -7,6 +7,7 @@ mod declarations;
 mod engine;
 mod error;
 mod loader;
+mod packages;
 mod resolve;
 mod stack;
 mod text;

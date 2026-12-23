@@ -2,6 +2,8 @@ use std::path::{Component, Path, PathBuf};
 
 use crate::JsError;
 use crate::builtins;
+use crate::packages::{NODE_BUILTIN, Packages, is_package_file, package_name};
+use crate::transform::NO_SCRIPT;
 
 /// Built-in modules that user code may import.
 const PUBLIC_BUILTINS: [&str; 3] = [
@@ -10,76 +12,20 @@ const PUBLIC_BUILTINS: [&str; 3] = [
     "oxmotion/jsx-dev-runtime",
 ];
 
-/// The first path segment of every module in Node 24's `require("module").builtinModules`
-/// that works without the `node:` prefix (`fs/promises` is caught through `fs`). Modules
-/// that need the prefix, such as `node:sqlite`, are caught by the prefix check.
-const NODE_BUILTINS: [&str; 56] = [
-    "_http_agent",
-    "_http_client",
-    "_http_common",
-    "_http_incoming",
-    "_http_outgoing",
-    "_http_server",
-    "_stream_duplex",
-    "_stream_passthrough",
-    "_stream_readable",
-    "_stream_transform",
-    "_stream_wrap",
-    "_stream_writable",
-    "_tls_common",
-    "_tls_wrap",
-    "assert",
-    "async_hooks",
-    "buffer",
-    "child_process",
-    "cluster",
-    "console",
-    "constants",
-    "crypto",
-    "dgram",
-    "diagnostics_channel",
-    "dns",
-    "domain",
-    "events",
-    "fs",
-    "http",
-    "http2",
-    "https",
-    "inspector",
-    "module",
-    "net",
-    "os",
-    "path",
-    "perf_hooks",
-    "process",
-    "punycode",
-    "querystring",
-    "readline",
-    "repl",
-    "stream",
-    "string_decoder",
-    "sys",
-    "timers",
-    "tls",
-    "trace_events",
-    "tty",
-    "url",
-    "util",
-    "v8",
-    "vm",
-    "wasi",
-    "worker_threads",
-    "zlib",
-];
-
 const SCRIPT_EXTENSIONS: [&str; 4] = [".tsx", ".ts", ".jsx", ".js"];
 
 /// Turns an import specifier into a module id.
 ///
 /// Module ids are project-relative paths with `/` separators (`src/Intro.tsx`), or the
-/// names of built-in modules (`oxmotion`, `oxmotion/internal/expand.ts`). An empty
-/// `importer` means the import comes from Rust, which may name any module directly.
-pub(crate) fn resolve(root: &Path, importer: &str, specifier: &str) -> Result<String, JsError> {
+/// names of built-in modules (`oxmotion`, `oxmotion/internal/expand.ts`). `Packages` says
+/// what those of npm packages look like. An empty `importer` means the import comes from
+/// Rust, which may name any module directly.
+pub(crate) fn resolve(
+    root: &Path,
+    packages: &Packages,
+    importer: &str,
+    specifier: &str,
+) -> Result<String, JsError> {
     if importer.is_empty() {
         return Ok(specifier.to_string());
     }
@@ -104,31 +50,41 @@ pub(crate) fn resolve(root: &Path, importer: &str, specifier: &str) -> Result<St
     if PUBLIC_BUILTINS.contains(&specifier) {
         return Ok(specifier.to_string());
     }
-    if matches!(specifier, "." | "..")
+    let is_relative = matches!(specifier, "." | "..")
         || specifier.starts_with("./")
-        || specifier.starts_with("../")
-    {
+        || specifier.starts_with("../");
+    if is_relative && !is_package_file(importer) {
         return resolve_relative(root, importer, specifier).map_err(fail);
     }
-    let first_segment = specifier.split('/').next().unwrap_or(specifier);
-    if specifier.starts_with("node:") || NODE_BUILTINS.contains(&first_segment) {
-        return Err(fail(
-            "Node.js built-in modules aren't available in oxmotion".to_string(),
-        ));
+    if specifier.starts_with("node:") {
+        return Err(fail(NODE_BUILTIN.to_string()));
     }
     if specifier.starts_with(['/', '\\']) || specifier.contains(':') {
         return Err(fail(
-            "absolute paths aren't supported; use a relative import".to_string(),
+            "absolute paths and URLs aren't supported; use a relative import or an npm package"
+                .to_string(),
         ));
     }
     if specifier.contains('\\') {
         return Err(fail(BACKSLASH.to_string()));
     }
-    Err(fail(
-        "npm packages aren't supported yet; only relative imports and \"oxmotion\" work"
-            .to_string(),
-    ))
+    let package = package_name(specifier);
+    if package == "oxmotion" {
+        return Err(fail("oxmotion has no such module".to_string()));
+    }
+    if REACT.contains(&package) || package.starts_with("@remotion/") {
+        return Err(fail(NO_REACT.to_string()));
+    }
+    let id = packages.resolve(importer, specifier).map_err(fail)?;
+    if builtins::is_builtin(&id) {
+        return Err(fail(reserved(&id)));
+    }
+    Ok(id)
 }
+
+/// Packages that can't work, however they are installed.
+const REACT: [&str; 3] = ["react", "react-dom", "remotion"];
+const NO_REACT: &str = "oxmotion doesn't use React; components, hooks and types come from \"oxmotion\", and JSX works without an import";
 
 const OUTSIDE: &str = "the file is outside the project folder";
 const BACKSLASH: &str = "import paths must use `/` separators";
@@ -209,10 +165,15 @@ fn resolve_relative(root: &Path, importer: &str, specifier: &str) -> Result<Stri
         }
     }
     let base = parts.join("/");
-    let has_extension = [".tsx", ".ts", ".jsx", ".js", ".json"]
+    let has_extension = [".tsx", ".ts", ".mts", ".jsx", ".js", ".mjs", ".json"]
         .iter()
         .any(|ext| base.ends_with(ext));
-    let candidates: Vec<String> = if has_extension {
+    let candidates: Vec<String> = if let Some(name) = base.strip_suffix(".js") {
+        // TypeScript also lets a project name the files that a compiler would make.
+        [".js", ".ts", ".tsx"]
+            .map(|ext| format!("{name}{ext}"))
+            .to_vec()
+    } else if has_extension {
         vec![base.clone()]
     } else if base.is_empty() {
         // The project folder itself, e.g. `../` from `src/index.tsx`.
@@ -240,12 +201,19 @@ fn resolve_relative(root: &Path, importer: &str, specifier: &str) -> Result<Stri
             };
         }
     }
+    if project_path(root, &base).is_ok_and(|path| path.is_file()) {
+        return Err(NO_SCRIPT.to_string());
+    }
     Err(format!("file not found (tried {})", candidates.join(", ")))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn resolve(root: &Path, importer: &str, specifier: &str) -> Result<String, JsError> {
+        super::resolve(root, &Packages::new(root), importer, specifier)
+    }
 
     fn project(files: &[&str]) -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();
@@ -422,11 +390,11 @@ mod tests {
         );
         assert_eq!(
             reason(resolve(root, "src/a.tsx", "d3-scale").unwrap_err()),
-            "npm packages aren't supported yet; only relative imports and \"oxmotion\" work"
+            "the package d3-scale isn't installed; run `npm install d3-scale` in the project's folder"
         );
         assert_eq!(
             reason(resolve(root, "src/a.tsx", "C:/x.ts").unwrap_err()),
-            "absolute paths aren't supported; use a relative import"
+            "absolute paths and URLs aren't supported; use a relative import or an npm package"
         );
     }
 
