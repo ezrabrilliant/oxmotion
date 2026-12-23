@@ -20,14 +20,16 @@ use vello_common::pixmap::Pixmap;
 use vello_common::render_state::RenderState;
 use vello_gpu::Scene;
 
-/// The pictures of one frame.
+/// The pictures of one frame, which become textures.
 #[derive(Default)]
 pub(crate) struct Pictures(Vec<Arc<Pixmap>>);
 
 impl Pictures {
-    fn add(&mut self, picture: Arc<Pixmap>) -> TextureId {
+    pub fn add(&mut self, picture: Arc<Pixmap>) -> ImageSource {
+        let transparent = picture.may_have_transparency();
         self.0.push(picture);
-        TextureId(self.0.len() as u64 - 1)
+        let id = TextureId(self.0.len() as u64 - 1);
+        ImageSource::external_texture(id, TextureRegion::Full, transparent)
     }
 
     pub fn iter(&self) -> impl Iterator<Item = (TextureId, &Pixmap)> {
@@ -159,9 +161,7 @@ impl GlyphRenderer for Sink<'_> {
 
     fn set_paint_image(&mut self, mut image: Image) {
         if let ImageSource::Pixmap(picture) = image.image {
-            let transparent = picture.may_have_transparency();
-            let id = self.pictures.add(picture);
-            image.image = ImageSource::external_texture(id, TextureRegion::Full, transparent);
+            image.image = self.pictures.add(picture);
         }
         self.scene.set_paint(image);
     }

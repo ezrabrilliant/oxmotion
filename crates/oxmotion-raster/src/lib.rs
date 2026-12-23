@@ -5,6 +5,7 @@ mod convert;
 mod cpu;
 mod gpu;
 mod painter;
+mod shadow;
 #[cfg(test)]
 mod tests;
 

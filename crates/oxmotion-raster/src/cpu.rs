@@ -3,6 +3,7 @@ use vello_cpu::{PixmapMut, RenderContext, RenderSettings, Resources};
 
 use crate::canvas::CpuCanvas;
 use crate::painter::paint;
+use crate::shadow::is_soft;
 use crate::{RasterError, Rasterizer, frame_size};
 
 /// The widest bitmap vello_cpu 0.5 can draw. It could be a little higher than wide.
@@ -18,8 +19,8 @@ pub struct CpuRasterizer {
 
 impl CpuRasterizer {
     /// `threads` extra threads share the work of one frame; 0 draws on the calling
-    /// thread. Frames with blurs or blurred shadows always use the calling thread only,
-    /// because vello_cpu 0.5 can't filter on several.
+    /// thread. Frames with blurs or with slightly blurred shadows always use the calling
+    /// thread only, because vello_cpu 0.5 can't filter on several.
     pub fn new(threads: u16) -> Self {
         CpuRasterizer {
             threads,
@@ -73,7 +74,9 @@ impl Rasterizer for CpuRasterizer {
 fn needs_filter(item: &DisplayItem) -> bool {
     match item {
         DisplayItem::Push { layer, .. } => matches!(layer, Layer::Filter(_)),
-        DisplayItem::Shadow { std_dev, .. } => *std_dev > 0.0,
+        DisplayItem::Shadow {
+            std_dev, transform, ..
+        } => *std_dev > 0.0 && !is_soft(*std_dev, transform),
         _ => false,
     }
 }

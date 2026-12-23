@@ -1,14 +1,17 @@
 use glifo::{FontEmbolden, Glyph, GlyphSkipReason};
 use oxmotion_core::{
-    DisplayItem, DisplayList, Filter, GlyphRun, Layer, Paint, RoundedRect, Shape, Transform,
+    Color, DisplayItem, DisplayList, Filter, GlyphRun, Layer, Paint, RoundedRect, Shape, Transform,
 };
-use vello_common::kurbo::{Affine, Diagonal2, Shape as _, Size};
+use vello_common::kurbo::{Affine, BezPath, Diagonal2, Rect, Shape as _, Size};
+use vello_common::paint::{Image, ImageSource};
+use vello_common::peniko::{ImageQuality, ImageSampler};
 
 use crate::RasterError;
 use crate::canvas::Canvas;
 use crate::convert::{
     affine, blend, color, filter, font, gradient, outline, rect, rounded, without,
 };
+use crate::shadow::{REACH, SoftShadow, is_soft};
 
 /// Limits the area of vello's bitmap for a filter to that of the bitmap around it, with
 /// this many pixels added to both the width and the height.
@@ -20,10 +23,10 @@ use crate::convert::{
 /// It is the area that counts, because a shadow can be far away from what casts it: a
 /// filter that adds little on one axis may add more on the other.
 ///
-/// In a frame of 1920x1080, a release build then takes up to 0.7 seconds for a blur or
-/// shadow that is zoomed in. The slowest filter is a far shadow that is only blurred by a
-/// pixel or two, with 1.2 seconds. These times are for a single filter; those of nested
-/// filters add up.
+/// In a frame of 1920x1080, a release build then takes up to 0.7 seconds for a blur or drop
+/// shadow that is zoomed in. The slowest filter is a far drop shadow that is only blurred by
+/// a pixel or two, with 1.2 seconds. These times are for a single filter; those of nested
+/// filters add up. Box shadows rarely need a filter: see `SoftShadow`.
 const MAX_FILTER_REACH: f64 = 3600.0;
 
 /// Draws a list on an empty canvas. `max_side` is the widest or highest bitmap that vello
@@ -33,11 +36,14 @@ pub(crate) fn paint<C: Canvas>(
     canvas: &mut C,
     max_side: f64,
 ) -> Result<(), RasterError> {
+    let size = Size::new(list.width.into(), list.height.into());
     let mut painter = Painter {
         canvas,
         open: Vec::new(),
         clips: Vec::new(),
-        size: Size::new(list.width.into(), list.height.into()),
+        shadows: Vec::new(),
+        frame: size,
+        size,
         max_side,
     };
     for item in &list.items {
@@ -81,6 +87,9 @@ struct Painter<'a, 'list, C> {
     open: Vec<Open<'list>>,
     /// The clip paths in effect, outermost first.
     clips: Vec<Clip<'list>>,
+    /// The pictures of the shadows so far. Elements that look the same share one.
+    shadows: Vec<(SoftShadow, Color, ImageSource)>,
+    frame: Size,
     /// The size of the bitmap vello draws into: the frame's, or that of the open filter.
     size: Size,
     max_side: f64,
@@ -106,8 +115,7 @@ impl<'list, C: Canvas> Painter<'_, 'list, C> {
                 transform,
             } => {
                 self.canvas.set_transform(affine(transform));
-                self.canvas.set_paint(color(*c));
-                self.shadow(shape, *std_dev, cutout, transform);
+                self.shadow(shape, *std_dev, *c, cutout, transform);
             }
             DisplayItem::Glyphs { run, transform } => self.glyphs(run, transform)?,
             DisplayItem::Push { layer, transform } => self.push(layer, transform),
@@ -132,22 +140,35 @@ impl<'list, C: Canvas> Painter<'_, 'list, C> {
         self.canvas.reset_paint_transform();
     }
 
-    /// Draws a blurred shape with the current paint, except inside `cutout`.
+    /// Draws a blurred shape, except inside `cutout`.
     ///
-    /// vello can also draw a blurred rounded rectangle directly, without a filter. That
-    /// isn't faster, and its falloff differs visibly from the Gaussian CSS asks for.
+    /// vello can also draw a blurred rounded rectangle directly. That isn't faster than a
+    /// filter, and its falloff differs visibly from the Gaussian CSS asks for.
     fn shadow(
         &mut self,
         shape: &RoundedRect,
         std_dev: f32,
+        c: Color,
         cutout: &RoundedRect,
         transform: &Transform,
     ) {
-        // A Gaussian is close to 0 after 3 standard deviations.
-        let reach = f64::from(std_dev.max(0.0)) * 3.0 + 1.0;
+        let reach = f64::from(std_dev.max(0.0)) * REACH + 1.0;
         let area = rect(shape).inflate(reach, reach);
         let outside = without(area.union(rect(cutout)).to_path(0.1), cutout);
+        if is_soft(std_dev, transform) {
+            let visible = self.visible(transform);
+            let shadow = SoftShadow::new(shape, std_dev, visible, self.max_side);
+            let Some((shadow, corner)) = shadow else {
+                return;
+            };
+            if shadow.pixels() <= C::MAX_SHADOW_PIXELS {
+                let place = Affine::translate(corner) * shadow.transform();
+                self.soft_shadow(shadow, c, place, &outside);
+                return;
+            }
+        }
         let path = rounded(shape);
+        self.canvas.set_paint(color(c));
         if std_dev > 0.0 {
             let clips = self.clips_to_layers();
             self.canvas.set_transform(affine(transform));
@@ -162,6 +183,37 @@ impl<'list, C: Canvas> Painter<'_, 'list, C> {
             self.canvas.fill_path(&path);
             self.canvas.pop_clip();
         }
+    }
+
+    /// Fills `path` with the picture of a shadow. `place` is the picture's own transform.
+    fn soft_shadow(&mut self, shadow: SoftShadow, c: Color, place: Affine, path: &BezPath) {
+        let made = self
+            .shadows
+            .iter()
+            .find(|(s, of, _)| *s == shadow && *of == c);
+        let image = if let Some((.., image)) = made {
+            image.clone()
+        } else {
+            let image = self.canvas.add_picture(shadow.picture(c));
+            self.shadows.push((shadow, c, image.clone()));
+            image
+        };
+        let sampler = ImageSampler {
+            quality: ImageQuality::Medium,
+            ..ImageSampler::default()
+        };
+        self.canvas.set_paint(Image { image, sampler });
+        self.canvas.set_paint_transform(place);
+        self.canvas.fill_path(path);
+        self.canvas.reset_paint_transform();
+    }
+
+    /// The part of an element with this transform that can be seen, in its coordinates.
+    fn visible(&self, transform: &Transform) -> Rect {
+        // Filters also see what is outside of the frame. It doesn't matter on which side.
+        let around = self.size - self.frame + Size::new(2.0, 2.0);
+        let frame = self.frame.to_rect().inflate(around.width, around.height);
+        affine(transform).inverse().transform_rect_bbox(frame)
     }
 
     fn glyphs(&mut self, run: &GlyphRun, transform: &Transform) -> Result<(), RasterError> {

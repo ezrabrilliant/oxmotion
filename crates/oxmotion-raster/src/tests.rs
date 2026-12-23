@@ -9,6 +9,8 @@ use oxmotion_core::{
 };
 use vello_common::pixmap::Pixmap;
 
+use crate::convert::affine;
+use crate::shadow::tests::exact;
 use crate::{CpuRasterizer, Driver, Gpu, GpuRasterizer, RasterError, Rasterizer, frame_size};
 
 const RED: Color = Color::rgba(255, 0, 0, 255);
@@ -449,8 +451,9 @@ fn extreme_shadows_do_not_panic() {
         DisplayItem::Pop,
     ]);
     assert_eq!(frame.pixel(5, 5), [255, 0, 0, 255]);
-    // 10.5 of 30 pixels before the edge of the first shadow: 64% of a Gaussian.
-    assert!((150..180).contains(&frame.pixel(39, 39)[3]));
+    // The first shadow is 90% there in one direction, between two edges that are 50 of 30 away.
+    // In the other one it is 64%, 10.5 of 30 before an edge.
+    assert_close(frame.pixel(39, 39), [0, 0, 0, 147]);
 }
 
 #[test]
@@ -740,6 +743,105 @@ fn a_blur_stays_inside_the_clips_around_it() {
     assert!(frame.pixel(20, 22)[1] > 20);
     assert_eq!(frame.pixel(9, 35), [255, 0, 0, 255]);
     assert!(frame.pixel(20, 28)[0] < 10, "{:?}", frame.pixel(20, 28));
+}
+
+#[test]
+fn shadows_are_exact_wherever_they_are() {
+    let shape = round(sharp(0.0, 0.0, 60.0, 40.0), [12.0; 4]);
+    // The deviation, and where the shape is: its angle and its corner. The last ones reach out
+    // of the frame, so only a part of their picture is made.
+    let shadows = [
+        (2.0, 0.0, (20.0, 30.0)),
+        (3.0, 30.0, (50.0, 30.0)),
+        (12.0, 0.0, (30.5, 40.25)),
+        (12.0, 77.0, (60.0, 20.0)),
+        (30.0, 0.0, (-45.0, 60.0)),
+        (30.0, 45.0, (100.0, 90.0)),
+    ];
+    for (std_dev, angle, (x, y)) in shadows {
+        let (sin, cos) = f64::to_radians(angle).sin_cos();
+        let transform = Transform([cos, sin, -sin, cos, x, y]);
+        let frame = render(&DisplayList {
+            width: 120,
+            height: 120,
+            items: vec![DisplayItem::Shadow {
+                shape,
+                std_dev,
+                color: BLUE,
+                cutout: sharp(0.0, 0.0, 0.0, 0.0),
+                transform,
+            }],
+        });
+        let back = affine(&transform).inverse();
+        for at in (0..120 * 120).step_by(97) {
+            let (x, y) = (at % 120, at / 120);
+            let center = back * vello_common::kurbo::Point::new(x as f64 + 0.5, y as f64 + 0.5);
+            let exact = exact(&shape, std_dev.into(), center) * 255.0;
+            let drawn = f64::from(frame.pixel(x, y)[3]);
+            assert!(
+                (drawn - exact).abs() <= 2.5,
+                "{drawn} instead of {exact:.2} at ({x}, {y}), with {std_dev} and {angle}°"
+            );
+        }
+    }
+}
+
+#[test]
+fn equal_shadows_can_be_in_different_places() {
+    // The first one is partly outside of the frame, so its picture isn't good for the others.
+    let shadow = |x: f64| DisplayItem::Shadow {
+        shape: sharp(0.0, 0.0, 20.0, 20.0),
+        std_dev: 4.0,
+        color: BLUE,
+        cutout: sharp(0.0, 0.0, 0.0, 0.0),
+        transform: Transform::translate(x, 30.0),
+    };
+    let draw = |items| {
+        render(&DisplayList {
+            width: 200,
+            height: 80,
+            items,
+        })
+    };
+    let places = [-15.0, 60.0, 140.0];
+    let together = draw(places.map(shadow).to_vec());
+    for (x, place) in [(0..30, -15.0), (30..110, 60.0), (110..200, 140.0)] {
+        let alone = draw(vec![shadow(place)]);
+        for (x, y) in x.flat_map(|x| (0..80).map(move |y| (x, y))) {
+            assert_eq!(together.pixel(x, y), alone.pixel(x, y), "({x}, {y})");
+        }
+    }
+}
+
+#[test]
+fn shadows_with_a_wide_blur_can_be_drawn_on_several_threads() {
+    // vello panics if it has to use a filter then.
+    let shape = sharp(10.0, 10.0, 20.0, 20.0);
+    for std_dev in [1.0, 5.0] {
+        let list = list(vec![shadow(shape, std_dev)]);
+        let expected = CpuRasterizer::new(0).render(&list).unwrap();
+        assert!(CpuRasterizer::new(3).render(&list).unwrap() == expected);
+    }
+}
+
+#[test]
+fn a_shadow_inside_a_filter_reaches_into_the_frame() {
+    // The shadow is outside of the frame. The blur around it brings some of it back.
+    let shape = sharp(-30.0, 10.0, 20.0, 20.0);
+    let frame = render(&list(vec![
+        push(Layer::Filter(Filter::Blur { std_dev: 6.0 })),
+        shadow(shape, 3.0),
+        DisplayItem::Pop,
+    ]));
+    // Both blurs together have a deviation of √(6² + 3²).
+    let deviation = 45_f64.sqrt();
+    let exact = exact(
+        &shape,
+        deviation,
+        vello_common::kurbo::Point::new(0.5, 20.5),
+    ) * 255.0;
+    let drawn = f64::from(frame.pixel(0, 20)[3]);
+    assert!((drawn - exact).abs() <= 2.0, "{drawn} instead of {exact}");
 }
 
 #[test]

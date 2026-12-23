@@ -312,14 +312,19 @@ Remotion's source code, which isn't OSI-licensed.
   - **CPU: `vello_cpu` 0.5.** During export, each worker draws its frame single-threaded,
     because parallelism comes from rendering many frames at once. `oxmotion still` and the
     CPU preview fallback enable vello_cpu's `multithreading` feature so one frame uses every
-    core. vello_cpu 0.5 can't filter on several threads, so frames with a blur or a blurred
-    shadow use one.
+    core. vello_cpu 0.5 can't filter on several threads, so frames that need a filter use one.
   - **GPU: `vello_gpu` 0.5** on native wgpu 30: DirectX 12 or Vulkan on Windows, Metal on
     macOS, Vulkan on Linux. **The `webgl` feature stays off.** It can't draw glyphs that are
     pictures, as in Apple's emoji font, so oxmotion turns each one into a texture.
 - One painter turns display lists into vello's calls. It is written against a small `Canvas`
   trait, which both backends implement, so they can't drift apart.
 - Layers that vello provides: clip, blend modes, opacity, Gaussian blur, drop shadow.
+- **Box shadows:** if the blur is at least 2 pixels wide (its standard deviation in the
+  frame), oxmotion calculates a small picture of the blurred shape and stretches it over the
+  shadow's area. A blurred shape has no fine detail, so 4 pixels for each standard deviation
+  are enough. That is up to 8 times as fast as vello's blur filter, and at most 2.5/255 off
+  the exact Gaussian. Other shadows use the filter, and on the GPU also those whose picture
+  would have more than 200,000 pixels.
 - Post-v0.1, implemented by oxmotion itself in this crate: mask layers and colour filters
   (`brightness`, `grayscale`, `hue-rotate`, …).
 - Output is premultiplied RGBA8. Before encoding to H.264, frames are composited over opaque

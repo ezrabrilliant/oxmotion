@@ -1,8 +1,11 @@
+use std::sync::Arc;
+
 use glifo::{GlyphPrepCache, GlyphRunBackend, GlyphRunBuilder};
 use vello_common::filter_effects::Filter;
 use vello_common::kurbo::{Affine, BezPath};
-use vello_common::paint::PaintType;
+use vello_common::paint::{ImageSource, PaintType};
 use vello_common::peniko::{BlendMode, FontData};
+use vello_common::pixmap::Pixmap;
 use vello_cpu::{CpuGlyphRunBackend, RenderContext, Resources};
 use vello_gpu::Scene;
 
@@ -15,6 +18,11 @@ pub(crate) trait Canvas {
     where
         Self: 'a;
 
+    /// The most pixels that a picture of a shadow can have before a blur filter is faster.
+    const MAX_SHADOW_PIXELS: usize;
+
+    /// Makes a premultiplied picture ready to paint with.
+    fn add_picture(&mut self, picture: Pixmap) -> ImageSource;
     fn set_transform(&mut self, transform: Affine);
     fn set_paint(&mut self, paint: impl Into<PaintType>);
     fn set_paint_transform(&mut self, transform: Affine);
@@ -98,7 +106,13 @@ impl Canvas for CpuCanvas<'_> {
     where
         Self: 'a;
 
+    const MAX_SHADOW_PIXELS: usize = usize::MAX;
+
     same_for_every_backend!();
+
+    fn add_picture(&mut self, picture: Pixmap) -> ImageSource {
+        ImageSource::Pixmap(Arc::new(picture))
+    }
 
     fn glyph_run(
         &mut self,
@@ -122,7 +136,15 @@ impl Canvas for GpuCanvas<'_> {
     where
         Self: 'a;
 
+    /// Measured on an RTX 4070 SUPER. The processor makes the picture, and it has to be copied
+    /// to the GPU.
+    const MAX_SHADOW_PIXELS: usize = 200_000;
+
     same_for_every_backend!();
+
+    fn add_picture(&mut self, picture: Pixmap) -> ImageSource {
+        self.pictures.add(Arc::new(picture))
+    }
 
     fn glyph_run(
         &mut self,
