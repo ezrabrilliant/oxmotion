@@ -248,13 +248,14 @@ impl QuickJsEngine {
         budget.arm(options.time_budget);
         let loaded = context.with(|ctx| -> Result<_, JsError> {
             let fail = |caught| convert(&registry, &budget, &options, caught, None, None);
-            // The first two change globals, so they run before any project module. The entry's
+            // The first ones change globals, so they run before any project module. The entry's
             // own imports may run modules that never import "oxmotion".
             let console_module = import(&ctx, "oxmotion/internal/console.ts").map_err(fail)?;
             let install: Function = console_module.get("installConsole")?;
             let print = print_function(&registry, &options.console, &current_frame);
             install.call::<_, ()>((Function::new(ctx.clone(), print)?,))?;
             import(&ctx, "oxmotion/internal/random.ts").map_err(fail)?;
+            import(&ctx, "oxmotion/internal/numbers.ts").map_err(fail)?;
             let native_module = import(&ctx, "oxmotion/internal/native.ts").map_err(fail)?;
             let install: Function = native_module.get("installNative")?;
             install.call::<_, ()>((native_functions(&ctx)?,))?;

@@ -39,6 +39,10 @@ const BUILTINS: &[(&str, &str)] = &[
     ("oxmotion/internal/noise.ts", include_str!("../js/noise.ts")),
     ("oxmotion/internal/fonts.ts", include_str!("../js/fonts.ts")),
     (
+        "oxmotion/internal/numbers.ts",
+        include_str!("../js/numbers.ts"),
+    ),
+    (
         "oxmotion/internal/random.ts",
         include_str!("../js/random.ts"),
     ),

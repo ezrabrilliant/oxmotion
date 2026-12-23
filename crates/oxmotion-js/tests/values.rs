@@ -1,4 +1,4 @@
-//! `random`, `noise2D` and `interpolateColors`.
+//! `random`, `noise2D`, `interpolateColors` and `toLocaleString`.
 
 mod common;
 
@@ -174,5 +174,70 @@ fn wrong_arguments_are_errors() {
     ] {
         let error = evaluate(expression).unwrap_err().to_string();
         assert!(error.contains(expected), "{expression}\n{error}");
+    }
+}
+
+#[test]
+fn numbers_have_separators() {
+    // What Chrome and Node.js return.
+    let cases = [
+        ("(1234567.891).toLocaleString()", "1,234,567.891"),
+        (r#"(1234567.891).toLocaleString("en-US")"#, "1,234,567.891"),
+        ("(999).toLocaleString()", "999"),
+        ("(-1000).toLocaleString()", "-1,000"),
+        ("(0.0004).toLocaleString()", "0"),
+        ("(-0.0004).toLocaleString()", "-0"),
+        ("(1e21).toLocaleString()", "1,000,000,000,000,000,000,000"),
+        (
+            "(2 ** 80).toLocaleString()",
+            "1,208,925,819,614,629,200,000,000",
+        ),
+        (
+            r#"(1.005).toLocaleString("en-US", { maximumFractionDigits: 2 })"#,
+            "1.01",
+        ),
+        ("(-Infinity).toLocaleString()", "-∞"),
+        ("NaN.toLocaleString()", "NaN"),
+        (
+            "(1234.5).toLocaleString(undefined, { minimumFractionDigits: 2 })",
+            "1,234.50",
+        ),
+        (
+            r#"(1234.56).toLocaleString("en-US", { maximumFractionDigits: 0 })"#,
+            "1,235",
+        ),
+        (
+            r#"(1234.5).toLocaleString("en-US", { useGrouping: false, minimumFractionDigits: 4 })"#,
+            "1234.5000",
+        ),
+    ];
+    for (expression, expected) in cases {
+        assert_eq!(evaluate(expression).unwrap(), expected, "{expression}");
+    }
+}
+
+#[test]
+fn number_formats_that_do_not_exist_are_errors() {
+    let cases = [
+        (
+            r#"(1).toLocaleString("de-DE")"#,
+            r#"only formats numbers like "en-US", such as 1,234.5 (got "de-DE")"#,
+        ),
+        (
+            r#"(1).toLocaleString("en-US", { style: "percent" })"#,
+            "doesn't support the option style",
+        ),
+        (
+            r#"(1).toLocaleString("en-US", { maximumFractionDigits: -1 })"#,
+            "maximumFractionDigits must be a whole number from 0 to 100, got -1",
+        ),
+        (
+            r#"(1).toLocaleString("en-US", { minimumFractionDigits: 3, maximumFractionDigits: 1 })"#,
+            "minimumFractionDigits must not be larger",
+        ),
+    ];
+    for (expression, message) in cases {
+        let error = evaluate(expression).unwrap_err().to_string();
+        assert!(error.contains(message), "{error}");
     }
 }
