@@ -37,13 +37,13 @@ jobs:
       - run: cargo xtask types
 
   # Each crate as crates.io would get it: a file that is missing from a package is only
-  # noticed there.
+  # noticed there. Without a cache, because cargo would check the packages of an earlier run
+  # with the same version again.
   package:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - run: rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
       - run: sudo apt-get update && sudo apt-get install --yes libasound2-dev
       - run: cargo package --workspace --locked
 

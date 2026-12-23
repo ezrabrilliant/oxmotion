@@ -68,7 +68,7 @@ Three rules matter more than the others:
 
 1. In `Cargo.toml`, change `version` in `[workspace.package]`, and in the line of each `oxmotion-…` crate. `cargo check` then updates `Cargo.lock`.
 2. Run all of the tests above, and `cargo xtask test-gpu` on a computer with a graphics card, because CI has none.
-3. `cargo package --workspace --locked` builds every crate the way crates.io will get it.
+3. `cargo package --workspace --locked` builds every crate the way crates.io will get it. CI does this too. If you run it twice for one version, delete `oxmotion*` in `~/.cargo/registry/src/*/` and the folder `target` before the second time: cargo would use the crates of the first time again.
 4. Merge into `main`, and wait for CI.
 5. `cargo publish --workspace --locked`. A version can't be changed or deleted afterwards.
 6. Tag the commit as `v` and the version, and write the release notes on GitHub.
