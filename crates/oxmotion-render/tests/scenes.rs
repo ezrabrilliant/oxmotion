@@ -2,16 +2,27 @@
 //! element tree and the display list as text, and the pixels as a PNG.
 //!
 //! `cargo xtask bless` accepts the current output as the new snapshots.
+//!
+//! With `OXMOTION_GPU` set to `hardware` or `software`, the frames are also drawn on the GPU
+//! and compared with what the CPU draws: `cargo xtask test-gpu`.
+
+mod common;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
+use common::gpu;
 use oxmotion_core::FrameBuffer;
-use oxmotion_render::{FrameRenderer, RenderOptions, encode_png, on_render_thread};
+use oxmotion_render::{FrameRenderer, Gpu, RenderOptions, encode_png, on_render_thread};
 
 /// How far a colour channel may be from the snapshot. The snapshots come from x86-64;
 /// other processors use other SIMD instructions, which may round differently.
 const TOLERANCE: u8 = if cfg!(target_arch = "x86_64") { 0 } else { 1 };
+
+/// How far most channels of a frame from the GPU may be from the CPU's. One pixel in 200 may
+/// differ up to `GPU_MAX`: blurs and shadows do.
+const GPU_TOLERANCE: u8 = 2;
+const GPU_MAX: u8 = 4;
 
 fn tests_folder() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests")
@@ -53,7 +64,7 @@ fn blessing() -> bool {
 fn snapshots_match_the_frames_of_the_scenes() {
     let mut expected = BTreeSet::new();
     for &name in SCENES {
-        let frames = on_render_thread(|| load(name).1);
+        let frames = on_render_thread(|| load(name, None).1);
         for frame in frames {
             expected.insert(format!("{name}-{frame}.png"));
             expected.insert(format!("{name}-{frame}.snap"));
@@ -79,9 +90,10 @@ fn snapshots_match_the_frames_of_the_scenes() {
 }
 
 /// Loads a scene, and the frames it wants compared.
-fn load(name: &str) -> (FrameRenderer, Vec<u32>) {
+fn load(name: &str, gpu: Option<Gpu>) -> (FrameRenderer, Vec<u32>) {
     let options = RenderOptions {
         system_fonts: false,
+        gpu,
         ..RenderOptions::default()
     };
     let entry = format!("scenes/{name}.tsx");
@@ -96,7 +108,8 @@ fn load(name: &str) -> (FrameRenderer, Vec<u32>) {
 }
 
 fn check(name: &str) {
-    let (mut renderer, frames) = load(name);
+    let (mut renderer, frames) = load(name, None);
+    let mut on_gpu = gpu().map(|gpu| load(name, Some(gpu)).0);
     // The pixels of every frame come first: a text snapshot that differs panics, and the
     // images of what was drawn must be written by then.
     let mut problems = Vec::new();
@@ -108,6 +121,10 @@ fn check(name: &str) {
         let snapshot = format!("{name}-{frame}");
         let pixels = renderer.render("Scene", frame, &mut Vec::new()).unwrap();
         problems.extend(compare(&snapshot, &pixels));
+        if let Some(renderer) = &mut on_gpu {
+            let drawn = renderer.render("Scene", frame, &mut Vec::new()).unwrap();
+            problems.extend(compare_gpu(&format!("{snapshot}.gpu"), &drawn, &pixels));
+        }
         texts.push((snapshot, text, warnings));
     }
     if !problems.is_empty() {
@@ -134,51 +151,83 @@ fn compare(name: &str, actual: &FrameBuffer) -> Option<String> {
         std::fs::write(&expected_path, &file).unwrap();
         return None;
     }
-    // Next to cargo's own output, wherever that is.
-    let results = Path::new(env!("CARGO_TARGET_TMPDIR")).with_file_name("snapshots");
-    std::fs::create_dir_all(&results).unwrap();
-    let actual_path = results.join(format!("{name}.actual.png"));
-    let diff_path = results.join(format!("{name}.diff.png"));
-
     let actual = decode(&file);
     let Ok(expected) = std::fs::read(&expected_path) else {
-        std::fs::write(&actual_path, &file).unwrap();
         return Some(format!(
             "{name}: there is no snapshot yet; the output is {}",
-            actual_path.display()
+            write_result(&format!("{name}.actual"), &actual).display()
         ));
     };
     let expected = decode(&expected);
     if (expected.width, expected.height) != (actual.width, actual.height) {
-        std::fs::write(&actual_path, &file).unwrap();
+        write_result(&format!("{name}.actual"), &actual);
         return Some(format!("{name}: the size changed to {actual:?}"));
     }
-    let mut diff = actual.clone();
-    let mut different = 0;
-    let mut largest = 0;
-    let pairs = actual.pixels.chunks(4).zip(expected.pixels.chunks(4));
-    for (output, (a, e)) in diff.pixels.chunks_mut(4).zip(pairs) {
-        let distance = a.iter().zip(e).map(|(a, e)| a.abs_diff(*e)).max().unwrap();
-        largest = largest.max(distance);
-        if distance > TOLERANCE {
-            different += 1;
-            output.copy_from_slice(&[255, 0, 255, 255]);
-        } else {
-            // Faded, so the magenta stands out.
-            for (output, a) in output.iter_mut().zip(&a[..3]) {
-                *output = 192 + a / 4;
+    let difference = Difference::new(&actual, &expected, TOLERANCE);
+    (difference.pixels > 0).then(|| difference.report(name, &actual))
+}
+
+/// Compares a frame from the GPU with the CPU's. Returns what is wrong, if anything.
+fn compare_gpu(name: &str, actual: &FrameBuffer, expected: &FrameBuffer) -> Option<String> {
+    let difference = Difference::new(actual, expected, GPU_TOLERANCE);
+    let allowed = expected.pixels.len() / 4 / 200;
+    let wrong = difference.largest > GPU_MAX || difference.pixels > allowed;
+    wrong.then(|| difference.report(name, actual))
+}
+
+/// How two frames of the same size differ.
+struct Difference {
+    /// How many pixels differ by more than the tolerance.
+    pixels: usize,
+    /// The largest difference of a channel.
+    largest: u8,
+    /// The actual frame, faded, with those pixels in magenta.
+    image: FrameBuffer,
+}
+
+impl Difference {
+    fn new(actual: &FrameBuffer, expected: &FrameBuffer, tolerance: u8) -> Self {
+        let mut difference = Difference {
+            pixels: 0,
+            largest: 0,
+            image: actual.clone(),
+        };
+        let pairs = actual.pixels.chunks(4).zip(expected.pixels.chunks(4));
+        for (output, (a, e)) in difference.image.pixels.chunks_mut(4).zip(pairs) {
+            let distance = a.iter().zip(e).map(|(a, e)| a.abs_diff(*e)).max().unwrap();
+            difference.largest = difference.largest.max(distance);
+            if distance > tolerance {
+                difference.pixels += 1;
+                output.copy_from_slice(&[255, 0, 255, 255]);
+            } else {
+                // Faded, so the magenta stands out.
+                for (output, a) in output.iter_mut().zip(&a[..3]) {
+                    *output = 192 + a / 4;
+                }
             }
         }
+        difference
     }
-    if different == 0 {
-        return None;
+
+    /// Writes what was drawn and where it differs, and says where that is.
+    fn report(&self, name: &str, actual: &FrameBuffer) -> String {
+        write_result(&format!("{name}.actual"), actual);
+        format!(
+            "{name}: {} pixels differ, by up to {}; see {}",
+            self.pixels,
+            self.largest,
+            write_result(&format!("{name}.diff"), &self.image).display()
+        )
     }
-    std::fs::write(&actual_path, &file).unwrap();
-    std::fs::write(&diff_path, encode_png(&diff)).unwrap();
-    Some(format!(
-        "{name}: {different} pixels differ, by up to {largest}; see {}",
-        diff_path.display()
-    ))
+}
+
+/// Writes an image next to cargo's own output, wherever that is.
+fn write_result(name: &str, frame: &FrameBuffer) -> PathBuf {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).with_file_name("snapshots");
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.join(format!("{name}.png"));
+    std::fs::write(&path, encode_png(frame)).unwrap();
+    path
 }
 
 /// Reads a PNG that `encode_png` wrote. The scenes are opaque, so its colours are the

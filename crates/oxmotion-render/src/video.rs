@@ -16,8 +16,8 @@ pub struct Video {
     pub output: PathBuf,
     /// The frames to render; `None` means all of them.
     pub frames: Option<RangeInclusive<u32>>,
-    /// How many threads render frames.
-    pub concurrency: usize,
+    /// How many threads render frames; `None` means `Project::default_concurrency`.
+    pub concurrency: Option<usize>,
     /// H.264 quality, from 0 (lossless) to 51 (worst).
     pub crf: u8,
     /// Whether a warning ends the render as an error does.
@@ -31,18 +31,16 @@ impl Video {
             composition: composition.into(),
             output: output.into(),
             frames: None,
-            concurrency: default_concurrency(),
+            concurrency: None,
             crf: 18,
             strict: false,
         }
     }
 }
 
-/// One thread for each processor core but one, which is left to FFmpeg and the system.
-pub fn default_concurrency() -> usize {
-    let cores = std::thread::available_parallelism().map_or(1, usize::from);
-    (cores - 1).max(1)
-}
+/// The most threads that render on one GPU by default. More of them wait for each other, and
+/// each takes GPU memory.
+const MAX_GPU_THREADS: usize = 6;
 
 /// What `render_video` reports while it works.
 #[derive(Debug, Clone, PartialEq)]
@@ -62,6 +60,13 @@ pub struct Progress {
 }
 
 impl Project {
+    /// How many threads `render_video` uses by default: one for each processor core but one,
+    /// which is left to FFmpeg and the system. With a GPU, there are at most 6.
+    pub fn default_concurrency(&self) -> usize {
+        let cores = std::thread::available_parallelism().map_or(1, usize::from);
+        threads(cores, self.uses_gpu())
+    }
+
     /// Renders a video and encodes it as H.264. `report` is called for every message and
     /// after every frame.
     ///
@@ -103,7 +108,9 @@ impl Project {
         let rendered = self.render_frames(
             &video.composition,
             frames,
-            video.concurrency,
+            video
+                .concurrency
+                .unwrap_or_else(|| self.default_concurrency()),
             cancelled,
             |frame| {
                 for message in frame.logs {
@@ -128,5 +135,24 @@ impl Project {
                 _ => error,
             })?;
         Ok(written)
+    }
+}
+
+fn threads(cores: usize, gpu: bool) -> usize {
+    let most = if gpu { MAX_GPU_THREADS } else { usize::MAX };
+    (cores - 1).clamp(1, most)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_gpu_gets_fewer_threads() {
+        assert_eq!([1, 2, 16].map(|cores| threads(cores, false)), [1, 1, 15]);
+        assert_eq!(
+            [1, 2, 4, 16].map(|cores| threads(cores, true)),
+            [1, 1, 3, 6]
+        );
     }
 }

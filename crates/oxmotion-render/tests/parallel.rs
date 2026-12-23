@@ -1,8 +1,11 @@
+mod common;
+
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use oxmotion_render::{Project, RenderError, RenderOptions, RenderedFrame};
+use common::gpu;
+use oxmotion_render::{Gpu, Project, RenderError, RenderOptions, RenderedFrame};
 
 /// Writes a project with a composition of 40 frames, whose `src/Main.tsx` is `main`.
 fn project(main: &str) -> tempfile::TempDir {
@@ -21,8 +24,13 @@ export default <Composition id="Main" component={Main} width={40} height={2} fps
 }
 
 fn load(root: &Path) -> Project {
+    load_with(root, None)
+}
+
+fn load_with(root: &Path, gpu: Option<Gpu>) -> Project {
     let options = RenderOptions {
         system_fonts: false,
+        gpu,
         ..RenderOptions::default()
     };
     Project::load(root, "src/index.tsx", options).unwrap()
@@ -46,8 +54,12 @@ fn red_pixels(frame: &RenderedFrame) -> usize {
 #[test]
 fn frames_arrive_in_order_with_their_warnings() {
     let dir = project(BARS);
-    let project = load(dir.path());
-    for concurrency in [1, 6, 1000] {
+    let mut cases = vec![(None, 1), (None, 6), (None, 1000)];
+    if let Some(gpu) = gpu() {
+        cases.push((Some(gpu), 6));
+    }
+    for (gpu, concurrency) in cases {
+        let project = load_with(dir.path(), gpu);
         let mut seen = Vec::new();
         project
             .render_frames(

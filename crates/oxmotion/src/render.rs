@@ -71,9 +71,7 @@ pub fn run(args: RenderArgs) -> Result<(), CliError> {
     video.frames = args.frames;
     video.crf = args.crf;
     video.strict = args.strict;
-    if let Some(concurrency) = args.concurrency {
-        video.concurrency = concurrency.into();
-    }
+    video.concurrency = args.concurrency.map(usize::from);
     let root = find_project()?;
     let options = RenderOptions {
         js: LoadOptions {

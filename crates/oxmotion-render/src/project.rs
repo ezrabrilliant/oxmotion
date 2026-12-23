@@ -72,6 +72,10 @@ impl Project {
         &self.warnings
     }
 
+    pub(crate) fn uses_gpu(&self) -> bool {
+        self.options.gpu.is_some()
+    }
+
     /// A renderer for this thread, which needs a large stack: see `on_render_thread`.
     pub fn renderer(&self) -> Result<FrameRenderer, RenderError> {
         FrameRenderer::with_fonts(

@@ -4,7 +4,7 @@ use oxmotion_core::{
     CompositionInfo, DisplayList, ElementTree, FontRegistration, FrameBuffer, LogMessage, Warning,
 };
 use oxmotion_js::{Console, JsEngine, JsError, LoadOptions, QuickJsEngine};
-use oxmotion_raster::{CpuRasterizer, Rasterizer};
+use oxmotion_raster::{CpuRasterizer, Gpu, GpuRasterizer, Rasterizer};
 use oxmotion_scene::{FontLibrary, SceneBuilder};
 
 use crate::RenderError;
@@ -17,7 +17,10 @@ pub struct RenderOptions {
     pub js: LoadOptions,
     /// Whether `fontFamily` can name fonts installed on this machine.
     pub system_fonts: bool,
+    /// The GPU to draw on; `None` draws on the processor.
+    pub gpu: Option<Gpu>,
     /// Extra threads that share the drawing of one frame; 0 draws on the calling thread.
+    /// They aren't used with a GPU.
     pub raster_threads: u16,
 }
 
@@ -26,6 +29,7 @@ impl Default for RenderOptions {
         RenderOptions {
             js: LoadOptions::default(),
             system_fonts: true,
+            gpu: None,
             raster_threads: 0,
         }
     }
@@ -37,7 +41,7 @@ pub struct FrameRenderer {
     engine: QuickJsEngine,
     console: Console,
     scenes: SceneBuilder,
-    rasterizer: CpuRasterizer,
+    rasterizer: Box<dyn Rasterizer>,
 }
 
 impl FrameRenderer {
@@ -45,9 +49,10 @@ impl FrameRenderer {
     /// `src/index.tsx`), and its fonts.
     pub fn load(root: &Path, entry: &str, options: RenderOptions) -> Result<Self, RenderError> {
         let console = options.js.console.clone();
+        let rasterizer = rasterizer(&options);
         let engine = QuickJsEngine::load(root, entry, options.js)?;
         let fonts = load_fonts(root, engine.fonts(), options.system_fonts)?;
-        Ok(Self::new(engine, console, fonts, options.raster_threads))
+        Ok(Self::new(engine, console, fonts, rasterizer))
     }
 
     /// Like `load`, with fonts that were read before. The renderer has a console of its own,
@@ -59,26 +64,27 @@ impl FrameRenderer {
         fonts: FontLibrary,
     ) -> Result<Self, RenderError> {
         let console = Console::default();
+        let rasterizer = rasterizer(&options);
         let js = LoadOptions {
             console: console.clone(),
             ..options.js
         };
         let engine = QuickJsEngine::load(root, entry, js)?;
         console.take();
-        Ok(Self::new(engine, console, fonts, options.raster_threads))
+        Ok(Self::new(engine, console, fonts, rasterizer))
     }
 
     fn new(
         engine: QuickJsEngine,
         console: Console,
         fonts: FontLibrary,
-        raster_threads: u16,
+        rasterizer: Box<dyn Rasterizer>,
     ) -> Self {
         FrameRenderer {
             engine,
             console,
             scenes: SceneBuilder::new(fonts),
-            rasterizer: CpuRasterizer::new(raster_threads),
+            rasterizer,
         }
     }
 
@@ -133,6 +139,13 @@ impl FrameRenderer {
             .build(&output.tree, width, height, warnings)
             .map_err(|error| RenderError::Scene { frame, error })?;
         Ok((output.tree, list))
+    }
+}
+
+fn rasterizer(options: &RenderOptions) -> Box<dyn Rasterizer> {
+    match &options.gpu {
+        Some(gpu) => Box::new(GpuRasterizer::new(gpu.clone())),
+        None => Box::new(CpuRasterizer::new(options.raster_threads)),
     }
 }
 

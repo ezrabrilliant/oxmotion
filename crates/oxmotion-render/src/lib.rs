@@ -32,8 +32,8 @@ pub use oxmotion_core::{
 pub use oxmotion_encode::{EncodeError, Ffmpeg, FfmpegError};
 pub use oxmotion_js::{Console, JsError, LoadOptions};
 pub use oxmotion_media::AssetError;
-pub use oxmotion_raster::RasterError;
+pub use oxmotion_raster::{Driver, Gpu, GpuError, RasterError};
 pub use oxmotion_scene::{INTER_LICENSE, SceneError};
 pub use project::{Project, RenderedFrame};
-pub use video::{Event, Progress, Video, default_concurrency};
+pub use video::{Event, Progress, Video};
 pub use warnings::WarningLog;
