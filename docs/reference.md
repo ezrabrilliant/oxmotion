@@ -309,6 +309,10 @@ const fontSize = Math.min(120, fitText("Any title", { fontWeight: 800 }, { width
 const { width: textWidth } = measureText("Any title", { fontSize: 80 });
 ```
 
+### Numbers and dates
+
+`(1234.5).toLocaleString()` is `1,234.5`, and `new Date().toLocaleDateString()` is like `12/24/2026`: always as in the United States. `minimumFractionDigits`, `maximumFractionDigits` and `useGrouping` work for numbers. There is no `Intl`, so for other languages, change the separators with `replaceAll()`, and put dates together with `getDate()`, `getMonth()` and `getFullYear()`, or use a package such as date-fns.
+
 ## Files and packages
 
 Images, sounds, videos and fonts are in the folder `public`. `staticFile("logo.png")` is `public/logo.png`.
@@ -332,10 +336,6 @@ export const x = scaleLinear().domain([0, 40]).range([0, 1600]);
 - A package has to be an ES module. Most of those in the older format, CommonJS, can be converted: `npx esbuild svgpath --bundle --format=esm --outfile=src/svgpath.js`, and then `import svgpath from "./svgpath"`.
 - It can't use React, the DOM or Node.js.
 - Timers never end, because each frame is drawn at once. Animation libraries work if they can jump to a time, such as GSAP with a paused timeline: `timeline.seek(frame / fps)`. Make the timeline within the component, because it changes when it jumps. The same goes for the generators of d3-random.
-
-### Numbers and dates
-
-`(1234.5).toLocaleString()` is `1,234.5`, and `new Date().toLocaleDateString()` is like `12/24/2026`: always as in the United States. `minimumFractionDigits`, `maximumFractionDigits` and `useGrouping` work for numbers. There is no `Intl`, so for other languages, change the separators with `replaceAll()`, and put dates together with `getDate()`, `getMonth()` and `getFullYear()`, or use a package such as date-fns.
 
 ## Styles
 
