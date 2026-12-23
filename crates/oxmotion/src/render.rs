@@ -11,7 +11,7 @@ use oxmotion_render::{
 };
 
 use crate::project::{ENTRY, find_project, read_props};
-use crate::{CliError, gpu, print_error, print_logs, signals};
+use crate::{CliError, gpu, print_error, print_logs, signals, types};
 
 #[derive(Args)]
 pub struct RenderArgs {
@@ -78,6 +78,7 @@ pub fn run(args: RenderArgs) -> Result<(), CliError> {
     video.concurrency = args.concurrency.map(usize::from);
     let root = find_project(ENTRY)?;
     let input_props = args.props.as_deref().map(read_props).transpose()?;
+    types::update(&root);
     // First of all, so that nobody waits for a video that can't be written.
     let ffmpeg = Ffmpeg::find().map_err(|e| CliError::Usage(e.to_string()))?;
     let options = RenderOptions {

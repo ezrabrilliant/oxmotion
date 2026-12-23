@@ -39,6 +39,8 @@ pub fn transform(module_id: &str, source: &str) -> Result<Transformed, JsError> 
     }
     let mut program = parsed.program;
     let scoping = SemanticBuilder::new()
+        // The transformer needs the values of enum members.
+        .with_enum_eval(true)
         .build(&program)
         .semantic
         .into_scoping();
@@ -163,6 +165,21 @@ mod tests {
         assert!(out.code.contains("columnNumber: 28"));
         assert!(!out.code.contains("type P"));
         assert!(!out.code.contains(": P"));
+    }
+
+    #[test]
+    fn enums_become_objects() {
+        let source = "enum Kind { Small, Big = 3, Huge }\nenum Name { A = \"red\", B = A }\nexport const all = [Kind.Huge, Name.B];\n";
+        let out = transform("src/kind.ts", source).unwrap();
+        for member in [
+            r#"Kind[Kind["Small"] = 0] = "Small""#,
+            r#"Kind[Kind["Big"] = 3] = "Big""#,
+            r#"Kind[Kind["Huge"] = 4] = "Huge""#,
+            // Members that are strings have no way back from the value to the name.
+            "\tName[\"B\"] = \"red\"",
+        ] {
+            assert!(out.code.contains(member), "{member} in {}", out.code);
+        }
     }
 
     #[test]

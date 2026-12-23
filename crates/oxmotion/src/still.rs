@@ -7,7 +7,7 @@ use oxmotion_render::{
 };
 
 use crate::project::{ENTRY, find_project, read_props};
-use crate::{CliError, gpu, print_error, print_logs};
+use crate::{CliError, gpu, print_error, print_logs, types};
 
 #[derive(Args)]
 pub struct StillArgs {
@@ -54,6 +54,7 @@ pub fn run(args: &StillArgs) -> Result<(), CliError> {
         ..RenderOptions::default()
     };
 
+    types::update(&root);
     let console = options.js.console.clone();
     let mut warnings = WarningLog::default();
     let rendered = on_render_thread(|| {

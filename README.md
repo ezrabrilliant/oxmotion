@@ -71,7 +71,7 @@ oxmotion render Intro
 
 It is `out/Intro.mp4`. For a single frame as a PNG image, use `oxmotion still Intro --frame 12`.
 
-Editors such as VS Code know every element, style and function of oxmotion, without `npm install`: the program writes its own types into the project.
+Editors such as VS Code know every element, style and function of oxmotion, without `npm install`: each command writes the program's own types into `.oxmotion/`, which git ignores.
 
 All three commands take `--props`, so one composition makes many videos: `--props '{ "title": "Hi" }'`. Windows shells treat the quotes in inline JSON differently, so there, put the props in a file and pass its name: `--props props.json`.
 

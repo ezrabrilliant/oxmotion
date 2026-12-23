@@ -72,6 +72,7 @@ mod tests {
             (paragraph, "TextStyle = {\n"),
             (paragraph, "\tcolor?: string;\n"),
             (paragraph, "\ttextAlign?: "),
+            (paragraph, "\tfontFamily?: string;\n"),
             (span, "SpanStyle = {\n"),
             (span, "\tfontSize?: number | string;\n"),
         ] {

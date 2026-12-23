@@ -4,16 +4,24 @@
 import {
   Box,
   Composition,
+  Easing,
   Fill,
+  Fragment,
   Sequence,
   Span,
   Text,
   interpolate,
   loadFont,
+  measureSpring,
   spring,
+  staticFile,
   type BoxStyle,
   type Node,
 } from "oxmotion";
+// @ts-expect-error only a part of oxmotion, which the engine doesn't import
+import { bezier } from "oxmotion/easing";
+import { Card, type Size } from "./other.tsx";
+import { area } from "./plain.jsx";
 
 const Title = ({ title }: { title: string }) => <Text>{title}</Text>;
 const Dot = ({ size = 3 }: { size?: number }) => <Box style={{ width: size }} />;
@@ -21,9 +29,13 @@ const Many = ({ children }: { children?: Node }) => (
   <Fill>
     {children}
     {[1, 2].map((i) => <Dot key={i} />)}
+    {[1, 2].map((i) => <Fragment key={i}><Dot /><Dot /></Fragment>)}
   </Fill>
 );
 const row: BoxStyle = { flexDirection: "row", gap: 4 };
+const size: Size = { width: 3 };
+const steps = [0, 1] as const;
+const Late = async () => <Dot />;
 const video = { width: 1, height: 1, fps: 1, durationInFrames: 1 };
 
 export const right = [
@@ -37,6 +49,10 @@ export const right = [
   <Composition id="Title" component={Title} {...video} defaultProps={{ title: "x" }} />,
   <Composition id="Nothing" component={() => null} {...video} />,
   <Sequence from={3} name="x"><Dot /></Sequence>,
+  <Card size={size} />,
+  <Dot size={area(2, 3)} />,
+  interpolate(1, steps, steps, { easing: Easing.bezier(0, 0, 1, 1) }) + measureSpring({ fps: 30 }),
+  loadFont({ family: "a", src: staticFile("a.ttf"), weight: 700 }),
 ];
 console.log("typed", 1);
 
@@ -63,6 +79,14 @@ export const wrong = [
   <Composition id="Title" component={Title} {...video} />,
   // @ts-expect-error the title has the wrong type
   <Composition id="Title" component={Title} {...video} defaultProps={{ title: 3 }} />,
+  // @ts-expect-error a misspelt prop, of a component that needs none
+  <Composition id="Dot" component={Dot} {...video} defaultProps={{ sise: 3 }} />,
+  // @ts-expect-error a component can't wait
+  <Composition id="Late" component={Late} {...video} />,
+  // @ts-expect-error a component can't wait
+  <Late />,
+  // @ts-expect-error elements have no such field
+  (<Dot />).size,
   // @ts-expect-error no size
   <Composition id="Dot" component={Dot} fps={1} durationInFrames={1} />,
   // @ts-expect-error objects aren't text
@@ -71,6 +95,12 @@ export const wrong = [
   interpolate("a", [0, 1], [0, 1]),
   // @ts-expect-error unknown word
   interpolate(1, [0, 1], [0, 1], { extrapolateLeft: "stop" }),
+  // @ts-expect-error a curve has four numbers
+  Easing.bezier(0, 0, 1),
+  // @ts-expect-error a frame is a number
+  <Sequence from="3"><Dot /></Sequence>,
+  // @ts-expect-error no such function
+  console.clear(),
   // @ts-expect-error no frame
   spring({ fps: 30 }),
   // @ts-expect-error no file

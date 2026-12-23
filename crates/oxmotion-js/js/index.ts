@@ -4,6 +4,7 @@ import type { NativeElement } from "./element.ts";
 // table of style properties (`style_declarations` in oxmotion-scene).
 import type { BoxStyle, SpanStyle, TextStyle } from "./style.ts";
 
+export { Fragment } from "./element.ts";
 export { Composition } from "./registry.ts";
 export { Sequence, useCurrentFrame, useVideoConfig } from "./expand.ts";
 

@@ -129,7 +129,7 @@ function componentHint(name: string, top: boolean): string {
 }
 
 function add(element: OxElement, inputProps: Record<string, unknown>): void {
-  const p = element.props as Partial<CompositionProps>;
+  const p = element.props as Partial<CompositionProps<Record<string, unknown>>>;
   const where = at(element.source);
   if (typeof p.id !== "string" || !ID.test(p.id)) {
     throw new Error(`A composition id may only use letters, digits, "-" and "_", got ${JSON.stringify(p.id)}${where}`);

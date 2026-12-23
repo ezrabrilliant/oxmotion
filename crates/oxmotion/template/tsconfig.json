@@ -5,12 +5,17 @@
     "lib": ["es2024"],
     "module": "esnext",
     "moduleResolution": "bundler",
+    "allowImportingTsExtensions": true,
+    "allowJs": true,
+    // oxmotion compiles each file on its own, so it can't know which imports are types.
+    "isolatedModules": true,
     "jsx": "react-jsx",
     "jsxImportSource": "oxmotion",
-    // `oxmotion preview` writes these types, so they always fit your version of oxmotion.
+    // Every command writes these types, so they always fit your version of oxmotion.
     "paths": {
       "oxmotion": ["./.oxmotion/types/index.d.ts"],
-      "oxmotion/*": ["./.oxmotion/types/*.d.ts"]
+      "oxmotion/jsx-runtime": ["./.oxmotion/types/jsx-runtime.d.ts"],
+      "oxmotion/jsx-dev-runtime": ["./.oxmotion/types/jsx-dev-runtime.d.ts"]
     },
     "types": [],
     "strict": true,

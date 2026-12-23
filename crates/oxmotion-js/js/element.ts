@@ -3,7 +3,10 @@
 
 /** @internal */
 export const ELEMENT: symbol = Symbol.for("oxmotion.element");
-export const Fragment: symbol = Symbol.for("oxmotion.fragment");
+/** Several elements as one, like `<>...</>`. Unlike that, it can have a `key`. */
+export const Fragment: (props: { children?: Node }) => OxElement = Symbol.for(
+  "oxmotion.fragment",
+) as unknown as (props: { children?: Node }) => OxElement;
 
 /** @internal Native elements are plain strings; Rust knows how to lay them out and draw them. */
 export const NATIVE_ELEMENTS: readonly string[] = ["Fill", "Box", "Text", "Span"];

@@ -3,6 +3,20 @@
 use std::io;
 use std::path::Path;
 
+use crate::print_error;
+
+/// Brings the types in a project up to date, or adds them to a fresh clone. A project without
+/// a tsconfig.json has no use for them.
+pub fn update(root: &Path) {
+    if root.join("tsconfig.json").is_file()
+        && let Err(error) = write(root)
+    {
+        print_error(format_args!(
+            "warning: can't write the types for your editor to .oxmotion/types: {error}\n"
+        ));
+    }
+}
+
 /// Writes the types of this version of oxmotion to `.oxmotion/types` in the project, where the
 /// tsconfig.json of a new project looks for them. Files that are up to date aren't touched.
 pub fn write(root: &Path) -> io::Result<()> {

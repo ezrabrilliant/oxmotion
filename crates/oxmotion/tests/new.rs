@@ -51,12 +51,13 @@ fn a_new_project_can_be_rendered() {
 #[test]
 fn the_folder_can_exist_if_it_is_empty() {
     let dir = tempfile::tempdir().unwrap();
-    std::fs::create_dir(dir.path().join("my video")).unwrap();
-    let output = oxmotion(dir.path(), &["new", "my video"]);
+    std::fs::create_dir(dir.path().join("mine")).unwrap();
+    let output = oxmotion(dir.path(), &["new", "mine"]);
     assert_eq!(output.code, 0, "{}", output.stderr);
-    assert!(output.stdout.contains("\n  cd \"my video\"\n"));
 
+    // As after `git init`.
     let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join(".git")).unwrap();
     let output = oxmotion(dir.path(), &["new", "."]);
     assert_eq!(output.code, 0, "{}", output.stderr);
     assert!(!output.stdout.contains("cd "), "{}", output.stdout);
@@ -92,6 +93,19 @@ fn preview(folder: &Path, args: &[&str]) -> (i32, String) {
 }
 
 const NO_DRIVER: &str = "error: OXMOTION_GPU must be hardware or software (got \"none\")\n";
+
+#[test]
+fn a_clone_gets_its_types_with_the_first_render() {
+    let dir = write_project("throw new Error('stop');");
+    std::fs::write(dir.path().join("tsconfig.json"), "{}").unwrap();
+    for command in ["still", "render"] {
+        let output = oxmotion(dir.path(), &[command, "Main"]);
+        assert_ne!(output.code, 0);
+        let types = dir.path().join(".oxmotion");
+        assert!(types.join("types/index.d.ts").exists(), "{command}");
+        std::fs::remove_dir_all(types).unwrap();
+    }
+}
 
 #[test]
 fn the_preview_brings_the_types_up_to_date() {

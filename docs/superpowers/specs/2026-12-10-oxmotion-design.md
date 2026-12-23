@@ -83,7 +83,7 @@ caching.
   (section 12).
 - oxc's source maps are kept so that JS stack traces map back to TSX lines.
 - oxmotion does not type-check. Type errors are reported by the editor, using the TypeScript
-  types from the `oxmotion` npm package.
+  types that the program writes into the project (section 15.3).
 
 ### 3.2 Execution (QuickJS)
 
@@ -725,7 +725,8 @@ pixel blob.
 
 ```
 lint      cargo fmt --check · clippy -D warnings
-types     cargo xtask types: tsc over a new project, all TSX in the repo and a list of mistakes
+types     cargo xtask types: tsc over a new project, all videos in the repo, a list of mistakes
+          and the source of the "oxmotion" module
 test      ubuntu · windows · macos (ARM): unit, stage snapshots, CPU pixel snapshots
 gpu-soft  ubuntu (lavapipe) · windows (WARP): GPU pixel snapshots, barcode test with --gpu
 e2e       ubuntu · windows, with FFmpeg: barcode, ffprobe, audio onset, error messages
@@ -822,8 +823,8 @@ oxmotion (CLI) ─┬─▶ oxmotion-preview ─▶ oxmotion-render
 
 - **The built-in JS module** is written in TypeScript in `crates/oxmotion-js/js/`. It lives
   inside the crate because `cargo publish` only packages files from the crate's own folder.
-  The program makes its `.d.ts` files from this source (oxc's isolated declarations), so the
-  runtime and the types can't drift apart.
+  The program makes its `.d.ts` files from the type annotations in this source (oxc's isolated
+  declarations). CI checks with `tsc` that the code fits its annotations.
 - **Style property types** are made from the Rust property table: the program tries values on
   the setter of every property. Nothing generated is committed.
 
@@ -882,7 +883,7 @@ Each milestone gets its own implementation plan. The first plan covers milestone
 | `vello_gpu` | 0.5.0 | depends on wgpu ^30; `webgl` is an optional feature, left off; its cache for glyphs belongs to one renderer, and oxmotion doesn't use it |
 | `vello_common`, `glifo` | 0.5.0, 0.6.0 | what both vello backends build on; the versions follow theirs |
 | `wgpu` | 30.x | 31.0.1 exists, but vello_gpu 0.5 and egui-wgpu 0.38 both require 30 |
-| `egui`, `eframe`, `egui-wgpu` | 0.38.0 | egui-wgpu depends on wgpu ^30 |
+| `egui`, `eframe`, `egui-wgpu` | 0.38.1 | egui-wgpu depends on wgpu ^30 |
 | `rquickjs` | 0.15.0 | `Runtime` is `Send` only with `parallel`; memory limit doesn't work with custom allocators |
 | `oxc` | 0.162.0 | automatic JSX runtime with `importSource`, source maps |
 | `oxc_resolver` | 11.25.0 | Node-style resolution for npm imports |
@@ -892,7 +893,7 @@ Each milestone gets its own implementation plan. The first plan covers milestone
 | `png` | 0.18 | writes stills |
 | `usvg` | 0.51.0 | SVG parsing |
 | `image` | 0.25.10 | PNG, JPEG, WebP decoding |
-| `notify`, `notify-debouncer-full` | 9.0.0, 0.8.0 | file watching |
+| `notify` | 9.0.1 | file watching |
 | `cpal` | 0.18.2 | audio playback in the preview |
 | `clap` | 4.6.10 | CLI |
 | `pollster` | 0.4 | waits for wgpu's futures |
@@ -900,8 +901,8 @@ Each milestone gets its own implementation plan. The first plan covers milestone
 | `insta` | 1.49.0 | stage snapshots |
 | FFmpeg | ≥ 6.0 required | developed against 9.0.1 |
 
-When wgpu is upgraded, vello_gpu and egui-wgpu must be upgraded with it, because the
-preview shares one wgpu device between them.
+When wgpu is upgraded, vello_gpu and egui-wgpu have to follow, or else the program contains
+wgpu twice.
 
 ---
 

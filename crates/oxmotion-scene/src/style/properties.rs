@@ -466,7 +466,14 @@ pub(super) static PROPERTIES: &[Property] = &[
         Ok(())
     }),
     property("fontFamily", Characters, |s, v, _| {
-        let family = css_text(v);
+        let family = match v {
+            StyleValue::Text(text) => text,
+            StyleValue::Number(n) => {
+                return Err(ValueError::new(format!(
+                    "expected a font family, found {n}"
+                )));
+            }
+        };
         if family.trim().is_empty() {
             return Err(ValueError::new("expected a font family, found the end"));
         }

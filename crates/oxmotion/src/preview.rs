@@ -3,7 +3,7 @@ use oxmotion_preview::{PreviewError, Source};
 use oxmotion_render::Driver;
 
 use crate::project::{ENTRY, find_project, read_props};
-use crate::{CliError, print_error, types};
+use crate::{CliError, types};
 
 #[derive(Args)]
 pub struct PreviewArgs {
@@ -24,14 +24,7 @@ pub fn run(args: PreviewArgs) -> Result<(), CliError> {
     if props.as_ref().is_some_and(|props| !props.is_object()) {
         return Err(CliError::Usage("--props must be a JSON object".to_string()));
     }
-    // For the editor. A project without a tsconfig.json has no use for them.
-    if root.join("tsconfig.json").is_file()
-        && let Err(error) = types::write(&root)
-    {
-        print_error(format_args!(
-            "warning: can't write the types for your editor to .oxmotion/types: {error}\n"
-        ));
-    }
+    types::update(&root);
     let driver = Driver::from_env().map_err(|error| CliError::Usage(error.to_string()))?;
     let source = Source {
         root,
