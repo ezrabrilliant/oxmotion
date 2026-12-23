@@ -3,13 +3,13 @@
 use std::sync::Arc;
 
 use eframe::egui::{
-    self, Align, Align2, Area, CentralPanel, Color32, Context, CornerRadius, Frame, Key, Label,
-    Layout, Margin, Modifiers, Panel, Pos2, Rect, Response, RichText, ScrollArea, Sense, Stroke,
-    StrokeKind, TextStyle, TextureHandle, TextureOptions, Ui, Vec2, WidgetInfo, pos2, vec2,
+    self, Align, Align2, Area, CentralPanel, Color32, Context, CornerRadius, EventFilter, Frame,
+    Key, Label, Layout, Margin, Modifiers, Panel, Pos2, Rect, Response, RichText, ScrollArea,
+    Sense, Stroke, StrokeKind, TextStyle, TextureHandle, TextureOptions, Ui, Vec2, WidgetInfo,
+    pos2, vec2,
 };
 use oxmotion_render::{CompositionInfo, LogLevel, LogMessage};
 
-use crate::frames::until;
 use crate::look::{self, ACCENT, DIM, ERROR, ERROR_PANEL, LINE, RAISED, STAGE, TEXT, WARNING};
 use crate::playback::{Playback, timecode};
 use crate::session::{Drawing, Ready, Session, Source, Status};
@@ -67,6 +67,10 @@ impl App {
 
     /// Draws the window's content.
     pub fn show(&mut self, ui: &mut Ui) {
+        // Some network folders don't report changes.
+        if ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::F5)) {
+            self.session.reload();
+        }
         let status = self.session.status();
         let known = |id: &str| status.compositions.iter().find(|c| c.id == id);
         let info = known(&self.composition)
@@ -119,6 +123,14 @@ impl App {
     }
 
     fn keys(&mut self, ui: &Ui, info: &CompositionInfo) {
+        // Otherwise the arrow keys also go to another button.
+        if let Some(focused) = ui.memory(|memory| memory.focused()) {
+            let filter = EventFilter {
+                horizontal_arrows: true,
+                ..EventFilter::default()
+            };
+            ui.memory_mut(|memory| memory.set_focus_lock_filter(focused, filter));
+        }
         let now = ui.input(|input| input.time);
         let pressed =
             |key| ui.input_mut(|input| input.count_and_consume_key(Modifiers::NONE, key)) as i64;
@@ -145,15 +157,16 @@ impl App {
             self.playback.step(steps, info.duration_in_frames);
         }
         if pressed(Key::Home) > 0 {
-            self.playback.seek(0, now);
+            self.seek(0, now);
         }
         if pressed(Key::End) > 0 {
-            self.playback.seek(info.duration_in_frames - 1, now);
+            self.seek(info.duration_in_frames - 1, now);
         }
-        // Some network folders don't report changes.
-        if pressed(Key::F5) > 0 {
-            self.session.reload();
-        }
+    }
+
+    fn seek(&mut self, frame: u32, now: f64) {
+        self.playback.seek(frame, now);
+        self.dropped = 0;
     }
 
     fn toggle(&mut self, now: f64) {
@@ -167,23 +180,20 @@ impl App {
         let before = self.playback.frame();
         let now = ui.input(|input| input.time);
         let position = self.playback.update(now, info.fps, duration);
-        let is_playing = self.playback.is_playing();
-        if is_playing {
+        let played = self.playback.played();
+        let old = self.shown.take().filter(|old| old.composition == info.id);
+        let old_frame = old.as_ref().map(|old| old.key.1);
+        let found = self.session.show(&info.id, position, played, old_frame);
+        if played.is_some() {
             ui.request_repaint();
+            self.dropped += found.as_ref().map_or(0, |found| found.missed);
             if position < before {
                 // It started again.
                 self.dropped = 0;
             }
         }
-        let old = self.shown.take().filter(|old| old.composition == info.id);
-        let old_frame = old.as_ref().map(|old| old.key.1);
-        let ready = self.session.show(&info.id, position, is_playing, old_frame);
-        self.shown = match ready {
+        self.shown = match found.and_then(|found| found.ready) {
             Some(ready) if old.as_ref().is_none_or(|old| old.key != ready.key) => {
-                if let Some(old) = old_frame.filter(|_| is_playing) {
-                    let missing = until(old, ready.key.1, duration).saturating_sub(1);
-                    self.dropped += missing;
-                }
                 Some(show_frame(ui, &info.id, old, ready))
             }
             _ => old,
@@ -273,8 +283,7 @@ impl App {
         });
         ui.add_space(4.0);
         if let Some(frame) = scrubber(ui, frame, duration) {
-            self.playback.seek(frame, now);
-            self.dropped = 0;
+            self.seek(frame, now);
             ui.request_repaint();
         }
     }
@@ -645,30 +654,101 @@ mod tests {
 
     #[test]
     fn frames_that_are_not_ready_in_time_are_counted() {
+        // Frame 2 takes longer than the test.
+        let project = TestProject::new(&TWO.replace(
+            "  return <Fill",
+            "  while (useCurrentFrame() === 2) {}\n  return <Fill",
+        ));
+        let mut window = open(&project);
+        // Before that, there is no video to move in.
+        wait_for_frame(&mut window, "First", 0);
+        for frame in [3, 4, 5, 6, 7, 8, 9, 1, 0] {
+            window.state_mut().playback.seek(frame, 0.0);
+            wait_for_frame(&mut window, "First", frame);
+        }
+        window.key_press(Key::Space);
+        window.run_steps(6);
+        assert!(window.state().playback.frame() > 3);
+        assert_eq!(window.state().dropped, 1);
+        window.get_by_label("1 dropped");
+        // Going somewhere else isn't a dropped frame, and neither is starting again.
+        window.key_press(Key::Home);
+        window.step();
+        assert_eq!(window.state().dropped, 0);
+        window.state_mut().dropped = 4;
+        window.key_press(Key::Space);
+        window.step();
+        window.key_press(Key::Space);
+        window.step();
+        assert_eq!(window.state().dropped, 0);
+    }
+
+    #[test]
+    fn frames_that_the_display_leaves_out_are_not_dropped() {
+        let project = TestProject::new(TWO);
+        let source = project.source();
+        // It shows 5 pictures per second, and the video has 10.
+        let mut window = Harness::builder()
+            .with_size(vec2(900.0, 600.0))
+            .with_step_dt(0.2)
+            .build_eframe(|window| App::new(&window.egui_ctx, source).unwrap());
+        wait_for_frame(&mut window, "First", 0);
+        for frame in (0..10).rev() {
+            window.state_mut().playback.seek(frame, 0.0);
+            wait_for_frame(&mut window, "First", frame);
+        }
+        window.key_press(Key::Space);
+        window.run_steps(3);
+        assert!(window.state().playback.frame() >= 4);
+        assert_eq!(window.state().dropped, 0);
+    }
+
+    #[test]
+    fn a_video_that_was_saved_while_it_plays_goes_on() {
         let project = TestProject::new(TWO);
         let mut window = open(&project);
         wait_for_frame(&mut window, "First", 0);
-        assert_eq!(window.state().dropped, 0);
-        // The clock jumps over four frames.
         window.key_press(Key::Space);
-        window.step();
-        window.state_mut().playback.seek(5, 1e9);
-        let first = window.state().shown.as_ref().unwrap().key.1;
-        let mut shown = vec![first];
-        wait_for("frame in the window", || {
-            window.step();
-            let frame = window.state().shown.as_ref()?.key.1;
-            // Until frame 5 is ready, one of those before it can be.
-            if shown.last() != Some(&frame) {
-                shown.push(frame);
-            }
-            (frame == 5).then_some(())
+        // Three rounds and a bit.
+        window.run_steps(33);
+        let frame = window.state().playback.frame();
+        project.save(&TWO.replace("durationInFrames={10}", "durationInFrames={9}"));
+        wait_for("new version", || {
+            // The window's clock stands still in the meantime.
+            let status = window.state().session.status();
+            (status.compositions[0].duration_in_frames == 9).then_some(())
         });
-        let all = (first..=5).count();
-        assert_eq!(window.state().dropped as usize, all - shown.len());
-        window.state_mut().dropped = 4;
         window.step();
-        window.get_by_label("4 dropped");
+        assert_eq!(window.state().playback.frame(), (frame + 1) % 9);
+        assert!(window.state().playback.is_playing());
+    }
+
+    #[test]
+    fn f5_loads_a_project_that_was_broken_from_the_start() {
+        let project = TestProject::new("export default 1 +;");
+        let mut window = open(&project);
+        wait_for_text(&mut window, "The project can't be loaded");
+        // As in a folder that doesn't report changes.
+        window.state_mut()._watcher = None;
+        project.save(TWO);
+        window.key_press(Key::F5);
+        wait_for_frame(&mut window, "First", 0);
+    }
+
+    #[test]
+    fn arrow_keys_only_move_through_the_video() {
+        let project = TestProject::new(TWO);
+        let mut window = open(&project);
+        wait_for_frame(&mut window, "First", 0);
+        window.key_press(Key::Tab);
+        window.run_steps(2);
+        let focused = |window: &Harness<'_, App>| window.ctx.memory(|memory| memory.focused());
+        let before = focused(&window);
+        assert!(before.is_some());
+        window.key_press(Key::ArrowRight);
+        window.run_steps(2);
+        assert_eq!(window.state().playback.frame(), 1);
+        assert_eq!(focused(&window), before);
     }
 
     #[test]
@@ -737,6 +817,8 @@ mod tests {
         wait_for_frame(&mut window, "First", 1);
         window.step();
         window.get_by_label("Frame 1 can't be drawn");
+        // The last good picture is still there.
+        assert!(window.state().shown.as_ref().unwrap().texture.is_some());
         window.get_by_label_contains("not one");
         window.key_press(Key::ArrowRight);
         window.step();

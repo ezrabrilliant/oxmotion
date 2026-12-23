@@ -55,9 +55,10 @@ impl Frames {
             self.bytes -= bytes(&old);
         }
         while self.bytes > self.most_bytes && self.ready.len() > 1 {
-            // The frame that was just on is the one that comes again last.
-            let last = self.ready.keys().copied();
-            let last = last.max_by_key(|&frame| until(position, frame, duration));
+            // The frame that was just on is the one that comes again last. But the new one
+            // stays: if it is a bit late, it is still the best there is to show.
+            let others = self.ready.keys().copied().filter(|&other| other != frame);
+            let last = others.max_by_key(|&frame| until(position, frame, duration));
             if let Some(old) = last.and_then(|frame| self.ready.remove(&frame)) {
                 self.bytes -= bytes(&old);
             }
@@ -66,7 +67,8 @@ impl Frames {
 
     /// How many frames of this size can be kept.
     pub fn room_for(&self, width: u32, height: u32) -> u32 {
-        let frame = (width as usize * height as usize * 4).max(1);
+        let frame = (width as usize).saturating_mul(height as usize);
+        let frame = frame.saturating_mul(4).max(1);
         u32::try_from(self.most_bytes / frame).unwrap_or(u32::MAX)
     }
 }
@@ -132,12 +134,24 @@ mod tests {
     }
 
     #[test]
+    fn a_frame_that_is_late_is_kept_although_memory_is_full() {
+        let mut frames = Frames::new(3 * 400);
+        for frame in [5, 6, 7] {
+            frames.put(frame, picture(), 5, 10);
+        }
+        frames.put(4, picture(), 5, 10);
+        let kept: Vec<_> = (0..10).filter(|&f| frames.get(f).is_some()).collect();
+        assert_eq!(kept, [4, 5, 6]);
+    }
+
+    #[test]
     fn one_frame_is_kept_whatever_its_size() {
         let mut frames = Frames::new(10);
         frames.put(0, picture(), 0, 10);
         assert!(frames.get(0).is_some());
         assert_eq!(frames.room_for(1, 1), 2);
         assert_eq!(frames.room_for(1920, 1080), 0);
+        assert_eq!(frames.room_for(u32::MAX, u32::MAX), 0);
     }
 
     #[test]

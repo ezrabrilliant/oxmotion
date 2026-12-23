@@ -44,9 +44,10 @@ pub fn run(args: &StillArgs) -> Result<(), CliError> {
         )));
     }
     let root = find_project(ENTRY)?;
+    let input_props = args.props.as_deref().map(read_props).transpose();
     let options = RenderOptions {
         js: LoadOptions {
-            input_props: args.props.as_deref().map(read_props).transpose()?,
+            input_props: input_props.map_err(CliError::Usage)?,
             ..LoadOptions::default()
         },
         gpu: gpu::open(args.gpu)?,

@@ -1,10 +1,11 @@
 //! Notices when the files of a project change.
 
+use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use notify::{Config, Event, EventKindMask, RecommendedWatcher, RecursiveMode, Watcher as _};
 
@@ -50,8 +51,10 @@ impl Watcher {
             // macOS reports real paths, whatever path is watched.
             root: root.canonicalize()?,
             watcher: RecommendedWatcher::new(on_event, config)?,
+            known: HashMap::new(),
         };
         files.watch()?;
+        files.remember(root.canonicalize()?);
         let thread = std::thread::Builder::new()
             .name("oxmotion files".to_string())
             .spawn(move || files.report(&received, changed))?;
@@ -75,6 +78,16 @@ impl Drop for Watcher {
 struct Files {
     root: PathBuf,
     watcher: RecommendedWatcher,
+    /// The state of each file and folder that a video can be made of.
+    known: HashMap<PathBuf, FileState>,
+}
+
+/// When a file was written last, and its size. `None` if it is gone.
+type FileState = Option<(SystemTime, u64)>;
+
+fn state(path: &Path) -> FileState {
+    let metadata = path.metadata().ok()?;
+    Some((metadata.modified().ok()?, metadata.len()))
 }
 
 impl Files {
@@ -142,7 +155,33 @@ impl Files {
             }
         }
         // `need_rescan`: there were more events than the system can remember.
-        event.need_rescan() || event.paths.iter().any(|path| is_part_of(&self.root, path))
+        let mut is_change = event.need_rescan();
+        for path in event.paths {
+            if is_part_of(&self.root, &path) {
+                // Cloud drives and backups mark files, which is an event too.
+                let state = state(&path);
+                is_change |= self.known.insert(path, state) != Some(state);
+            }
+        }
+        is_change
+    }
+
+    /// Stores the state of a folder and of everything in it.
+    fn remember(&mut self, folder: PathBuf) {
+        for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
+            let path = entry.path();
+            // It doesn't follow links to folders, which could lead back here.
+            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                if !path.strip_prefix(&self.root).is_ok_and(in_ignored) {
+                    self.remember(path);
+                }
+            } else if is_part_of(&self.root, &path) {
+                let state = state(&path);
+                self.known.insert(path, state);
+            }
+        }
+        let state = state(&folder);
+        self.known.insert(folder, state);
     }
 }
 
@@ -151,19 +190,21 @@ fn is_part_of(root: &Path, path: &Path) -> bool {
     let Ok(inside) = path.strip_prefix(root) else {
         return true;
     };
-    let Some(first) = inside.iter().next() else {
-        return true;
-    };
-    if is_ignored(first) {
+    if in_ignored(inside) {
         return false;
     }
     let extension = inside.extension().map(OsStr::to_ascii_lowercase);
     match extension.as_deref().and_then(OsStr::to_str) {
-        _ if first == "public" => true,
+        _ if inside.starts_with("public") => true,
         Some(extension) => SOURCES.contains(&extension),
         // A folder that was renamed, for example.
         None => true,
     }
+}
+
+/// Whether a path in the project belongs to an ignored folder, or is one.
+fn in_ignored(inside: &Path) -> bool {
+    inside.iter().next().is_some_and(is_ignored)
 }
 
 fn is_ignored(name: &OsStr) -> bool {
@@ -214,6 +255,8 @@ mod tests {
         for folder in ["src", "out", "node_modules/x"] {
             fs::create_dir_all(root.join(folder)).unwrap();
         }
+        let old = root.join("src/old.tsx");
+        fs::write(&old, "old").unwrap();
         let (sender, reports) = channel();
         let watcher = Watcher::start(root, move || sender.send(()).unwrap()).unwrap();
         // macOS can still report what happened just before.
@@ -233,6 +276,19 @@ mod tests {
         fs::write(root.join("node_modules/x/index.js"), "code").unwrap();
         fs::write(root.join("notes.md"), "note").unwrap();
         assert!(is_quiet());
+
+        // Neither is a mark on a file, also on one that hasn't changed yet. The content is
+        // what counts.
+        let set_readonly = |file: &Path, readonly| {
+            let mut permissions = fs::metadata(file).unwrap().permissions();
+            permissions.set_readonly(readonly);
+            fs::set_permissions(file, permissions).unwrap();
+        };
+        for file in [root.join("src/index.tsx"), old] {
+            set_readonly(&file, true);
+            set_readonly(&file, false);
+            assert!(is_quiet(), "{file:?}");
+        }
 
         // A folder that wasn't there at the start.
         fs::create_dir(root.join("public")).unwrap();

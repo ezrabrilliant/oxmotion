@@ -5,12 +5,34 @@ pub struct Playback {
     frame: u32,
     /// While it plays: the time at which it was on `from`.
     playing: Option<Start>,
+    /// The frames per second and the number of frames, as of the last update.
+    video: Option<(f64, u32)>,
 }
 
 #[derive(Debug, Clone, Copy)]
 struct Start {
     time: f64,
     from: u32,
+    /// How many frames were on since then.
+    passed: u64,
+}
+
+impl Start {
+    fn new(time: f64, from: u32) -> Self {
+        Start {
+            time,
+            from,
+            passed: 0,
+        }
+    }
+
+    /// Moves to the frame that is on at `now`, and returns it.
+    fn update(&mut self, now: f64, (fps, duration): (f64, u32)) -> u32 {
+        // A frame is on from its own time until that of the next one. Without the margin, a
+        // rounding error would show the frame before.
+        self.passed = ((now - self.time).max(0.0) * fps + 1e-6) as u64;
+        ((u64::from(self.from) + self.passed) % u64::from(duration)) as u32
+    }
 }
 
 impl Playback {
@@ -23,17 +45,23 @@ impl Playback {
         self.playing.is_some()
     }
 
+    /// While it plays: how many frames were on since it started, or was moved.
+    pub fn played(&self) -> Option<u64> {
+        self.playing.map(|start| start.passed)
+    }
+
     /// Moves to the frame that is on at `now`, in a video of `duration` frames that starts
-    /// again after its end. If the video became shorter, it stays inside.
+    /// again after its end. If the video is another one than before, because its file was
+    /// saved, it goes on from the same frame, or from the last one if there are fewer now.
     pub fn update(&mut self, now: f64, fps: f64, duration: u32) -> u32 {
-        let duration = duration.max(1);
-        if let Some(start) = self.playing {
-            // A frame is on from its own time until that of the next one. Without the
-            // margin, a rounding error would show the frame before.
-            let passed = ((now - start.time).max(0.0) * fps + 1e-6).floor();
-            self.frame = ((f64::from(start.from) + passed) % f64::from(duration)) as u32;
-        } else if self.frame >= duration {
-            self.frame = duration - 1;
+        let video = (fps, duration.max(1));
+        let before = self.video.replace(video).unwrap_or(video);
+        if let Some(start) = &mut self.playing {
+            self.frame = start.update(now, before);
+        }
+        self.frame = self.frame.min(video.1 - 1);
+        if before != video && self.is_playing() {
+            self.playing = Some(Start::new(now, self.frame));
         }
         self.frame
     }
@@ -42,10 +70,7 @@ impl Playback {
     pub fn toggle(&mut self, now: f64) {
         self.playing = match self.playing {
             Some(_) => None,
-            None => Some(Start {
-                time: now,
-                from: self.frame,
-            }),
+            None => Some(Start::new(now, self.frame)),
         };
     }
 
@@ -53,10 +78,7 @@ impl Playback {
     pub fn seek(&mut self, frame: u32, now: f64) {
         self.frame = frame;
         if let Some(start) = &mut self.playing {
-            *start = Start {
-                time: now,
-                from: frame,
-            };
+            *start = Start::new(now, frame);
         }
     }
 
@@ -97,8 +119,10 @@ mod tests {
         ] {
             assert_eq!(playback.update(now, 30.0, 90), frame, "at {now}");
         }
+        assert_eq!(playback.played(), Some(120));
         playback.toggle(9.0);
         assert_eq!(playback.update(20.0, 30.0, 90), 30);
+        assert_eq!(playback.played(), None);
     }
 
     #[test]
@@ -136,6 +160,22 @@ mod tests {
         playback.seek(80, 0.0);
         assert_eq!(playback.update(0.0, 30.0, 50), 49);
         assert_eq!(playback.update(0.0, 30.0, 0), 0);
+    }
+
+    #[test]
+    fn a_video_that_changes_while_it_plays_goes_on_from_the_same_frame() {
+        let mut playback = Playback::default();
+        playback.toggle(0.0);
+        // Three rounds and 3 frames.
+        assert_eq!(playback.update(3.35, 10.0, 10), 3);
+        assert_eq!(playback.played(), Some(33));
+        assert_eq!(playback.update(3.4, 10.0, 9), 4);
+        assert_eq!(playback.played(), Some(0));
+        assert_eq!(playback.update(3.5, 10.0, 9), 5);
+        assert_eq!(playback.update(3.6, 60.0, 9), 6);
+        assert_eq!(playback.update(3.65, 60.0, 9), 0);
+        assert_eq!(playback.update(3.75, 60.0, 9), 6);
+        assert_eq!(playback.update(3.75, 60.0, 3), 2);
     }
 
     #[test]

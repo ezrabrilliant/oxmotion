@@ -22,20 +22,17 @@ pub fn find_project(entry: &str) -> Result<PathBuf, CliError> {
 
 /// `--props` is JSON when it starts with `{` or `[`, and a file name otherwise. A byte
 /// order mark at the start of the text is skipped, as PowerShell 5.1 writes one.
-pub fn read_props(props: &str) -> Result<serde_json::Value, CliError> {
+pub fn read_props(props: &str) -> Result<serde_json::Value, String> {
     let (text, origin) = if props.trim_start().starts_with(['{', '[']) {
         (props.to_string(), "--props".to_string())
     } else {
-        let bytes = std::fs::read(props)
-            .map_err(|e| CliError::Usage(format!("can't read the props file {props}: {e}")))?;
+        let bytes =
+            std::fs::read(props).map_err(|e| format!("can't read the props file {props}: {e}"))?;
         let text = String::from_utf8(bytes).map_err(|_| {
-            CliError::Usage(format!(
-                "can't read the props file {props}: it isn't UTF-8; save it as UTF-8"
-            ))
+            format!("can't read the props file {props}: it isn't UTF-8; save it as UTF-8")
         })?;
         (text, props.to_string())
     };
     let json = text.strip_prefix('\u{feff}').unwrap_or(&text);
-    serde_json::from_str(json)
-        .map_err(|e| CliError::Usage(format!("{origin} isn't valid JSON: {e}")))
+    serde_json::from_str(json).map_err(|e| format!("{origin} isn't valid JSON: {e}"))
 }

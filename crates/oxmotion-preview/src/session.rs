@@ -3,14 +3,15 @@
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
 use eframe::egui::ColorImage;
 use oxmotion_render::{
-    CompositionInfo, Console, Driver, FrameBuffer, FrameRenderer, Gpu, LoadOptions, LogMessage,
-    Project, RasterError, RenderError, RenderOptions, WarningLog, render_thread,
+    CompositionInfo, Console, Driver, FrameBuffer, FrameRenderer, Gpu, JsError, LoadOptions,
+    LogMessage, Project, RasterError, RenderError, RenderOptions, WarningLog, render_thread,
 };
 
 use crate::frames::{Frames, Picture, later, until};
@@ -21,18 +22,26 @@ const MAX_FRAME_BYTES: usize = 1 << 30;
 /// How long the JS of one frame may run. A window that waits longer seems to hang.
 const TIME_BUDGET: Duration = Duration::from_secs(2);
 
+/// How often to read the files again if one can't be read, and how long to wait each time.
+/// Virus scanners and backups can lock a file for a moment after it was saved.
+const RETRIES: u32 = 10;
+const RETRY_AFTER: Duration = Duration::from_millis(100);
+
 /// The longest side of an image that every GPU can show in the window.
 const MAX_SIDE: u32 = 8192;
 
+/// Reads the props that override `defaultProps`. It is called each time the project is
+/// loaded, because they can be in a file.
+pub type ReadProps = dyn Fn() -> Result<serde_json::Value, String> + Send + Sync;
+
 /// What to show.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Source {
     /// The project's folder.
     pub root: PathBuf,
     /// The file that registers the compositions, such as `src/index.tsx`.
     pub entry: String,
-    /// Props that override `defaultProps`.
-    pub props: Option<serde_json::Value>,
+    pub props: Option<Arc<ReadProps>>,
     /// How to reach the GPU; `None` draws on the processor.
     pub driver: Option<Driver>,
 }
@@ -62,6 +71,8 @@ struct State {
     loaded: Option<Loaded>,
     /// Why the files can't be loaded as they are now.
     error: Option<Arc<str>>,
+    /// Stops the JS of the project that is being loaded.
+    loading: Arc<AtomicBool>,
     /// Counts the projects loaded and the compositions chosen, to tell which frames are out
     /// of date.
     epoch: u64,
@@ -71,6 +82,8 @@ struct Loaded {
     /// The epoch in which it was loaded.
     generation: u64,
     project: Arc<Project>,
+    /// Stops all JS of the project, once there is a newer version.
+    stop: Arc<AtomicBool>,
     compositions: Arc<[CompositionInfo]>,
     logs: Arc<[LogMessage]>,
     warnings: Arc<WarningLog>,
@@ -125,6 +138,13 @@ pub struct Status {
     pub warnings: Arc<WarningLog>,
 }
 
+/// What `Session::show` finds.
+pub struct Found {
+    pub ready: Option<Ready>,
+    /// How many frames have passed since the last call without being ready in time.
+    pub missed: u32,
+}
+
 /// A frame that is ready.
 pub struct Ready {
     /// Two pictures with the same key are the same.
@@ -162,6 +182,7 @@ impl Session {
                 gpu,
                 loaded: None,
                 error: None,
+                loading: Arc::default(),
                 epoch: 0,
             }),
             wake: Condvar::new(),
@@ -205,19 +226,25 @@ impl Session {
         }
     }
 
-    /// Says what is on now, and so which frames to draw first. Returns the frame if it is
-    /// ready. While the video plays, that can also be the last one before it which is ready,
-    /// but not one from before `shown`, the frame that was on until now.
+    /// Says what is on now, and so which frames to draw first. Finds the frame if it is ready.
+    ///
+    /// `played` is `None` if the video stands still. While it plays, it says how many frames
+    /// were on since it started or was moved, and then the last one of those that is ready
+    /// will do, unless it comes before `shown`, the picture in the window. Returns `None` if
+    /// there is no such composition, or none yet.
     pub fn show(
         &self,
         composition: &str,
         position: u32,
-        playing: bool,
+        played: Option<u64>,
         shown: Option<u32>,
-    ) -> Option<Ready> {
+    ) -> Option<Found> {
+        let playing = played.is_some();
         let mut state = self.shared.lock();
         let next_epoch = state.epoch + 1;
         let loaded = state.loaded.as_mut()?;
+        // Forgetting a lot of frames takes a while, so that waits until others can go on.
+        let mut old = None;
         let chosen = loaded.view.as_ref();
         let mut wake = false;
         let mut epoch = None;
@@ -225,7 +252,7 @@ impl Session {
             let info = loaded.compositions.iter().find(|c| c.id == composition)?;
             epoch = Some(next_epoch);
             wake = true;
-            loaded.view = Some(View {
+            old = loaded.view.replace(View {
                 epoch: next_epoch,
                 composition: info.clone(),
                 position,
@@ -236,15 +263,21 @@ impl Session {
         }
         let view = loaded.view.as_mut()?;
         wake |= (view.position, view.playing) != (position, playing);
-        (view.position, view.playing) = (position, playing);
+        let last = std::mem::replace(&mut view.position, position);
+        view.playing = playing;
 
         let duration = view.composition.duration_in_frames;
-        let back = match shown {
-            Some(shown) if playing => until(shown, position, duration),
-            _ => 0,
+        // No frame from before the start or the last move, and none from before `from`.
+        let since = |from: u32| {
+            let played = u32::try_from(played.unwrap_or(0)).unwrap_or(u32::MAX);
+            until(from, position, duration).min(played)
         };
-        let ready = (0..=back).find_map(|distance| {
-            let frame = later(position, duration - distance % duration, duration);
+        let before = |distance: u32| later(position, duration - distance % duration, duration);
+        let missed = (1..=since(last))
+            .filter(|&distance| view.frames.get(before(distance)).is_none())
+            .count() as u32;
+        let ready = (0..=shown.map_or(0, since)).find_map(|distance| {
+            let frame = before(distance);
             let picture = view.frames.get(frame)?.clone();
             Some(Ready {
                 key: (view.epoch, frame),
@@ -255,16 +288,23 @@ impl Session {
             state.epoch = epoch;
         }
         drop(state);
+        drop(old);
         if wake {
             self.shared.wake.notify_all();
         }
-        ready
+        Some(Found { ready, missed })
     }
 }
 
 impl Drop for Session {
     fn drop(&mut self) {
-        self.shared.lock().closed = true;
+        let mut state = self.shared.lock();
+        state.closed = true;
+        state.loading.store(true, Ordering::Relaxed);
+        if let Some(loaded) = &state.loaded {
+            loaded.stop.store(true, Ordering::Relaxed);
+        }
+        drop(state);
         self.shared.wake.notify_all();
         for thread in self.threads.drain(..) {
             // A thread that panicked has said so already.
@@ -287,6 +327,7 @@ impl Shared {
 
     /// The thread that loads the project, again and again.
     fn load(&self) {
+        let mut retries = 0;
         loop {
             let mut state = self.lock();
             while !state.stale && !state.closed {
@@ -298,32 +339,50 @@ impl Shared {
             // Before the files are read, so that a change in the meantime isn't missed.
             state.stale = false;
             let gpu = state.gpu.clone();
+            let stop = Arc::<AtomicBool>::default();
+            state.loading = Arc::clone(&stop);
             drop(state);
 
             let console = Console::default();
-            let options = RenderOptions {
-                js: LoadOptions {
-                    input_props: self.source.props.clone(),
-                    time_budget: TIME_BUDGET,
-                    console: console.clone(),
-                    ..LoadOptions::default()
-                },
-                gpu,
-                ..RenderOptions::default()
-            };
+            let mut is_unreadable = false;
             let project = guarded(|| {
-                Project::load(&self.source.root, &self.source.entry, options)
-                    .map_err(|error| error.to_string())
+                let options = RenderOptions {
+                    js: LoadOptions {
+                        input_props: self.source.props.as_ref().map(|read| read()).transpose()?,
+                        time_budget: TIME_BUDGET,
+                        stop: Arc::clone(&stop),
+                        console: console.clone(),
+                        ..LoadOptions::default()
+                    },
+                    gpu,
+                    ..RenderOptions::default()
+                };
+                Project::load(&self.source.root, &self.source.entry, options).map_err(|error| {
+                    is_unreadable = is_read_error(&error);
+                    error.to_string()
+                })
             });
 
             let mut state = self.lock();
+            if is_unreadable && retries < RETRIES {
+                // Until it is loaded, nothing is drawn, because the renderers read it too.
+                state.stale = true;
+                drop(state);
+                retries += 1;
+                std::thread::sleep(RETRY_AFTER);
+                continue;
+            }
+            retries = 0;
+            let mut old = None;
             match project {
                 Ok(project) => {
                     state.epoch += 1;
+                    let next_generation = state.epoch;
                     let mut warnings = WarningLog::default();
                     warnings.add(project.warnings().iter().cloned());
-                    state.loaded = Some(Loaded {
-                        generation: state.epoch,
+                    old = state.loaded.replace(Loaded {
+                        generation: next_generation,
+                        stop,
                         compositions: project.compositions().into(),
                         project: Arc::new(project),
                         logs: console.take().into(),
@@ -335,6 +394,10 @@ impl Shared {
                 Err(error) => state.error = Some(error.into()),
             }
             drop(state);
+            if let Some(old) = old {
+                // Its frames are out of date, also those that take forever.
+                old.stop.store(true, Ordering::Relaxed);
+            }
             (self.changed)();
         }
     }
@@ -366,11 +429,15 @@ impl Shared {
             let mut warnings = Vec::new();
             let mut logs = Vec::new();
             let mut gpu_error = None;
+            let mut is_unreadable = false;
             let image = guarded(|| {
                 // If it panics, the renderer is gone, and the next frame gets a new one.
                 let mut current = match renderer.take() {
                     Some((_, current)) => current,
-                    None => job.project.renderer().map_err(|error| error.to_string())?,
+                    None => job.project.renderer().map_err(|error| {
+                        is_unreadable = is_read_error(&error);
+                        error.to_string()
+                    })?,
                 };
                 let pixels = current.render(&job.composition, job.frame, &mut warnings);
                 logs = current.take_logs();
@@ -389,6 +456,8 @@ impl Shared {
             let mut state = self.lock();
             match gpu_error {
                 Some(error) => state.leave_gpu(job.generation, &error),
+                // The thread that loads the project tries it again, and says what is wrong.
+                None if is_unreadable => state.stale |= state.is_newest(job.generation),
                 None => state.keep(&job, picture, warnings),
             }
             drop(state);
@@ -434,14 +503,15 @@ impl State {
         }
     }
 
+    fn is_newest(&self, generation: u64) -> bool {
+        let loaded = self.loaded.as_ref();
+        loaded.is_some_and(|loaded| loaded.generation == generation)
+    }
+
     /// Draws on the processor from now on, because the GPU failed.
     fn leave_gpu(&mut self, generation: u64, error: &str) {
         // The threads that share the GPU all fail, and some of them later than others.
-        if self
-            .loaded
-            .as_ref()
-            .is_some_and(|l| l.generation == generation)
-        {
+        if self.is_newest(generation) {
             self.gpu = None;
             self.drawing = Drawing::Processor(Some(error.into()));
             // The renderers know their GPU from the project, so it is loaded again.
@@ -458,6 +528,14 @@ fn open_gpu(driver: Option<Driver>) -> (Drawing, Option<Gpu>) {
         Ok(gpu) => (Drawing::Gpu(gpu.name().into()), Some(gpu)),
         Err(error) => (Drawing::Processor(Some(error.into())), None),
     }
+}
+
+/// Whether a file of the project is there but can't be read.
+fn is_read_error(error: &RenderError) -> bool {
+    matches!(
+        error,
+        RenderError::Js(JsError::Io { .. }) | RenderError::FontFile { .. }
+    )
 }
 
 fn is_gpu_error(error: &RenderError) -> bool {
@@ -518,6 +596,17 @@ mod tests {
         wait_for("project", || session.status().error.is_none().then_some(()));
     }
 
+    /// The frame at `position`, or one before it if the video has played for `played` frames.
+    fn show(
+        session: &Session,
+        id: &str,
+        position: u32,
+        played: Option<u64>,
+        shown: Option<u32>,
+    ) -> Option<Ready> {
+        session.show(id, position, played, shown)?.ready
+    }
+
     /// Waits for a frame that isn't the one with the key `old`.
     fn frame(session: &Session, id: &str, position: u32, old: Option<(u64, u32)>) -> Ready {
         wait_for("frame", || {
@@ -525,7 +614,7 @@ mod tests {
             if let (true, Some(error)) = (status.compositions.is_empty(), status.error) {
                 panic!("can't load the project: {error}");
             }
-            let ready = session.show(id, position, false, None)?;
+            let ready = show(session, id, position, None, None)?;
             (Some(ready.key) != old).then_some(ready)
         })
     }
@@ -549,7 +638,7 @@ mod tests {
             assert_eq!(ready.picture.image.unwrap().resolution(), [40, 20]);
         }
         assert_eq!(color(&frame(&session, "Second", 0, None)), Color32::BLUE);
-        assert!(session.show("Third", 0, false, None).is_none());
+        assert!(session.show("Third", 0, None, None).is_none());
         let status = session.status();
         let ids: Vec<_> = status.compositions.iter().map(|c| &*c.id).collect();
         assert_eq!(ids, ["First", "Second"]);
@@ -595,7 +684,7 @@ mod tests {
         let session = start(project.source());
         error(&session);
         assert!(session.status().compositions.is_empty());
-        assert!(session.show("First", 0, false, None).is_none());
+        assert!(session.show("First", 0, None, None).is_none());
         project.save(TWO);
         session.reload();
         wait_until_loaded(&session);
@@ -642,7 +731,7 @@ mod tests {
         let project = TestProject::new(TWO);
         let session = start(project.source());
         // It starts again after frame 9.
-        wait_for("frame", || session.show("First", 8, true, None));
+        wait_for("frame", || show(&session, "First", 8, Some(0), None));
         for later in [9, 0, 1, 7] {
             wait_for("frame in advance", || {
                 let state = session.shared.lock();
@@ -665,15 +754,149 @@ mod tests {
             let view = state.loaded.as_mut().unwrap().view.as_mut().unwrap();
             assert_eq!(view.frames.claim(7, 0, 10), Some(7));
         }
-        let shown = |playing, last| {
-            let ready = session.show("First", 7, playing, last)?;
+        let shown = |played, last| {
+            let ready = show(&session, "First", 7, played, last)?;
             Some(ready.key.1)
         };
-        assert_eq!(shown(true, Some(4)), Some(6));
+        assert_eq!(shown(Some(5), Some(4)), Some(6));
         // But the video never goes back.
-        assert_eq!(shown(true, Some(6)), Some(6));
-        assert_eq!(shown(true, Some(7)), None);
-        assert_eq!(shown(false, Some(4)), None);
+        assert_eq!(shown(Some(5), Some(6)), Some(6));
+        assert_eq!(shown(Some(5), Some(7)), None);
+        assert_eq!(shown(None, Some(4)), None);
+        // It was moved here from frame 4, so frame 6 has nothing to do with it.
+        assert_eq!(shown(Some(0), Some(4)), None);
+    }
+
+    #[test]
+    fn only_frames_that_were_not_ready_in_time_are_missed() {
+        let project = TestProject::new(TWO);
+        let session = start(project.source());
+        for position in 0..10 {
+            frame(&session, "First", position, None);
+        }
+        let missed = |position, played| {
+            let found = session.show("First", position, played, None).unwrap();
+            found.missed
+        };
+        missed(2, None);
+        {
+            // Frame 4 is forgotten, and nobody draws it.
+            let mut state = session.shared.lock();
+            let view = state.loaded.as_mut().unwrap().view.as_mut().unwrap();
+            view.frames = Frames::new(MAX_FRAME_BYTES);
+            for frame in [2, 3, 5, 6, 7, 8, 9, 0, 1] {
+                let image = Ok(Arc::new(ColorImage::filled([1, 1], Color32::RED)));
+                let logs = Arc::default();
+                view.frames.put(frame, Picture { image, logs }, 2, 10);
+            }
+            assert_eq!(view.frames.claim(4, 0, 10), Some(4));
+        }
+        // It moved from 2 to 7 without a jump.
+        assert_eq!(missed(7, Some(5)), 1);
+        // All others were ready, also those that a slow display leaves out.
+        assert_eq!(missed(9, Some(7)), 0);
+        // It was moved to 3, and is on 6 by now.
+        assert_eq!(missed(6, Some(3)), 1);
+        // It was moved from 2 to 5, so frame 4 never had its turn.
+        missed(2, None);
+        assert_eq!(missed(6, Some(1)), 0);
+        assert_eq!(missed(1, Some(0)), 0);
+        assert_eq!(missed(8, None), 0);
+    }
+
+    #[test]
+    fn a_frame_that_takes_forever_is_an_error_but_does_not_hold_up_anything() {
+        let endless = TWO.replace(
+            "  return <Fill",
+            "  while (useCurrentFrame() === 3) {}\n  return <Fill",
+        );
+        let project = TestProject::new(&endless);
+        let session = start(project.source());
+        let failed = frame(&session, "First", 3, None);
+        let text = failed.picture.image.unwrap_err();
+        assert!(text.contains("longer than 2000 ms"), "{text}");
+
+        // The threads that draw such a frame stop as soon as there is a new version.
+        let stopped = |session: &Session| {
+            let state = session.shared.lock();
+            Arc::clone(&state.loaded.as_ref().unwrap().stop)
+        };
+        let old = stopped(&session);
+        project.save(TWO);
+        session.reload();
+        frame(&session, "First", 3, Some(failed.key));
+        assert!(old.load(Ordering::Relaxed));
+        let new = stopped(&session);
+        assert!(!new.load(Ordering::Relaxed));
+        // A version that can't be loaded has no frames, so the last good one goes on.
+        project.save("export default 1 +;");
+        session.reload();
+        error(&session);
+        assert!(!new.load(Ordering::Relaxed));
+        drop(session);
+        assert!(new.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn nothing_is_drawn_while_the_files_are_broken() {
+        let project = TestProject::new(TWO);
+        let session = start(project.source());
+        frame(&session, "First", 0, None);
+        project.save("export default 1 +;");
+        session.reload();
+        error(&session);
+        // A thread that reads the broken files would put an error here.
+        let ready = || show(&session, "First", 7, None, None);
+        assert!(ready().is_none());
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(ready().is_none());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_file_that_is_locked_for_a_moment_is_read_again() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let project = TestProject::new(TWO);
+        let session = start(project.source());
+        let red = frame(&session, "First", 5, None);
+        project.save(&TWO.replace("0, 0)`", "0, 90)`"));
+        let mut options = std::fs::OpenOptions::new();
+        let file = project.root().join("src/index.tsx");
+        let lock = options.read(true).share_mode(0).open(file).unwrap();
+        session.reload();
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(session.status().error, None);
+        drop(lock);
+        let new = frame(&session, "First", 5, Some(red.key));
+        assert_eq!(color(&new), Color32::from_rgb(50, 0, 90));
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_is_an_error() {
+        let project = TestProject::new(TWO);
+        std::fs::remove_file(project.root().join("src/index.tsx")).unwrap();
+        let text = error(&start(project.source()));
+        assert!(text.contains("index.tsx"), "{text}");
+    }
+
+    #[test]
+    fn a_frame_that_the_gpu_cannot_draw_moves_everything_to_the_processor() {
+        // Wider than any texture, and still small.
+        let project =
+            TestProject::new(&TWO.replace("width={40} height={20}", "width={40000} height={2}"));
+        let source = project.source();
+        if source.driver.is_none() {
+            return;
+        }
+        let session = start(source);
+        assert!(matches!(session.status().drawing, Drawing::Gpu(_)));
+        let drawn = wait_for("frame", || show(&session, "First", 5, None, None));
+        assert_eq!(color(&drawn), Color32::from_rgb(50, 0, 0));
+        let Drawing::Processor(Some(reason)) = session.status().drawing else {
+            panic!("the GPU drew it");
+        };
+        assert!(reason.contains("40000x2"), "{reason}");
     }
 
     #[test]
@@ -695,11 +918,21 @@ mod tests {
             color(&frame(&start(source.clone()), "First", 0, None)),
             Color32::RED
         );
-        source.props = Some(json!({ "color": "lime" }));
-        assert_eq!(
-            color(&frame(&start(source), "First", 0, None)),
-            Color32::GREEN
-        );
+        let color_prop = Arc::new(Mutex::new(Ok(json!({ "color": "lime" }))));
+        let read = Arc::clone(&color_prop);
+        source.props = Some(Arc::new(move || read.lock().unwrap().clone()));
+        let session = start(source);
+        let lime = frame(&session, "First", 0, None);
+        assert_eq!(color(&lime), Color32::GREEN);
+
+        // They are read again with the project.
+        *color_prop.lock().unwrap() = Ok(json!({ "color": "blue" }));
+        session.reload();
+        let blue = frame(&session, "First", 0, Some(lime.key));
+        assert_eq!(color(&blue), Color32::BLUE);
+        *color_prop.lock().unwrap() = Err("no props".to_string());
+        session.reload();
+        assert_eq!(error(&session), "no props");
     }
 
     #[test]
@@ -736,7 +969,7 @@ mod tests {
         let mut ready = None;
         while ready.is_none() {
             news.recv_timeout(Duration::from_secs(60)).unwrap();
-            ready = session.show("First", 2, false, None);
+            ready = show(&session, "First", 2, None, None);
         }
     }
 

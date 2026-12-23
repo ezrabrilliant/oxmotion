@@ -3,7 +3,9 @@
 
 mod common;
 
-use std::time::Duration;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
 
 use oxmotion_js::{JsEngine, JsError, LoadOptions, QuickJsEngine};
 
@@ -25,6 +27,26 @@ fn long_running_js_hits_the_time_budget() {
         "{error:?}"
     );
     assert_eq!(error.to_string(), "frame 3: JS ran longer than 200 ms");
+}
+
+#[test]
+fn js_can_be_stopped_from_another_thread() {
+    let main = "export const Main = () => { while (true) {} };\n";
+    let dir = project(&[("src/index.tsx", ENTRY), ("src/Main.tsx", main)]);
+    let options = LoadOptions {
+        time_budget: Duration::from_secs(60),
+        ..LoadOptions::default()
+    };
+    let stop = Arc::clone(&options.stop);
+    let mut engine = QuickJsEngine::load(dir.path(), "src/index.tsx", options).unwrap();
+    let start = Instant::now();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(100));
+        stop.store(true, Ordering::Relaxed);
+    });
+    let error = engine.render_frame("Main", 0).unwrap_err();
+    assert!(matches!(error, JsError::Stopped), "{error:?}");
+    assert!(start.elapsed() < Duration::from_secs(30));
 }
 
 /// The stack oxmotion gives each engine thread (see `QuickJsEngine`).

@@ -1,6 +1,8 @@
 use std::cell::Cell;
 use std::path::Path;
 use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use oxmotion_core::{
@@ -49,6 +51,9 @@ pub struct LoadOptions {
     /// `QuickJsEngine`), and never more than 16 MiB, the most QuickJS can check; 0
     /// means as much as the thread allows.
     pub max_stack_bytes: usize,
+    /// Once this is true, all JS ends soon, with `JsError::Stopped`. Another thread can set
+    /// it when nobody needs the result any more.
+    pub stop: Arc<AtomicBool>,
     /// Where `console.log` goes. Keep a clone to read the messages, also when the loading
     /// fails.
     pub console: Console,
@@ -92,6 +97,7 @@ impl Default for LoadOptions {
             memory_limit_bytes: 512 * 1024 * 1024,
             // About 800 nested components, and 8 MiB to spare on a 16 MiB thread.
             max_stack_bytes: 8 << 20,
+            stop: Arc::default(),
             console: Console::default(),
         }
     }
@@ -184,6 +190,7 @@ impl FailureSite {
 struct Budget {
     deadline: Rc<Cell<Option<Instant>>>,
     expired: Rc<Cell<bool>>,
+    stop: Arc<AtomicBool>,
 }
 
 impl Budget {
@@ -194,7 +201,7 @@ impl Budget {
             if expired {
                 budget.expired.set(true);
             }
-            expired
+            expired || budget.stop.load(Ordering::Relaxed)
         })
     }
 
@@ -228,7 +235,10 @@ impl QuickJsEngine {
         runtime.set_max_stack_size(max_stack);
         let registry = ModuleRegistry::new(root.to_path_buf());
         runtime.set_loader(OxResolver(registry.clone()), OxLoader(registry.clone()));
-        let budget = Budget::default();
+        let budget = Budget {
+            stop: Arc::clone(&options.stop),
+            ..Budget::default()
+        };
         runtime.set_interrupt_handler(Some(budget.handler()));
         let context = Context::full(&runtime)?;
 
@@ -512,6 +522,9 @@ fn convert(
         if let Some(error) = id.and_then(|id| registry.borrow_mut().take_pending_error(id)) {
             return error;
         }
+    }
+    if budget.stop.load(Ordering::Relaxed) {
+        return JsError::Stopped;
     }
     if budget.expired.get() {
         return JsError::Timeout {

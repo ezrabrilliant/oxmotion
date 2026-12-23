@@ -1,5 +1,7 @@
+use std::sync::Arc;
+
 use clap::Args;
-use oxmotion_preview::{PreviewError, Source};
+use oxmotion_preview::{PreviewError, ReadProps, Source};
 use oxmotion_render::Driver;
 
 use crate::project::{ENTRY, find_project, read_props};
@@ -19,17 +21,19 @@ pub struct PreviewArgs {
 pub fn run(args: PreviewArgs) -> Result<(), CliError> {
     let entry = module_path(&args.entry);
     let root = find_project(&entry)?;
-    let props = args.props.as_deref().map(read_props).transpose()?;
-    // The other commands end with this error too, but the window would stay open.
-    if props.as_ref().is_some_and(|props| !props.is_object()) {
+    // The other commands end with these errors too, but the window would stay open.
+    if let Some(props) = &args.props
+        && !read_props(props).map_err(CliError::Usage)?.is_object()
+    {
         return Err(CliError::Usage("--props must be a JSON object".to_string()));
     }
+    let read = |props: String| -> Arc<ReadProps> { Arc::new(move || read_props(&props)) };
     types::update(&root);
     let driver = Driver::from_env().map_err(|error| CliError::Usage(error.to_string()))?;
     let source = Source {
         root,
         entry,
-        props,
+        props: args.props.map(read),
         driver: Some(driver.unwrap_or_default()),
     };
     oxmotion_preview::run(source).map_err(|error: PreviewError| CliError::Usage(error.to_string()))
