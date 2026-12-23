@@ -858,6 +858,68 @@ mod tests {
         assert_eq!(color(&blue), Color32::BLUE);
     }
 
+    /// Makes `a.mp4`, which has another colour after 10 seconds.
+    fn make_video(project: &TestProject, colors: [&str; 2]) {
+        let [first, second] = colors.map(|color| format!("color={color}:s=64x64:r=10:d=10"));
+        let status = std::process::Command::new("ffmpeg")
+            .args(["-v", "error", "-y", "-f", "lavfi", "-i", &first])
+            .args(["-f", "lavfi", "-i", &second])
+            .args(["-filter_complex", "concat"])
+            .arg(project.root().join("new.mp4"))
+            .status()
+            .unwrap();
+        assert!(status.success());
+        // On Windows, that is only possible once no FFmpeg reads the old one any more.
+        wait_for("replaced file", || {
+            let root = project.root();
+            std::fs::rename(root.join("new.mp4"), root.join("a.mp4")).ok()
+        });
+    }
+
+    #[test]
+    #[ignore = "needs FFmpeg"]
+    fn a_video_can_be_moved_through_and_replaced() {
+        let code = TWO
+            .replace("Fill,", "Fill, Video,")
+            .replace(
+                "<Fill style={{ background: `rgb(${useCurrentFrame() * 10}, 0, 0)` }} />",
+                "<Fill><Video src=\"a.mp4\" playbackRate={2} /></Fill>",
+            )
+            .replace("durationInFrames={10}", "durationInFrames={100}");
+        let project = TestProject::new(&code);
+        make_video(&project, ["red", "blue"]);
+        let session = start(project.source());
+        let is_near = |ready: &Ready, expected: Color32| {
+            let pairs = color(ready).to_array().into_iter().zip(expected.to_array());
+            pairs.into_iter().all(|(a, b)| a.abs_diff(b) < 4)
+        };
+        for (position, expected) in [
+            (0, Color32::RED),
+            (99, Color32::BLUE),
+            (30, Color32::RED),
+            (50, Color32::BLUE),
+            (49, Color32::RED),
+        ] {
+            let ready = frame(&session, "First", position, None);
+            assert!(is_near(&ready, expected), "{position}: {:?}", color(&ready));
+        }
+        let old = frame(&session, "First", 99, None);
+        make_video(&project, ["blue", "red"]);
+        session.reload();
+        let new = frame(&session, "First", 99, Some(old.key));
+        assert!(is_near(&new, Color32::RED), "{:?}", color(&new));
+
+        // It closes at once, also while it waits for a picture. Then nothing reads the file.
+        show(&session, "First", 60, None, None);
+        let since = std::time::Instant::now();
+        drop(session);
+        assert!(since.elapsed() < Duration::from_secs(1));
+        wait_for("deleted file", || {
+            std::fs::remove_file(project.root().join("a.mp4")).ok()
+        });
+        assert!(since.elapsed() < Duration::from_secs(3));
+    }
+
     /// Waits for a sound that isn't `old`, and which is on in the meantime.
     fn sound(session: &Session, old: Option<&Arc<Recording>>) -> Arc<Recording> {
         wait_for("sound", || {

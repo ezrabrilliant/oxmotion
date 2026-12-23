@@ -42,6 +42,12 @@ pub trait PictureFiles {
 
     /// What the video file `src` shows at a moment.
     fn video(&self, src: &str, moment: &Moment) -> Result<VideoPicture, String>;
+
+    /// Is called once for each frame with all of its videos, before `video` with each of them.
+    /// They can be decoded at the same time.
+    fn prepare_videos(&self, videos: &[(&str, Moment)]) {
+        let _ = videos;
+    }
 }
 
 /// What one picture element draws.
@@ -81,6 +87,15 @@ impl PictureReader {
         styles: &[Style],
         warnings: &mut Vec<Warning>,
     ) -> Result<Vec<Option<Picture>>, SceneError> {
+        if let Some(files) = &self.files {
+            let nodes = tree.nodes.iter();
+            let videos = nodes.filter(|node| node.kind == ElementKind::Video);
+            let videos = videos.filter_map(|node| match node.props.get("src")? {
+                StyleValue::Text(src) => Some((src.as_str(), moment(node))),
+                _ => None,
+            });
+            files.prepare_videos(&videos.collect::<Vec<_>>());
+        }
         let nodes = tree.nodes.iter().zip(styles);
         let mut read = |(node, style): (&Node, &Style)| {
             let mut props = Props { node, warnings };
@@ -96,7 +111,7 @@ impl PictureReader {
                     Some(drawing::picture(drawing, &mut props))
                 }
                 ElementKind::Video => {
-                    let moment = props.moment();
+                    let moment = moment(node);
                     let video = self.file(&props, |files, src| files.video(src, &moment))?;
                     Some(image::video(video, &mut props))
                 }
@@ -290,20 +305,6 @@ impl<'a> Props<'a> {
         Some(self.node.props.get(name)?.css_text())
     }
 
-    /// Which moment of its file a `<Video>` shows.
-    fn moment(&self) -> Moment {
-        let number = |name| match self.node.props.get(name) {
-            Some(StyleValue::Number(number)) => Some(*number),
-            _ => None,
-        };
-        Moment {
-            start: number("start").unwrap_or(0.0),
-            end: number("end"),
-            elapsed: number("elapsed").unwrap_or(0.0),
-            is_loop: number("loop").is_some(),
-        }
-    }
-
     /// The prop that `value` reads, or `None` if it isn't set or can't be read.
     fn read<T>(
         &mut self,
@@ -317,6 +318,20 @@ impl<'a> Props<'a> {
                 None
             }
         }
+    }
+}
+
+/// Which moment of its file a `<Video>` shows.
+fn moment(node: &Node) -> Moment {
+    let number = |name| match node.props.get(name) {
+        Some(StyleValue::Number(number)) => Some(*number),
+        _ => None,
+    };
+    Moment {
+        start: number("start").unwrap_or(0.0),
+        end: number("end"),
+        elapsed: number("elapsed").unwrap_or(0.0),
+        is_loop: number("loop").is_some(),
     }
 }
 
@@ -457,6 +472,54 @@ mod tests {
             styled(r#""width":80,"height":80,"objectFit":"fill","borderRadius":8"#),
             "fill 0 0 80x80 r=8  image(\"a.mp4\" 20x20 matrix(4 0 0 4 0 0))\n"
         );
+    }
+
+    #[test]
+    fn all_videos_are_prepared_before_the_first_one_is_needed() {
+        /// What it was asked for.
+        #[derive(Clone, Default)]
+        struct Asked(std::rc::Rc<std::cell::RefCell<Vec<String>>>);
+
+        impl PictureFiles for Asked {
+            fn image(&self, src: &str) -> Result<Arc<Image>, String> {
+                Files.image(src)
+            }
+
+            fn drawing(&self, src: &str, color: Color) -> Result<Arc<Drawing>, String> {
+                Files.drawing(src, color)
+            }
+
+            fn video(&self, src: &str, moment: &Moment) -> Result<VideoPicture, String> {
+                self.0
+                    .borrow_mut()
+                    .push(format!("{src} {}", moment.elapsed));
+                Files.video("a.mp4", moment)
+            }
+
+            fn prepare_videos(&self, videos: &[(&str, Moment)]) {
+                let videos = videos.iter();
+                let videos = videos.map(|(src, moment)| format!("{src} {}", moment.elapsed));
+                let videos: Vec<String> = videos.collect();
+                self.0.borrow_mut().push(videos.join(", "));
+            }
+        }
+
+        let asked = Asked::default();
+        let mut scenes = SceneBuilder::new(test_fonts()).with_files(asked.clone());
+        let mut build = |nodes: &str| {
+            let built = scenes.build(&tree(nodes), 200, 100, &mut Vec::new());
+            built.unwrap();
+            std::mem::take(&mut *asked.0.borrow_mut())
+        };
+        let nodes = r#"[
+            {"kind":"Box","parent":null},
+            {"kind":"Video","parent":0,"props":{"src":"b.mp4","elapsed":1.5}},
+            {"kind":"Img","parent":0,"props":{"src":"a.png"}},
+            {"kind":"Video","parent":0,"props":{"src":"c.mp4","elapsed":2}}
+        ]"#;
+        assert_eq!(build(nodes), ["b.mp4 1.5, c.mp4 2", "b.mp4 1.5", "c.mp4 2"]);
+        // So that those of the frame before can be forgotten.
+        assert_eq!(build(r#"[{"kind":"Box","parent":null}]"#), [""]);
     }
 
     #[test]

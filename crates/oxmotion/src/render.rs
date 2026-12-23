@@ -82,18 +82,20 @@ pub fn run(args: RenderArgs) -> Result<(), CliError> {
     types::update(&root);
     // First of all, so that nobody waits for a video that can't be written.
     let ffmpeg = Ffmpeg::find().map_err(|e| CliError::Usage(e.to_string()))?;
-    let options = RenderOptions {
-        js: LoadOptions {
-            input_props,
-            ..LoadOptions::default()
-        },
-        gpu: gpu::open(args.gpu)?,
-        ..RenderOptions::default()
-    };
-
+    let gpu = gpu::open(args.gpu)?;
     let cancelled = Arc::new(AtomicBool::new(false));
     signals::cancel_on_signal(&cancelled)
         .map_err(|e| CliError::Usage(format!("can't listen for Ctrl+C: {e}")))?;
+    let options = RenderOptions {
+        js: LoadOptions {
+            input_props,
+            // A frame can take long, or wait for the picture of a video.
+            stop: Arc::clone(&cancelled),
+            ..LoadOptions::default()
+        },
+        gpu,
+        ..RenderOptions::default()
+    };
 
     let console = options.js.console.clone();
     let project = Project::load(&root, ENTRY, options);

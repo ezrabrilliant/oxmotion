@@ -7,16 +7,14 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use oxmotion_core::Sound;
 use oxmotion_ffmpeg::{Ffmpeg, ProcessError};
 
-use super::decode::{channels, decode};
+use super::decode::{Format, decode, probe};
 use super::error::{SoundError, SoundProblem};
 use super::mix::{Mix, Part};
 use super::range::{Need, needs};
 use super::track::Soundtrack;
+use crate::parallel::in_parallel;
 use crate::version::Version;
-use crate::video;
-
-/// The most FFmpegs that decode at the same time.
-const MAX_PROCESSES: usize = 8;
+use crate::video::{self, VideoError};
 
 /// For how many mixes a sound that isn't needed any more is kept.
 const KEPT_FOR: u64 = 4;
@@ -38,7 +36,7 @@ struct Known {
 struct KnownFile {
     version: Version,
     /// `None` if it has no sound.
-    channels: Option<u16>,
+    format: Option<Format>,
     /// When its pictures end, in seconds, if that was needed.
     end: Option<f64>,
 }
@@ -70,36 +68,36 @@ impl Sounds {
         }
     }
 
-    /// A file, as it is now, and its number of channels.
+    /// A file, as it is now, and what its sound is like.
     fn find(
         &self,
         ffmpeg: &Ffmpeg,
         root: &Path,
         src: &str,
-    ) -> Result<(Version, u16), SoundProblem> {
+    ) -> Result<(Version, Format), SoundProblem> {
         let version = Version::find(root, src)?;
         let known = self.lock().files.get(src).and_then(|known| {
             let is_same = known.version == version;
-            is_same.then_some(known.channels)
+            is_same.then_some(known.format)
         });
-        let channels = match known {
-            Some(channels) => channels,
+        let format = match known {
+            Some(format) => format,
             None => {
-                let channels = match channels(ffmpeg, &version.file, src) {
+                let format = match probe(ffmpeg, &version.file, src) {
                     Err(SoundProblem::Silent { .. }) => None,
-                    channels => Some(channels?),
+                    format => Some(format?),
                 };
                 let file = KnownFile {
                     version: version.clone(),
-                    channels,
+                    format,
                     end: None,
                 };
                 self.lock().files.insert(src.to_string(), file);
-                channels
+                format
             }
         };
-        match channels {
-            Some(channels) => Ok((version, channels)),
+        match format {
+            Some(format) => Ok((version, format)),
             None => Err(SoundProblem::Silent {
                 path: src.to_string(),
             }),
@@ -114,6 +112,7 @@ impl Sounds {
         root: &Path,
         src: &str,
         is_loop: bool,
+        cancelled: &AtomicBool,
     ) -> Result<Option<f64>, SoundProblem> {
         let version = match self.find(ffmpeg, root, src) {
             Ok((version, _)) => version,
@@ -133,7 +132,12 @@ impl Sounds {
         if known.is_some() {
             return Ok(known);
         }
-        let end = video::length(ffmpeg, &version.file, src)? as f64 / video::SECOND as f64;
+        let end = match video::length(ffmpeg, &version.file, src, cancelled) {
+            Err(VideoError::Cancelled) => {
+                return Err(SoundProblem::Ffmpeg(ProcessError::Cancelled));
+            }
+            end => end?,
+        };
         if let Some(file) = self.lock().files.get_mut(src).filter(is_same) {
             file.end = Some(end);
         }
@@ -162,7 +166,7 @@ impl Sounds {
             if cancelled.load(Ordering::Relaxed) {
                 return Err(SoundProblem::Ffmpeg(ProcessError::Cancelled));
             }
-            self.video(ffmpeg, root, src, is_loop)
+            self.video(ffmpeg, root, src, is_loop, cancelled)
         });
         let mut ends = HashMap::new();
         let mut error: Option<(usize, SoundProblem)> = None;
@@ -263,7 +267,7 @@ impl Sounds {
         if cancelled.load(Ordering::Relaxed) {
             return Err(SoundProblem::Ffmpeg(ProcessError::Cancelled));
         }
-        let (version, channels) = self.find(ffmpeg, root, &need.src)?;
+        let (version, format) = self.find(ffmpeg, root, &need.src)?;
         let Range { start, end } = need.range;
         for known in &mut self.lock().parts {
             let has_all = known.part.start <= start && end <= known.end;
@@ -276,7 +280,7 @@ impl Sounds {
             ffmpeg,
             &version.file,
             &need.src,
-            channels,
+            format,
             &need.range,
             cancelled,
         )?;
@@ -300,32 +304,6 @@ pub fn find_sound(root: &Path, sound: &Sound) -> Result<(), SoundError> {
         Ok(_) => Ok(()),
         Err(error) => Err(SoundError::new(sound, error.into())),
     }
-}
-
-/// Calls `work` with each item, on as many threads as FFmpegs may run.
-fn in_parallel<T: Sync, R: Send>(items: &[T], work: impl Fn(&T) -> R + Sync) -> Vec<R> {
-    let next = AtomicUsize::new(0);
-    let run = || {
-        let mut done = Vec::new();
-        loop {
-            let index = next.fetch_add(1, Ordering::Relaxed);
-            let Some(item) = items.get(index) else {
-                return done;
-            };
-            done.push((index, work(item)));
-        }
-    };
-    let mut results: Vec<(usize, R)> = std::thread::scope(|scope| {
-        let count = items.len().min(MAX_PROCESSES);
-        let threads: Vec<_> = (0..count).map(|_| scope.spawn(run)).collect();
-        let results = threads.into_iter().map(|thread| {
-            let result = thread.join();
-            result.unwrap_or_else(|panic| std::panic::resume_unwind(panic))
-        });
-        results.flatten().collect()
-    });
-    results.sort_by_key(|(index, _)| *index);
-    results.into_iter().map(|(_, result)| result).collect()
 }
 
 #[cfg(test)]

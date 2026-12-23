@@ -25,4 +25,8 @@ pub enum VideoError {
 
     #[error("can't decode {path}: {message}")]
     Broken { path: String, message: String },
+
+    /// Nobody needs the picture any more.
+    #[error("cancelled")]
+    Cancelled,
 }

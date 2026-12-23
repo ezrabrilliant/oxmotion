@@ -30,6 +30,9 @@ pub(super) struct Light {
 enum Curve {
     /// That of usual videos, which is also that of the result.
     Usual,
+    /// The light to the power of this. Old televisions had 2.2 or 2.8, and some programs write
+    /// videos with the light itself.
+    Power(f64),
     /// SMPTE ST 2084, "PQ". HDR10 has it.
     Pq,
     /// ARIB STD-B67, "HLG". Phones record it.
@@ -37,7 +40,8 @@ enum Curve {
 }
 
 // Calculated from the coordinates of the colours in ITU-R BT.2020, SMPTE EG 432 (Display P3),
-// EBU Tech 3213 (PAL), SMPTE 170M (NTSC) and ITU-R BT.709.
+// EBU Tech 3213 (PAL), SMPTE 170M (NTSC) and ITU-R BT.709. The last three have another white,
+// which becomes that of a usual screen with the method of Bradford.
 const SAME: [[f32; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
 const FROM_BT2020: [[f32; 3]; 3] = [
     [1.660_491, -0.587_641, -0.072_85],
@@ -60,12 +64,33 @@ const FROM_NTSC: [[f32; 3]; 3] = [
     [-0.001_622, -0.004_37, 1.005_992],
 ];
 
+/// Cinemas, SMPTE RP 431-2.
+const FROM_CINEMA: [[f32; 3]; 3] = [
+    [1.157_516, -0.154_962, -0.002_554],
+    [-0.0415, 1.045_568, -0.004_068],
+    [-0.018_05, -0.078_578, 1.096_628],
+];
+const FROM_FILM: [[f32; 3]; 3] = [
+    [1.346_176, -0.339_195, -0.006_981],
+    [-0.047_351, 1.066_052, -0.018_701],
+    [-0.021_665, -0.061_313, 1.082_978],
+];
+/// NTSC as it was in 1953.
+const FROM_OLD_NTSC: [[f32; 3]; 3] = [
+    [1.486_157, -0.403_555, -0.082_602],
+    [-0.025_101, 0.954_025, 0.071_076],
+    [-0.027_224, -0.044_095, 1.071_319],
+];
+
 impl Light {
     /// `None` if a usual screen shows the values as they are.
     pub(super) fn new(tags: &Tags<'_>) -> Option<Self> {
         let curve = match tags.transfer {
             "smpte2084" => Curve::Pq,
             "arib-std-b67" => Curve::Hlg,
+            "linear" => Curve::Power(1.0),
+            "bt470m" => Curve::Power(2.2),
+            "bt470bg" => Curve::Power(2.8),
             _ => Curve::Usual,
         };
         let mix = match tags.primaries {
@@ -73,16 +98,17 @@ impl Light {
             "smpte432" => FROM_P3,
             "bt470bg" => FROM_PAL,
             "smpte170m" | "smpte240m" => FROM_NTSC,
-            "unknown" | "" if curve != Curve::Usual || tags.space.starts_with("bt2020") => {
-                FROM_BT2020
-            }
+            "smpte431" => FROM_CINEMA,
+            "film" => FROM_FILM,
+            "bt470m" => FROM_OLD_NTSC,
+            "unknown" | "" if curve.is_hdr() || tags.space.starts_with("bt2020") => FROM_BT2020,
             _ => SAME,
         };
         (curve != Curve::Usual || mix != SAME).then_some(Light { curve, mix })
     }
 
     pub(super) fn is_hdr(self) -> bool {
-        self.curve != Curve::Usual
+        self.curve.is_hdr()
     }
 
     /// Converts the red, green and blue of a pixel, whose levels have `STEP_BITS` bits after
@@ -103,7 +129,7 @@ impl Light {
         move |rgb| {
             let rgb = rgb.map(|value| light[value.clamp(0, WHITE) as usize]);
             let gain = match self.curve {
-                Curve::Usual => 1.0,
+                Curve::Usual | Curve::Power(_) => 1.0,
                 Curve::Pq => gain(brightest(rgb)),
                 Curve::Hlg => {
                     let [red, green, blue] = rgb;
@@ -127,11 +153,16 @@ fn brightest([red, green, blue]: [f32; 3]) -> f32 {
 }
 
 impl Curve {
+    fn is_hdr(self) -> bool {
+        matches!(self, Curve::Pq | Curve::Hlg)
+    }
+
     /// The light of a value from 0 to 1. That of a usual white is 1.
     fn light(self, value: f64) -> f64 {
         match self {
             Curve::Usual if value <= 0.040_45 => value / 12.92,
             Curve::Usual => ((value + 0.055) / 1.055).powf(2.4),
+            Curve::Power(power) => value.powf(power),
             Curve::Pq => {
                 let power = value.powf(32.0 / 2523.0);
                 let light = (power - 3424.0 / 4096.0).max(0.0);
@@ -228,7 +259,16 @@ mod tests {
 
     #[test]
     fn grays_stay_gray() {
-        for primaries in ["bt2020", "smpte432", "bt470bg", "smpte170m"] {
+        let primaries = [
+            "bt2020",
+            "smpte432",
+            "bt470bg",
+            "smpte170m",
+            "smpte431",
+            "film",
+            "bt470m",
+        ];
+        for primaries in primaries {
             for level in 0..=255u8 {
                 let gray = [f64::from(level) / 255.0; 3];
                 assert_eq!(shown(primaries, "bt709", gray), [level; 3], "{primaries}");
@@ -270,6 +310,12 @@ mod tests {
         assert_near(shown("smpte432", "bt709", skin), [235, 169, 91]);
         assert_near(shown("bt470bg", "bt709", skin), [227, 172, 107]);
         assert_near(shown("smpte170m", "smpte170m", skin), [222, 173, 105]);
+        assert_near(shown("smpte431", "bt709", skin), [232, 169, 92]);
+        assert_near(shown("film", "bt709", skin), [240, 170, 93]);
+        assert_near(shown("bt470m", "bt709", skin), [248, 166, 93]);
+        assert_near(shown("bt709", "linear", skin), [241, 214, 171]);
+        assert_near(shown("bt709", "bt470m", skin), [226, 173, 104]);
+        assert_near(shown("bt709", "bt470bg", skin), [218, 156, 81]);
     }
 
     #[test]
