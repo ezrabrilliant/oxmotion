@@ -19,3 +19,6 @@ pub use engine::{JsEngine, LoadOptions, QuickJsEngine};
 pub use error::{JsError, StackFrame};
 pub use text::TextMeasurer;
 pub use transform::{Transformed, transform};
+
+/// The licences of the projects whose code `Easing` follows.
+pub const THIRD_PARTY_LICENSES: &str = include_str!("../THIRD-PARTY-LICENSES.txt");

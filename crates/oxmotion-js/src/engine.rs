@@ -269,7 +269,7 @@ impl QuickJsEngine {
             let install: Function = clock_module.get("installClock")?;
             install.call::<_, ()>((milliseconds(options.now),))?;
             import(&ctx, "oxmotion/internal/random.ts").map_err(fail)?;
-            import(&ctx, "oxmotion/internal/numbers.ts").map_err(fail)?;
+            import(&ctx, "oxmotion/internal/locale.ts").map_err(fail)?;
             let native_module = import(&ctx, "oxmotion/internal/native.ts").map_err(fail)?;
             let install: Function = native_module.get("installNative")?;
             let functions = native_functions(&ctx, &registry)?;

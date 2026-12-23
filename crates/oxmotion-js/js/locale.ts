@@ -1,6 +1,6 @@
 // QuickJS has no Intl, and its own toLocaleString() ignores what it is given: a counter would
-// show 1234567 instead of 1,234,567, without an error. This one formats numbers like "en-US",
-// and says so if something else is asked for.
+// show 1234567 instead of 1,234,567, and a date would never be in German, without an error.
+// These format like "en-US", and say so if something else is asked for.
 
 export {};
 
@@ -64,8 +64,10 @@ function digits(name: string, value: number | undefined): number | undefined {
   throw new RangeError(`toLocaleString(): ${name} must be a whole number from 0 to 100, got ${String(value)}`);
 }
 
+const isEnglish = (locale: unknown) => locale === undefined || locale === "en-US" || locale === "en";
+
 function toLocaleString(this: number | bigint, locale?: unknown, options?: object): string {
-  if (locale !== undefined && locale !== "en-US" && locale !== "en") {
+  if (!isEnglish(locale)) {
     throw new RangeError(
       `toLocaleString(): oxmotion only formats numbers like "en-US", such as 1,234.5 (got ${JSON.stringify(locale)}); to change the separators, use replaceAll()`,
     );
@@ -79,4 +81,28 @@ function toLocaleString(this: number | bigint, locale?: unknown, options?: objec
 }
 for (const prototype of [Number.prototype, BigInt.prototype]) {
   Object.defineProperty(prototype, "toLocaleString", { value: toLocaleString, writable: true, configurable: true });
+}
+
+const twoDigits = (value: number) => String(value).padStart(2, "0");
+const day = (date: Date) => `${date.getMonth() + 1}/${date.getDate()}/${date.getFullYear()}`;
+const time = (date: Date) => {
+  const hours = date.getHours();
+  const minutes = `${twoDigits(date.getMinutes())}:${twoDigits(date.getSeconds())}`;
+  return `${hours % 12 || 12}:${minutes} ${hours < 12 ? "AM" : "PM"}`;
+};
+const DATE_FORMATS = {
+  toLocaleString: (date: Date) => `${day(date)}, ${time(date)}`,
+  toLocaleDateString: day,
+  toLocaleTimeString: time,
+};
+for (const [name, format] of Object.entries(DATE_FORMATS)) {
+  const value = function (this: Date, locale?: unknown, options?: object): string {
+    if (!isEnglish(locale) || Object.keys(options ?? {}).length > 0) {
+      throw new RangeError(
+        `${name}(): oxmotion only formats dates like "en-US" without options, such as ${format(new Date(2026, 11, 24, 18, 30))}; for others, use getDate(), getMonth() and getFullYear(), or a package such as date-fns`,
+      );
+    }
+    return Number.isNaN(this.getTime()) ? "Invalid Date" : format(this);
+  };
+  Object.defineProperty(Date.prototype, name, { value, writable: true, configurable: true });
 }

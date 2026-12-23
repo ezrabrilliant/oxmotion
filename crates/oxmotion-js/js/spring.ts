@@ -1,7 +1,16 @@
 // spring() and measureSpring(): a damped spring solved in closed form. The results
 // match Remotion's functions of the same name (see tests/fixtures/remotion).
 
-export type SpringConfig = { mass: number; damping: number; stiffness: number; overshootClamping: boolean };
+export type SpringConfig = {
+  /** How heavy the thing at the spring is. More is slower [default: 1]. */
+  mass: number;
+  /** What brakes the spring. With more, it swings less [default: 10]. */
+  damping: number;
+  /** How strongly the spring pulls. More is faster [default: 100]. */
+  stiffness: number;
+  /** Stops the spring at its target, instead of swinging past it [default: false]. */
+  overshootClamping: boolean;
+};
 
 const DEFAULT_CONFIG: SpringConfig = { mass: 1, damping: 10, stiffness: 100, overshootClamping: false };
 
@@ -36,15 +45,28 @@ function progress(t: number, c: SpringConfig): number {
   return 1 - Math.exp(-w0 * t) * (1 + w0 * t);
 }
 
-export type MeasureSpringOptions = { fps: number; config?: Partial<SpringConfig>; threshold?: number };
+export type MeasureSpringOptions = {
+  /** Usually from `useVideoConfig()`. */
+  fps: number;
+  /** The kind of spring, as for `spring()`. */
+  config?: Partial<SpringConfig>;
+  /** How close to the end counts as rest [default: 0.005]. */
+  threshold?: number;
+};
 
 /** Frames a spring must stay within the threshold, after it first gets there, to settle. */
 const SETTLE_FRAMES = 20;
 /** Where measureSpring gives up on a spring that never settles. */
 const MAX_FRAMES = 100_000;
 
+/** How many frames a spring needs to come to rest. */
+export function measureSpring({ fps, config, threshold = 0.005 }: MeasureSpringOptions): number {
+  if (!(fps > 0)) throw new Error(`measureSpring: fps must be a positive number, got ${fps}`);
+  return settleFrames(fps, { ...DEFAULT_CONFIG, ...config }, threshold, "measureSpring: threshold");
+}
+
 /**
- * How many frames the spring needs to settle within `threshold` of its target.
+ * measureSpring's frame count.
  *
  * From the first frame within the threshold, the next 20 frames must stay within it
  * too. A frame outside it restarts the count from the frame after it, which then needs
@@ -52,16 +74,9 @@ const MAX_FRAMES = 100_000;
  * its swings stays close to the target for about 20 frames, even if a later swing leaves
  * the threshold again. This is the rule Remotion's outputs follow, 20/19 asymmetry
  * included (tests/fixtures/remotion), and like Remotion it ignores overshootClamping.
- */
-export function measureSpring({ fps, config, threshold = 0.005 }: MeasureSpringOptions): number {
-  if (!(fps > 0)) throw new Error(`measureSpring: fps must be a positive number, got ${fps}`);
-  return settleFrames(fps, { ...DEFAULT_CONFIG, ...config }, threshold, "measureSpring: threshold");
-}
-
-/**
- * measureSpring's frame count. A threshold below 0 is an error (`option` names it), and
- * one of 0 gives Infinity, as a spring never reaches its target exactly; Remotion's
- * outputs do the same.
+ *
+ * A threshold below 0 is an error (`option` names it), and one of 0 gives Infinity, as a
+ * spring never reaches its target exactly; Remotion's outputs do the same.
  */
 function settleFrames(fps: number, c: SpringConfig, threshold: number, option: string): number {
   if (threshold < 0) throw new Error(`${option} must be 0 or more, got ${threshold}`);
@@ -88,16 +103,19 @@ export type SpringOptions = {
   frame: number;
   /** Usually from `useVideoConfig()`. */
   fps: number;
+  /** The kind of spring: `damping`, `stiffness`, `mass` and `overshootClamping`. */
   config?: Partial<SpringConfig>;
   /** The value at the start [default: 0]. */
   from?: number;
   /** The value at rest [default: 1]. */
   to?: number;
+  /** Runs the spring backwards, from `to` to `from` [default: false]. */
   reverse?: boolean;
-  /** Frames to wait before the spring starts. */
+  /** Frames to wait before the spring starts [default: 0]. */
   delay?: number;
   /** Stretches the spring so that it comes to rest after this many frames. */
   durationInFrames?: number;
+  /** How close to the end counts as rest for `durationInFrames` and `reverse` [default: 0.005]. */
   durationRestThreshold?: number;
 };
 

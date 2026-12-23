@@ -46,8 +46,8 @@ const BUILTINS: &[(&str, &str)] = &[
     ("oxmotion/internal/audio.ts", include_str!("../js/audio.ts")),
     ("oxmotion/internal/clip.ts", include_str!("../js/clip.ts")),
     (
-        "oxmotion/internal/numbers.ts",
-        include_str!("../js/numbers.ts"),
+        "oxmotion/internal/locale.ts",
+        include_str!("../js/locale.ts"),
     ),
     (
         "oxmotion/internal/random.ts",

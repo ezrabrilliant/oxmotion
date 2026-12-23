@@ -9,7 +9,7 @@ pub fn run() {
 oxmotion {version} is licensed under MIT or Apache-2.0, at your choice:
 {repository}
 
-It contains two fonts.
+It contains two fonts, and code that follows other projects.
 
 Inter, for videos and for the window of the preview:
 
@@ -17,10 +17,13 @@ Inter, for videos and for the window of the preview:
 
 Hack, for code in the window of the preview:
 
-{hack}",
+{hack}
+
+{code}",
         version = env!("CARGO_PKG_VERSION"),
         repository = env!("CARGO_PKG_REPOSITORY"),
         inter = oxmotion_render::INTER_LICENSE.trim_end(),
-        hack = oxmotion_preview::HACK_LICENSE,
+        hack = oxmotion_preview::HACK_LICENSE.trim_end(),
+        code = oxmotion_render::THIRD_PARTY_LICENSES,
     );
 }

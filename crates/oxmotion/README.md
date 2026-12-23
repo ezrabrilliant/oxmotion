@@ -24,7 +24,7 @@ export function Intro() {
 }
 ```
 
-You need [Rust](https://rustup.rs), a C compiler and [FFmpeg](https://ffmpeg.org) 6 or newer, and on Linux the headers of ALSA (`sudo apt install libasound2-dev pkg-config`).
+You need [Rust](https://rustup.rs) 1.99 or newer, a C compiler and [FFmpeg](https://ffmpeg.org) 6 or newer, and on Linux the headers of ALSA (`sudo apt install libasound2-dev pkg-config`).
 
 ```sh
 cargo install --locked oxmotion
@@ -34,8 +34,10 @@ oxmotion preview
 oxmotion render Intro
 ```
 
+The first command takes a few minutes, because it compiles everything.
+
 - [What it can do, and how fast it is](https://github.com/ezrabrilliant/oxmotion#readme)
 - [Reference](https://github.com/ezrabrilliant/oxmotion/blob/main/docs/reference.md)
 - [Examples](https://github.com/ezrabrilliant/oxmotion/tree/main/examples)
 
-Licensed under MIT or Apache-2.0, at your option. The fonts in it have their own licences, which `oxmotion licenses` prints.
+Licensed under MIT or Apache-2.0, at your option. The fonts and some of the code in it have their own licences, which `oxmotion licenses` prints.

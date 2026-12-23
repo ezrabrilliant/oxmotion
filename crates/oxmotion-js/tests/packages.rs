@@ -400,7 +400,7 @@ fn commonjs_packages_are_errors_that_name_them() {
     let import = ("src/value.ts", "import x from 'old';\nexport default x;");
     assert_eq!(
         error(&[("node_modules/old/index.js", commonjs), import]),
-        "can't import \"old\" from src/value.ts: the package old is a CommonJS module, and oxmotion only loads ES modules (node_modules/old/index.js)"
+        "can't import \"old\" from src/value.ts: the package old is a CommonJS module, and oxmotion only loads ES modules (node_modules/old/index.js). To convert it, run `npx esbuild old --bundle --format=esm --outfile=src/old.js`, and import that file"
     );
     // Code that is only allowed outside of ES modules.
     let sloppy = "var x = 010;\nwith (x) {}\nexports.x = x;";
@@ -414,7 +414,7 @@ fn commonjs_packages_are_errors_that_name_them() {
     ];
     assert_eq!(
         error(&by_a_package),
-        "can't import \"old/lib\" from node_modules/@a/new/index.js: the package old is a CommonJS module, and oxmotion only loads ES modules (node_modules/old/lib.js)\n    at import (src/value.ts:1:1)"
+        "can't import \"old/lib\" from node_modules/@a/new/index.js: the package old is a CommonJS module, and oxmotion only loads ES modules (node_modules/old/lib.js). To convert it, run `npx esbuild @a/new --bundle --format=esm --outfile=src/new.js`, and import that file\n    at import (src/value.ts:1:1)"
     );
     let only_require = [
         (
@@ -426,7 +426,7 @@ fn commonjs_packages_are_errors_that_name_them() {
     ];
     assert_eq!(
         error(&only_require),
-        "can't import \"old\" from src/value.ts: the package old is a CommonJS module, and oxmotion only loads ES modules"
+        "can't import \"old\" from src/value.ts: the package old is a CommonJS module, and oxmotion only loads ES modules. To convert it, run `npx esbuild old --bundle --format=esm --outfile=src/old.js`, and import that file"
     );
     let own = [
         ("src/old.js", "exports.a = require('./b');"),
@@ -586,6 +586,21 @@ fn a_missing_export_is_an_error_at_the_import() {
         message.starts_with("src/value.ts:1:10: \"oxmotion\" has no export \"useCurentFrame\""),
         "{message}"
     );
+    // Names that people know from elsewhere.
+    for (name, expected) in [
+        (
+            "useState",
+            "has no export \"useState\"; each frame is drawn on its own",
+        ),
+        (
+            "AbsoluteFill",
+            "has no export \"AbsoluteFill\"; here, it is called Fill\n",
+        ),
+    ] {
+        let code = format!("import {{ {name} }} from \"oxmotion\";\nexport default {name};");
+        let message = error(&[("src/value.ts", &code)]);
+        assert!(message.contains(expected), "{message}");
+    }
 }
 
 #[test]

@@ -61,7 +61,6 @@ export function Chart() {
         ) : null,
       )}
 
-      <Path d={`${line} V${plot.bottom} H${plot.left} Z`} fill={red} style={{ position: "absolute", left: 0, top: 0, width, height, opacity: 0.1 }} />
       <Path
         d={line}
         fill="none"
@@ -72,7 +71,7 @@ export function Chart() {
         style={{ position: "absolute", left: 0, top: 0, width, height, opacity: intro }}
       />
       <Box style={{ position: "absolute", left: x(now), top: y(ppm), opacity: intro }}>
-        <Box style={{ position: "absolute", left: -17, top: -17, width: 34, height: 34, borderRadius: 17, background: red, border: `6px solid ${paper}` }} />
+        <Box style={{ position: "absolute", left: -12, top: -12, width: 24, height: 24, borderRadius: 12, background: red, boxShadow: `0 0 0 6px ${paper}` }} />
         <Box style={{ position: "absolute", left: 36, top: -44, flexDirection: "column" }}>
           <Text style={{ fontSize: 56, fontWeight: 700, lineHeight: 1.1, whiteSpace: "nowrap", color: ink }}>{ppm.toFixed(1)}</Text>
           <Text style={{ fontSize: 30, lineHeight: 1.2, color: quiet }}>{data[Math.round(now)]!.year}</Text>

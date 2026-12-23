@@ -253,7 +253,35 @@ fn numbers_have_separators() {
 }
 
 #[test]
-fn number_formats_that_do_not_exist_are_errors() {
+fn dates_are_formatted_like_en_us() {
+    // What Chrome and Node.js return, but for the space before AM and PM, which is a narrow one
+    // there. Not every font has it.
+    let cases = [
+        (
+            "new Date(2026, 0, 5, 13, 2, 3).toLocaleString()",
+            "1/5/2026, 1:02:03 PM",
+        ),
+        (
+            r#"new Date(2026, 11, 23).toLocaleString("en-US", {})"#,
+            "12/23/2026, 12:00:00 AM",
+        ),
+        (
+            r#"new Date(2026, 0, 5).toLocaleDateString("en-US")"#,
+            "1/5/2026",
+        ),
+        (
+            "new Date(2026, 0, 5, 12, 30).toLocaleTimeString()",
+            "12:30:00 PM",
+        ),
+        ("new Date(NaN).toLocaleDateString()", "Invalid Date"),
+    ];
+    for (expression, expected) in cases {
+        assert_eq!(evaluate(expression).unwrap(), expected, "{expression}");
+    }
+}
+
+#[test]
+fn formats_that_do_not_exist_are_errors() {
     let cases = [
         (
             r#"(1).toLocaleString("de-DE")"#,
@@ -274,6 +302,18 @@ fn number_formats_that_do_not_exist_are_errors() {
         (
             r#"(1).toLocaleString("en-US", { useGrouping: "foo" as any })"#,
             r#"useGrouping must be true, false, "auto", "always" or "min2", got "foo""#,
+        ),
+        (
+            r#"new Date().toLocaleDateString("de-DE")"#,
+            r#"toLocaleDateString(): oxmotion only formats dates like "en-US" without options, such as 12/24/2026; for others"#,
+        ),
+        (
+            r#"new Date().toLocaleString(undefined, { month: "long" })"#,
+            "toLocaleString(): oxmotion only formats dates",
+        ),
+        (
+            r#"new Date().toLocaleTimeString([], { hour: "2-digit" })"#,
+            "such as 6:30:00 PM; for others",
         ),
     ];
     for (expression, message) in cases {

@@ -92,6 +92,21 @@ fn the_examples_can_be_rendered() {
     }
 }
 
+/// Each package on crates.io has to contain the licences, and only gets files of its own folder.
+#[test]
+fn every_crate_has_the_licenses() {
+    for name in ["LICENSE-MIT", "LICENSE-APACHE"] {
+        let expected = fs::read_to_string(repo().join(name)).unwrap();
+        for folder in fs::read_dir(repo().join("crates")).unwrap() {
+            let folder = folder.unwrap().path();
+            if folder.is_dir() {
+                let copy = fs::read_to_string(folder.join(name)).unwrap_or_default();
+                assert!(copy == expected, "{}", folder.join(name).display());
+            }
+        }
+    }
+}
+
 #[test]
 fn the_reference_has_every_export() {
     let reference = reference();

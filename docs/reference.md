@@ -35,12 +35,14 @@ export default (
 |---|---|
 | `id` | The name of the video in commands: letters, digits, `-` and `_` |
 | `component` | The component that draws it |
-| `width`, `height` | The size in pixels |
+| `width`, `height` | The size in pixels. For an MP4, both have to be even |
 | `fps` | Frames per second |
 | `durationInFrames` | How long it is |
 | `defaultProps` | The props of the component. `--props` on the command line overrides them |
 
 oxmotion calls the component once for each frame, and draws what it returns. Frames are drawn in no fixed order and on several threads, so a component can only depend on the frame number and its props. There is no state, there are no effects, and timers never end. `new Date()` is the moment when the render started, in every frame.
+
+Where nothing is drawn, a video is black, and an image from `oxmotion still` is transparent.
 
 Code outside of components runs once for each thread, before its first frame. That is the place for fonts, data and all that stays as it is. What changes while it is used, such as a counter, has to be made within the component. Otherwise a frame would depend on those that its thread drew before.
 
@@ -111,7 +113,7 @@ These are oxmotion's own elements, and not those of HTML. All take a [`style`](#
 
 ### `<Fill>`
 
-A layer that covers the whole frame. It is a flex container with the direction `column`.
+A layer that covers its parent. At the top of a video, that is the whole frame. It is a flex container with the direction `column`.
 
 ### `<Box>`
 
@@ -126,7 +128,7 @@ The one container, for everything else: a flex container with the direction `row
 
 ### `<Text>` and `<Span>`
 
-A paragraph, which wraps if it is wider than its place, and a part of it with another style.
+A paragraph, which wraps if it is wider than its place, and a part of it with another style. Without a style, a text is black, 16 pixels large, and has the weight 400.
 
 ```tsx
 <Text style={{ fontSize: 48, color: "white" }}>
@@ -293,7 +295,7 @@ export const font = "Brand";
 
 ### `fitText(text, style, { width })`
 
-The largest `fontSize` with which a text fits in this width without wrapping.
+The largest `fontSize` with which a text fits in this width without wrapping. Like `measureText`, it only works within a component.
 
 ```tsx
 const fontSize = Math.min(120, fitText("Any title", { fontWeight: 800 }, { width: 1600 }));
@@ -331,9 +333,13 @@ export const x = scaleLinear().domain([0, 40]).range([0, 1600]);
 - It can't use React, the DOM or Node.js.
 - Timers never end, because each frame is drawn at once. Animation libraries work if they can jump to a time, such as GSAP with a paused timeline: `timeline.seek(frame / fps)`. Make the timeline within the component, because it changes when it jumps. The same goes for the generators of d3-random.
 
+### Numbers and dates
+
+`(1234.5).toLocaleString()` is `1,234.5`, and `new Date().toLocaleDateString()` is like `12/24/2026`: always as in the United States. `minimumFractionDigits`, `maximumFractionDigits` and `useGrouping` work for numbers. There is no `Intl`, so for other languages, change the separators with `replaceAll()`, and put dates together with `getDate()`, `getMonth()` and `getFullYear()`, or use a package such as date-fns.
+
 ## Styles
 
-`style` takes CSS values. A number is in pixels where CSS takes a length, and lengths can also be strings, such as `"50%"` or `"12px 24px"`. A property or a value that oxmotion can't draw gives a warning, with its line in your code.
+`style` takes CSS values. A number is in pixels where CSS takes a length, and lengths can also be strings, such as `"50%"` or `"12px 24px"`. The units are `px` and `%`: there is no `em`, `rem`, `vw` or `calc()`, but your code can calculate. A property or a value that oxmotion can't draw gives a warning, with its line in your code.
 
 Some things differ from a web page:
 
@@ -361,7 +367,7 @@ Some things differ from a web page:
 | `<Fill>`, `<Box>` | `flexDirection`, `flexWrap`, `justifyContent`, `alignItems`, `alignContent`, `gap`, `rowGap`, `columnGap` |
 | `<Text>` | `textAlign` |
 | `<Text>`, `<Span>` | `fontFamily`, `fontSize`, `fontWeight`, `fontStyle`, `color`, `letterSpacing`, `lineHeight`, `whiteSpace` (`normal`, `nowrap`, `pre`) |
-| `<Img>`, `<Svg>`, `<Path>`, `<Video>` | `objectFit` (`fill`, `contain`, `cover`, `none`, `scale-down`), `objectPosition` |
+| `<Img>`, `<Svg>`, `<Path>`, `<Video>` | `objectFit` (`fill`, `contain`, `cover`, `none`, `scale-down`; without it, `<Img>` has `fill`, and the others have `contain`), `objectPosition` |
 | `<Svg>` | `color` |
 
 ## Types
@@ -396,7 +402,7 @@ export function Card({ title, children }: { title: string; children?: Node }) {
 | `oxmotion preview [entry]` | Plays the project in a window that follows every change |
 | `oxmotion render <id>` | Makes the video as an MP4 |
 | `oxmotion still <id>` | Makes an image of one frame |
-| `oxmotion licenses` | Shows the licences of oxmotion and of the fonts in it |
+| `oxmotion licenses` | Shows the licences of oxmotion and of what it contains |
 
 | Option | Command | |
 |---|---|---|
@@ -405,11 +411,23 @@ export function Card({ title, children }: { title: string; children?: Node }) {
 | `--gpu` | `render`, `still` | Draws on the GPU, [see below](#the-gpu) |
 | `--frames A-B` | `render` | Only the frames from A to B, both included |
 | `--crf` | `render` | The quality, from 0 (lossless) to 51 [default: 18] |
-| `--concurrency` | `render` | How many frames to draw at once |
+| `--concurrency` | `render` | How many frames to draw at once [default: one for each core of the processor but one, and with `--gpu` at most 6] |
 | `--strict` | `render` | Treats warnings as errors |
 | `--frame` | `still` | Which frame [default: 0] |
 
-All commands but `new` run in the folder of the project, and FFmpeg has to be in the `PATH`. A command ends with exit code 1 if something in the project is wrong, with 2 if it can't start, for example without FFmpeg, and with 130 after Ctrl+C.
+`preview`, `render` and `still` run in the folder of the project, and FFmpeg has to be in the `PATH`. Only `still` works without it, if there is no video in the frame. A command ends with exit code 1 if something in the project is wrong, with 2 if it can't start, for example without FFmpeg, and with 130 after Ctrl+C.
+
+Your code may take up to 10 seconds for a frame, and use up to 512 MB of memory in each thread. More is an error, so that a loop without an end doesn't block everything.
+
+### Keys of the preview
+
+| | |
+|---|---|
+| Space | Plays and stops |
+| Left, Right | One frame back or forward |
+| Home, End | The first and the last frame |
+| M | Switches the sound off and on |
+| F5 | Loads the project again |
 
 ### The GPU
 

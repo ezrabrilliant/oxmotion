@@ -24,7 +24,7 @@ Each scene is written twice with the same numbers, in [oxmotion/src](oxmotion/sr
 | `layer-heavy` | 200 turning boxes with shadows, transparency, blend modes and blurs | Drawing |
 | `kinetic-text` | Four sentences whose words spring in one after the other | Text and animation code |
 
-They show what these three videos cost. Your own video may behave differently, above all if it uses something oxmotion doesn't have yet, such as images or other videos.
+They show what these three videos cost. Your own video may behave differently, above all if it uses images, other videos or sound, which none of these three has.
 
 ## What is measured
 

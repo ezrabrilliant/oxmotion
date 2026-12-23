@@ -3,8 +3,9 @@ export type EasingFn = (t: number) => number;
 
 const clamp01 = (t: number) => (t < 0 ? 0 : t > 1 ? 1 : t);
 
-// Cubic bezier easing. The solver follows gre/bezier-easing (MIT): an 11-entry
-// Float32Array sample table, then Newton-Raphson or binary subdivision.
+// Cubic bezier easing. The solver follows gre/bezier-easing (MIT, see
+// THIRD-PARTY-LICENSES.txt): an 11-entry Float32Array sample table, then Newton-Raphson or
+// binary subdivision.
 // Inputs outside [0, 1] clamp to 0 and 1.
 function bezier(x1: number, y1: number, x2: number, y2: number): EasingFn {
   if (!(x1 >= 0 && x1 <= 1 && x2 >= 0 && x2 <= 1)) {
@@ -53,22 +54,31 @@ function bezier(x1: number, y1: number, x2: number, y2: number): EasingFn {
   return (x) => (x <= 0 ? 0 : x >= 1 ? 1 : calc(tForX(x), y1, y2));
 }
 
-// Curve formulas follow React Native's Easing module (MIT). `circle` and `bounce`
-// clamp their input to [0, 1]; the other curves extrapolate.
+// Curve formulas follow React Native's Easing module (MIT, see THIRD-PARTY-LICENSES.txt).
+// `circle` and `bounce` clamp their input to [0, 1]; the other curves extrapolate.
+/** Curves for `interpolate`. They start slowly; `Easing.out` makes them end slowly instead. */
 export const Easing: {
+  /** The same speed all the way. */
   linear: EasingFn;
+  /** Starts gently: CSS `ease-in`. */
   ease: EasingFn;
+  /** `t` squared: starts slowly. */
   quad: EasingFn;
+  /** `t` to the power of 3: starts slower than `quad`. */
   cubic: EasingFn;
-  /** `t` to the power of `n`. */
+  /** `t` to the power of `n`. The larger `n` is, the slower it starts. */
   poly: (n: number) => EasingFn;
+  /** A part of a sine wave: starts a bit slowly. */
   sin: EasingFn;
+  /** A quarter of a circle: starts slowly and ends very fast. */
   circle: EasingFn;
+  /** Doubles its speed again and again: hardly moves at first. */
   exp: EasingFn;
   /** Swings around the start like a rubber band; 1 by default. */
   elastic: (bounciness?: number) => EasingFn;
   /** Goes back a little before it moves on; 1.70158 by default. */
   back: (s?: number) => EasingFn;
+  /** Bounces like a ball. `Easing.out(Easing.bounce)` lands and bounces at the end. */
   bounce: EasingFn;
   /** A curve like CSS `cubic-bezier()`. */
   bezier: (x1: number, y1: number, x2: number, y2: number) => EasingFn;

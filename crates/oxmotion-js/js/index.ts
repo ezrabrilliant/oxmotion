@@ -15,7 +15,7 @@ export { Audio } from "./audio.ts";
 const native = <Style>(name: string) => name as unknown as NativeElement<Style>;
 const picture = <Props>(name: string) => name as unknown as (props: Props) => OxElement;
 
-/** A layer that covers the whole frame (like Remotion's AbsoluteFill). */
+/** A layer that covers its parent. At the top of a video, that is the whole frame. */
 export const Fill: NativeElement<BoxStyle> = native("Fill");
 /** The one container: flexbox, background, border, radius, shadow, transform, clip. */
 export const Box: NativeElement<BoxStyle> = native("Box");

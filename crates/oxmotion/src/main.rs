@@ -37,7 +37,7 @@ enum Command {
     Render(render::RenderArgs),
     /// Render one frame as a PNG image
     Still(still::StillArgs),
-    /// Show the licences of oxmotion and of the fonts it contains
+    /// Show the licences of oxmotion and of what it contains
     Licenses,
 }
 

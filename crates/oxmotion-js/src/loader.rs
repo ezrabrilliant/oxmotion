@@ -77,6 +77,12 @@ impl ExportProblem {
     }
 
     fn message(self, module: &str, name: &str, is_typescript: bool) -> String {
+        if self == Self::Missing
+            && module == "oxmotion"
+            && let Some(hint) = instead_of(name)
+        {
+            return format!("\"{module}\" has no export \"{name}\"; {hint}");
+        }
         match (self, name) {
             (Self::Missing, "default") => format!("\"{module}\" has no default export"),
             (Self::Missing, _) if is_typescript => format!(
@@ -91,6 +97,29 @@ impl ExportProblem {
             }
         }
     }
+}
+
+/// What to use for something that people know from React or Remotion.
+fn instead_of(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "useState" | "useReducer" | "useRef" | "useEffect" | "useLayoutEffect" => {
+            "each frame is drawn on its own, without state or effects, so use useCurrentFrame() and calculate from it"
+        }
+        "useMemo" | "useCallback" | "memo" => {
+            "a component runs once for each frame, so calculate the value directly, or outside of the component if it never changes"
+        }
+        "AbsoluteFill" => "here, it is called Fill",
+        "OffthreadVideo" | "Html5Video" => "here, it is called Video",
+        "Html5Audio" => "here, it is called Audio",
+        "registerRoot" => {
+            "the entry file exports its <Composition> elements instead: `export default <Composition … />`"
+        }
+        "Still" => "use a <Composition>, and `oxmotion still` makes an image of it",
+        "delayRender" | "continueRender" => {
+            "nothing loads while a frame is drawn: import JSON files, and use staticFile() for others"
+        }
+        _ => return None,
+    })
 }
 
 /// The property that ties a thrown import error to its entry in `pending_errors`.
@@ -172,13 +201,35 @@ impl ModuleRegistry {
                 ..
             } => *imported_by = self.way_to(&location.file),
             JsError::Import {
+                specifier,
                 importer,
+                reason,
                 imported_by,
-                ..
-            } => *imported_by = self.way_to(importer),
+            } => {
+                *imported_by = self.way_to(importer);
+                if reason.contains(ONLY_COMMONJS)
+                    && let Some(package) = self.imported_package(specifier, importer)
+                {
+                    let name = package.trim_end_matches(".js").rsplit('/').next();
+                    let name = name.unwrap_or(package);
+                    reason.push_str(&format!(
+                        ". To convert it, run `npx esbuild {package} --bundle --format=esm --outfile=src/{name}.js`, and import that file"
+                    ));
+                }
+            }
             _ => {}
         }
         error
+    }
+
+    /// The import in the project's own code that led to this one, if it is one of a package.
+    fn imported_package<'a>(&'a self, specifier: &'a str, importer: &'a str) -> Option<&'a str> {
+        let (mut specifier, mut importer) = (specifier, importer);
+        while is_package_file(importer) {
+            let import = self.first_imports.get(importer)?;
+            (specifier, importer) = (&import.specifier, &import.importer);
+        }
+        (!specifier.starts_with(['.', '#'])).then_some(specifier)
     }
 
     /// The places where loading the project waits for a promise.

@@ -353,6 +353,8 @@ fn licenses_come_with_the_program() {
         "MIT or Apache-2.0",
         "The Inter Project Authors",
         "SIL OPEN FONT LICENSE Version 1.1",
+        "Copyright (c) 2014 Gaëtan Renaudeau",
+        "Copyright (c) Meta Platforms, Inc. and affiliates.",
     ] {
         assert!(
             output.stdout.contains(text),

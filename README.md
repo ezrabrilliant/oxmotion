@@ -49,13 +49,13 @@ Remotion ran with the fastest of six settings that we tried for each video, and 
 
 ## Try it
 
-You need [Rust](https://rustup.rs), a C compiler, which builds the JavaScript engine, and [FFmpeg](https://ffmpeg.org) 6 or newer. On Linux, you also need the headers of ALSA, the sound system: `sudo apt install libasound2-dev pkg-config` on Debian and Ubuntu.
+You need [Rust](https://rustup.rs) 1.99 or newer (`rustup update` gets it), a C compiler, which builds the JavaScript engine, and [FFmpeg](https://ffmpeg.org) 6 or newer. On Linux, you also need the headers of ALSA, the sound system: `sudo apt install libasound2-dev pkg-config` on Debian and Ubuntu.
 
 ```sh
 cargo install --locked --git https://github.com/ezrabrilliant/oxmotion oxmotion
 ```
 
-Then make a project and open the preview:
+That takes a few minutes, because it compiles everything. Then make a project and open the preview:
 
 ```sh
 oxmotion new my-video
@@ -120,6 +120,6 @@ Licensed under either of
 
 at your option.
 
-The built-in font Inter (`crates/oxmotion-scene/assets/Inter.ttf`) is licensed under the [SIL Open Font License 1.1](crates/oxmotion-scene/assets/Inter-OFL.txt). The preview shows code in the font Hack, which has [its own licence](crates/oxmotion-preview/assets/Hack-LICENSE.txt). `oxmotion licenses` prints both. The font and the data of the examples are listed [with them](examples/README.md).
+The built-in font Inter (`crates/oxmotion-scene/assets/Inter.ttf`) is licensed under the [SIL Open Font License 1.1](crates/oxmotion-scene/assets/Inter-OFL.txt). The preview shows code in the font Hack, which has [its own licence](crates/oxmotion-preview/assets/Hack-LICENSE.txt). The easing curves follow code of [two other projects](crates/oxmotion-js/THIRD-PARTY-LICENSES.txt) with the MIT license. `oxmotion licenses` prints all of these. The font and the data of the examples are listed [with them](examples/README.md).
 
 Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in oxmotion by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.

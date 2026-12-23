@@ -23,7 +23,7 @@ cargo test --workspace                          # without FFmpeg
 cargo test --workspace -- --include-ignored     # everything
 ```
 
-CI runs these on Linux, Windows and macOS, the tests that need FFmpeg only on Linux and Windows.
+CI runs the tests on Linux, Windows and macOS, those that need FFmpeg only on Linux and Windows. It checks the format and clippy on Linux, where each warning is an error.
 
 Some changes need another command:
 
@@ -69,6 +69,18 @@ Three rules matter more than the others:
 1. In `Cargo.toml`, change `version` in `[workspace.package]`, and in the line of each `oxmotion-…` crate. `cargo check` then updates `Cargo.lock`.
 2. Run all of the tests above, and `cargo xtask test-gpu` on a computer with a graphics card, because CI has none.
 3. `cargo package --workspace --locked` builds every crate the way crates.io will get it. CI does this too. If you run it twice for one version, delete `oxmotion*` in `~/.cargo/registry/src/*/` and the folder `target` before the second time: cargo would use the crates of the first time again.
-4. Merge into `main`, and wait for CI.
-5. `cargo publish --workspace --locked`. A version can't be changed or deleted afterwards.
-6. Tag the commit as `v` and the version, and write the release notes on GitHub.
+4. Check that the status and the install command in `README.md` are still right.
+5. Merge into `main`, and wait for CI.
+6. `cargo publish --workspace --locked`. A version can't be changed or deleted afterwards.
+7. Tag the commit as `v` and the version, and write the release notes on GitHub.
+
+The first version is an exception: crates.io takes 5 new crates at once, and then one every 10 minutes. So it is published in this order, with 10 minutes before each command but the first:
+
+```sh
+cargo publish --locked -p oxmotion-core -p oxmotion-ffmpeg -p oxmotion-encode -p oxmotion-js -p oxmotion-raster
+cargo publish --locked -p oxmotion-media
+cargo publish --locked -p oxmotion-scene
+cargo publish --locked -p oxmotion-render
+cargo publish --locked -p oxmotion-preview
+cargo publish --locked -p oxmotion
+```
