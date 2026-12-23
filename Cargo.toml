@@ -54,6 +54,8 @@ png = "0.18"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
+# The benchmark reads the memory of the programs it runs.
+sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 insta = "1.49"
 tempfile = "3"
 

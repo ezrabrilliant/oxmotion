@@ -1,5 +1,7 @@
 //! Development tasks, run with `cargo xtask <task>`.
 
+mod bench;
+
 use std::process::{Command, ExitCode};
 
 const USAGE: &str = "\
@@ -8,13 +10,21 @@ Usage: cargo xtask <task>
 Tasks:
   bless      accept the current output of tests/scenes/ as the new tests/snapshots/
   test-gpu   run every test that can draw on the GPU, with FFmpeg; OXMOTION_GPU=software
-             uses a driver that needs no GPU";
+             uses a driver that needs no GPU
+  bench      compare export times with Remotion's; see bench/README.md";
 
 fn main() -> ExitCode {
     let task = std::env::args().nth(1);
     match task.as_deref() {
         Some("bless") => bless(),
         Some("test-gpu") => test_gpu(),
+        Some("bench") => match bench::run(std::env::args().skip(2)) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("{error}");
+                ExitCode::FAILURE
+            }
+        },
         _ => {
             eprintln!("{USAGE}");
             ExitCode::from(2)

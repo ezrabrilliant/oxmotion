@@ -1,0 +1,49 @@
+# Benchmark
+
+How long does oxmotion take to export a video, compared with [Remotion](https://www.remotion.dev)? The results are in [results/](results/).
+
+## Run it
+
+```sh
+cargo xtask bench --name my-machine
+```
+
+It needs Rust, FFmpeg 6 or later on your `PATH`, Node.js with npm, a GPU, and about 20 minutes. The first run downloads Remotion and the browser it renders with (Chrome Headless Shell). Close other programs first. `--runs 1` is a quick try.
+
+The results are written to `results/<date>-<name>`: a page (`.md`), every measured time (`.json`), and pictures of both videos side by side (`.jpg`). They contain the model of your processor and GPU, the amount of memory, the system and the versions, and nothing else about you.
+
+Remotion isn't open source under an OSI licence, and companies above a certain size have to pay for it. Read [its licence](https://github.com/remotion-dev/remotion/blob/main/LICENSE.md) before you run this. This repo contains only our own scenes for it, not its code.
+
+## The scenes
+
+Each scene is written twice with the same numbers, in [oxmotion/src](oxmotion/src) and [remotion/src](remotion/src): 300 frames of 1920×1080 at 30 fps.
+
+| Scene | What is in it | What it tests |
+|---|---|---|
+| `simple-spring` | A title card: two lines of text, a gradient and a bar | Little to draw, so encoding takes most of the time |
+| `layer-heavy` | 200 turning boxes with shadows, transparency, blend modes and blurs | Drawing |
+| `kinetic-text` | Four sentences whose words spring in one after the other | Text and animation code |
+
+They show what these three videos cost. Your own video may behave differently, above all if it uses something oxmotion doesn't have yet, such as images or other videos.
+
+## What is measured
+
+- **Export:** from the start of the command to the finished MP4.
+- **Drawing alone:** oxmotion without the encoder.
+- **x264 alone:** the encoder with frames that are ready in memory. No export with these settings can be faster than this.
+- **One frame as a PNG:** from the start of the command to the finished picture.
+- **Most memory used:** all processes of the command together, measured in a run of its own. On Windows this is the memory that they share with nobody. Memory on the graphics card isn't included.
+
+Every time is the median of 5 runs, after one run that doesn't count. The tools take turns, so that a slow minute of the machine affects all of them.
+
+## How it stays fair
+
+Where the tools differ, Remotion gets the better deal:
+
+- **Remotion runs at its fastest setting.** The benchmark first tries three values of `--concurrency` (a quarter and half of the processor's threads, and all but one), each with two values of `--gl`, and then uses the fastest for that scene. oxmotion runs with its defaults.
+- **Bundling isn't counted.** Remotion bundles a project before it renders. That happens once, outside of the measured times, and is reported separately. oxmotion's times include everything it does.
+- **Both encode the same way:** x264 with CRF 18, the preset `medium`, `yuv420p` and BT.709. Each tool uses its own FFmpeg: Remotion comes with one, and oxmotion uses yours. The versions are in the results.
+- **Remotion keeps its default for frames,** JPEG, which is faster than PNG.
+- **The pictures show that the videos match.** The text looks slightly different up close, because Chrome and oxmotion smooth edges in their own way.
+
+If you find something unfair, please open an issue.

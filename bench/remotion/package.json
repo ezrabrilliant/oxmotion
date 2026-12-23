@@ -1,0 +1,13 @@
+{
+  "name": "oxmotion-bench-remotion",
+  "description": "The benchmark's scenes for Remotion, which is run as it is published on npm",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@remotion/cli": "4.0.551",
+    "@remotion/fonts": "4.0.551",
+    "react": "19.2.1",
+    "react-dom": "19.2.1",
+    "remotion": "4.0.551"
+  }
+}

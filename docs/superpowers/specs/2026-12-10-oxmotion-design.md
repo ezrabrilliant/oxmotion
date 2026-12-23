@@ -724,29 +724,38 @@ codegen   generated style types match the Rust property table
 The benchmark answers one question with numbers: is oxmotion actually faster than Remotion?
 
 ```
-bench/scenes/
-  simple-spring/   remotion/  oxmotion/   text + spring           → encoder-bound
-  layer-heavy/     remotion/  oxmotion/   200 boxes, blur, blend  → raster-bound
-  kinetic-text/    remotion/  oxmotion/   per-word springs        → text-bound
-bench/results/<date>-<machine>.json and .md
+bench/
+  README.md              what is measured, how it stays fair, how to run it
+  oxmotion/src/          the scenes for oxmotion
+  remotion/src/          the same scenes for Remotion, with the same numbers
+  results/<date>-<machine>.md, .json, and -<scene>.jpg
 ```
 
-Each scene renders at 1080p30 for 300 frames. Each measurement is the median of 5 runs, after
-one warm-up run that is discarded.
+| Scene | Content | Limited by |
+|---|---|---|
+| `simple-spring` | text with a spring | the encoder |
+| `layer-heavy` | 200 boxes with shadows, blur and blend modes | drawing |
+| `kinetic-text` | a spring for each word | text and JS |
+
+Each scene has 300 frames in 1080p30. Each time is the median of 5 runs, after one warm-up run
+that is discarded. The tools take turns.
 
 | Metric | Remotion | oxmotion CPU | oxmotion `--gpu` |
 |---|---|---|---|
-| End-to-end: CLI start → finished MP4 | ✓ | ✓ | ✓ |
-| Render only (encoder replaced by a null sink) | | ✓ | ✓ |
-| Encoder alone: raw frames → FFmpeg with the same settings | ✓ (the ceiling for both) | | |
-| Peak memory · time to first frame | ✓ | ✓ | ✓ |
+| Export: command start → finished MP4 | ✓ | ✓ | ✓ |
+| Drawing alone, without the encoder | | ✓ | ✓ |
+| x264 alone, with frames from memory | ✓ (the limit for all three) | | |
+| One frame as a PNG · most memory used | ✓ | ✓ | ✓ |
 
 **Fairness rules:**
-- Both tools use the same concurrency, resolution, fps, frame count and x264 settings.
-- Remotion's bundling time is reported separately from its rendering time.
-- Both FFmpeg versions and the Remotion version are recorded.
-- Frames 0, 150 and 299 from both tools are saved side by side with the results, so readers
-  can check that the scenes match.
+- Resolution, fps, number of frames and x264 settings are the same.
+- Remotion runs with the settings that are fastest for it on that machine (`--concurrency` and
+  `--gl`), which the benchmark searches first. oxmotion runs with its defaults. The same
+  concurrency for both would slow Remotion down, because its workers are browser tabs.
+- Remotion's bundling isn't part of its times, and is reported separately.
+- The versions of Remotion, Chrome, Node.js and both FFmpegs are recorded.
+- Frames 30, 165 and 299 from both tools are saved side by side with the results, so readers
+  can check that the scenes match. (Frame 0 is almost empty in two scenes.)
 
 The benchmark doesn't run in CI, because shared runners are too noisy. A maintainer runs
 `cargo xtask bench` and commits the results, and the README quotes them.
