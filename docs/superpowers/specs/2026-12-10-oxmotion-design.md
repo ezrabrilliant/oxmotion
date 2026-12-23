@@ -159,11 +159,14 @@ my-video/
 ├─ src/index.tsx      registers compositions
 ├─ src/Intro.tsx      an example scene
 ├─ public/            assets for staticFile()
-├─ tsconfig.json      "jsx": "react-jsx", "jsxImportSource": "oxmotion"
-└─ package.json       devDependency "oxmotion" (types only, for editor autocomplete)
+├─ tsconfig.json      for the editor: "jsxImportSource": "oxmotion", and where the types are
+├─ .gitignore
+└─ .oxmotion/types/   the types of "oxmotion"; the folder ignores itself in git
 ```
 
-`npm install` is optional. It only gives the editor its types, and rendering never needs Node.
+There is no `package.json` and no `npm install`: the types come with the program. `oxmotion
+preview` writes them again if they differ, so they always belong to the version that renders.
+Only a project that imports npm packages (milestone 3) needs npm.
 
 ### 4.2 Registering compositions (`src/index.tsx`)
 
@@ -273,7 +276,8 @@ Remotion's source code, which isn't OSI-licensed.
   a live warning. A render prints each unique warning once with a count, and `--strict` turns
   warnings into errors.
 - The TypeScript types autocomplete only the supported properties. They are **generated from
-  the Rust property table** (section 15.3), so the parser and the types can't disagree.
+  the Rust property table** (section 15.3), so the parser and the types can't disagree. For a
+  property that takes certain words, they list the words.
 - Text properties are inherited from `<Text>` to its `<Span>` children. Nothing else
   cascades.
 - Paint order follows tree order: later siblings draw on top. There is no `zIndex` in v0.1.
@@ -532,44 +536,53 @@ clip.mp4 ─▶ ffmpeg: -ss start · fps=<comp fps> · scale ≤ comp size · rg
 │  ▸ Intro     │         [ frame drawn by the GPU ]                │
 │    Outro     │                                                   │
 │              ├───────────────────────────────────────────────────┤
-│              │  ▶  ❚❚   frame 42 / 150        00:01.12 / 00:05.00 │
-│              │  |=========●-------------------------------------| │
-│              │  ⚠ <Text>: "textDecoration" isn't supported yet    │
+│              │  warning src/Intro.tsx:12:7 "zIndex" isn't …      │
+│              ├───────────────────────────────────────────────────┤
+│ GeForce RTX… │  ▶ |◀ ▶|  42 / 149  00:01.40 / 00:04.97  Messages │
+│              │  =========●-------------------------------------  │
 └──────────────┴───────────────────────────────────────────────────┘
 ```
 
-- **Window and drawing:** the window is built with eframe/egui 0.38 on wgpu 30. egui's wgpu
-  device is shared with vello_gpu (both depend on wgpu 30), so preview frames stay on the
-  GPU. If no usable GPU exists, the preview falls back to vello_cpu and shows a banner.
-- **Playback:** JS and layout run on background threads, which render a few frames ahead
-  during playback. Playback follows the audio clock and drops frames rather than drifting;
-  a counter shows how many were dropped.
-- **Controls:** a composition list, play/pause (Space), step one frame (← and →) and a
-  scrubber.
+- **Window and drawing:** the window is built with eframe/egui 0.38 on wgpu 30. The frames
+  come from the same renderers as those of an export with `--gpu`, on several threads, and
+  become textures of the window. So the preview shows exactly the pixels of the export. If no
+  usable GPU exists, or it fails later, the processor draws, and the window says so.
+- **Playback:** threads draw up to a second of video in advance while it plays. Playback
+  follows the clock (the audio clock, from milestone 3 on) and drops frames rather than
+  drifting; a counter shows how many were dropped. Up to 1 GiB of frames stays in memory, so
+  a short video is drawn only once.
+- **Controls:** a composition list, play/pause (Space), step one frame (← and →), the first
+  and the last frame (Home and End) and a scrubber. F5 loads the project again, for folders
+  that don't report changes.
+- **Messages:** warnings, and what `console.log` prints while the project loads and in the
+  frame that is on.
 
 **Hot reload:**
 
 ```
-save Intro.tsx ─▶ notify (debounced ~50 ms) ─▶ oxc re-transforms only that file
-   ─▶ fresh JS context (no stale module state) ─▶ re-import the entry
-   ─▶ re-render the current frame                target: save → pixels < 100 ms
+save Intro.tsx ─▶ notify (debounced 50 ms) ─▶ load the project again: ~4 ms
+   ─▶ fresh JS engines (no stale module state): ~3 ms each
+   ─▶ draw the current frame: 5–10 ms            target: save → pixels < 100 ms
 ```
+
+(Times of the template in 1080p, on the machine of the benchmark.)
 
 - The selected composition, frame number and play state survive a reload. If the selected
   composition no longer exists, the preview selects the first one.
-- When a file in `public/` changes, only that path's cached image, font, SVG or video
-  decoder is evicted.
+- Everything is loaded again, because it takes less time than one frame of a heavy video.
+  From milestone 3 on, decoded images and videos are kept if their files didn't change.
 - If the new code fails to compile or throws, the preview keeps the last good frame and
   shows the error over it. The error disappears after the next successful reload.
-- The reload controller has no UI code, so it can be tested headless (section 13.4).
+- The part that loads and draws has no UI code, so it can be tested without a window
+  (section 13.4).
 
 ---
 
 ## 11. CLI (`oxmotion`)
 
 ```
-oxmotion new <dir>                         create a project from templates/default
-oxmotion preview [entry]                   open the preview (default entry: src/index.tsx)
+oxmotion new <folder>                      make a project in a new or empty folder
+oxmotion preview [entry] [--props …]       open the preview (default entry: src/index.tsx)
 oxmotion render <composition> [options]    export a video
     -o, --output <file>       default: out/<composition>.mp4
     --gpu                     draw on the GPU (error if no usable GPU)
@@ -579,12 +592,13 @@ oxmotion render <composition> [options]    export a video
     --crf <n>                 H.264 quality (default 18)
     --strict                  treat warnings as errors
 oxmotion still <composition> [--frame <n>] [-o <file.png>] [--gpu] [--props …]
-oxmotion licenses                          print the licences of oxmotion and its font
+oxmotion licenses                          print the licences of oxmotion and its fonts
 ```
 
 Exit codes: `0` success, `1` render error, `2` usage or environment error (bad flag, FFmpeg
-missing, no GPU for `--gpu` or one that fails, output that can't be written, unknown composition or frame,
-invalid props, missing `src/index.tsx`), `130` a `render` cancelled with Ctrl+C or, on
+missing, no GPU for `--gpu` or one that fails, no window for the preview, output that can't be
+written, a folder for `new` that isn't empty, unknown composition or frame, invalid props,
+missing `src/index.tsx`), `130` a `render` cancelled with Ctrl+C or, on
 Unix, SIGTERM.
 
 ---
@@ -704,17 +718,17 @@ pixel blob.
   has no binary audio fixtures. It places the tone with `<Sequence from={30}>` at 30 fps,
   and the decoded output must start at 1.000 s ± 1 ms with the expected level.
 - **Error messages:** the cases in section 12 are snapshotted word for word.
-- **Hot reload:** a test writes a file, fires the change event and checks that the
-  controller produces the new tree at the same frame.
+- **Preview:** tests save a file and check that the new picture appears at the same frame, both
+  without a window and with one that exists only in memory (`egui_kittest`).
 
 ### 13.5 CI (GitHub Actions)
 
 ```
-lint      cargo fmt --check · clippy -D warnings · tsc --noEmit (types package + examples)
+lint      cargo fmt --check · clippy -D warnings
+types     cargo xtask types: tsc over a new project, all TSX in the repo and a list of mistakes
 test      ubuntu · windows · macos (ARM): unit, stage snapshots, CPU pixel snapshots
 gpu-soft  ubuntu (lavapipe) · windows (WARP): GPU pixel snapshots, barcode test with --gpu
-e2e       ubuntu · windows, with FFmpeg: barcode, ffprobe, audio onset, error messages, hot reload
-codegen   generated style types match the Rust property table
+e2e       ubuntu · windows, with FFmpeg: barcode, ffprobe, audio onset, error messages
 ```
 
 ---
@@ -780,14 +794,13 @@ oxmotion/
 │  ├─ oxmotion-encode/    FFmpeg discovery and version check, raw-video sink, final mux
 │  ├─ oxmotion-render/    orchestrator and embeddable Rust API: worker pool, reorder window,
 │  │                      timeline pass, clip stitcher
-│  ├─ oxmotion-preview/   egui app, reload controller, cpal playback
+│  ├─ oxmotion-preview/   the window, the threads that load and draw, the file watcher, cpal playback
 │  └─ oxmotion/           the CLI binary: new · preview · render · still   (cargo install oxmotion)
-├─ packages/oxmotion/     npm package: TypeScript types only (JSX, components, helpers, style props)
-├─ templates/default/     what `oxmotion new` copies
+│     └─ template/        what `oxmotion new` writes
 ├─ examples/              example videos, also run as end-to-end tests
-├─ tests/                 scenes/*.tsx · snapshots/*.png · fonts/
+├─ tests/                 scenes/*.tsx · snapshots/*.png · fonts/ · types/
 ├─ bench/                 Remotion vs oxmotion harness and results/
-├─ xtask/                 bless · test-gpu · bench · codegen
+├─ xtask/                 bless · test-gpu · types · bench
 └─ docs/superpowers/specs/
 ```
 
@@ -809,10 +822,10 @@ oxmotion (CLI) ─┬─▶ oxmotion-preview ─▶ oxmotion-render
 
 - **The built-in JS module** is written in TypeScript in `crates/oxmotion-js/js/`. It lives
   inside the crate because `cargo publish` only packages files from the crate's own folder.
-  The npm package builds its `.d.ts` files from this source, so the runtime and the types
-  can't drift apart.
-- **Style property types** in the npm package are generated from the Rust property table by
-  `cargo xtask codegen`. CI fails if the generated file is out of date.
+  The program makes its `.d.ts` files from this source (oxc's isolated declarations), so the
+  runtime and the types can't drift apart.
+- **Style property types** are made from the Rust property table: the program tries values on
+  the setter of every property. Nothing generated is committed.
 
 ---
 
@@ -838,7 +851,7 @@ Each milestone gets its own implementation plan. The first plan covers milestone
 - `oxmotion-preview`: the window, GPU preview with CPU fallback, scrubber and controls, hot
   reload, the error overlay and the warnings panel.
 - `oxmotion preview` and `oxmotion new` with the default template.
-- The `oxmotion` npm types package and the style-type codegen.
+- The TypeScript types, which the program writes into the project.
 
 **Milestone 3: media and the rest of the v0.1 API**
 - `<Img>`, `<Svg>`, `<Path>`, `clipPath`.
@@ -849,7 +862,7 @@ Each milestone gets its own implementation plan. The first plan covers milestone
 
 **v0.1 release**
 - README with the benchmark results and the per-frame diagram.
-- API docs, examples, `cargo install oxmotion`, and the npm types package published.
+- API docs, examples, and `cargo install oxmotion`.
 
 **After v0.1 (not yet ordered)**
 - Mask layers and colour filters.

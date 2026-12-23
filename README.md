@@ -5,7 +5,7 @@
 oxmotion isn't fast because your code becomes Rust.
 It's fast because there's no browser in the way.
 
-> **Status: early development.** Silent videos made of shapes and text render today, on the CPU or the GPU. The preview window, images and audio come next. Star or watch the repo to follow along.
+> **Status: early development.** Silent videos made of shapes and text work today, with a live preview and export on the CPU or the GPU. Images, audio and video come next. Star or watch the repo to follow along.
 
 ## The idea
 
@@ -51,41 +51,35 @@ You need [Rust](https://rustup.rs), a C compiler, which builds the JavaScript en
 cargo install --locked --path crates/oxmotion
 ```
 
-Then make a folder with one file, `src/index.tsx`:
+Then make a project and open the preview:
 
-```tsx
-import { Composition, Fill, Text, spring, useCurrentFrame, useVideoConfig } from "oxmotion";
-
-function Intro({ title }: { title: string }) {
-  const pop = spring({ frame: useCurrentFrame(), fps: useVideoConfig().fps });
-  return (
-    <Fill style={{ background: "linear-gradient(135deg, #0f172a, #312e81)", alignItems: "center", justifyContent: "center" }}>
-      <Text style={{ fontSize: 160, fontWeight: 700, color: "white", transform: `scale(${pop})` }}>{title}</Text>
-    </Fill>
-  );
-}
-
-export default (
-  <Composition id="Intro" component={Intro} width={1920} height={1080} fps={30} durationInFrames={90}
-    defaultProps={{ title: "Hello" }} />
-);
+```sh
+oxmotion new my-video
+cd my-video
+oxmotion preview
 ```
 
-and render it from that folder:
+![The preview window: a list of compositions, the video, and the controls to play it](docs/preview.png)
+
+Change `src/Intro.tsx` and save it: the window shows the new version right away, at the same frame. If there is a mistake in the code, it says where, and the last good picture stays. Space plays and stops, and the arrow keys go frame by frame.
+
+To make the video:
 
 ```sh
 oxmotion render Intro
 ```
 
-The video is `out/Intro.mp4`. For a single frame as a PNG image, use `oxmotion still Intro --frame 12`.
+It is `out/Intro.mp4`. For a single frame as a PNG image, use `oxmotion still Intro --frame 12`.
 
-Both commands take `--props`, so one composition makes many videos: `--props '{ "title": "Hi" }'`. Windows shells treat the quotes in inline JSON differently, so there, put the props in a file and pass its name: `--props props.json`.
+Editors such as VS Code know every element, style and function of oxmotion, without `npm install`: the program writes its own types into the project.
+
+All three commands take `--props`, so one composition makes many videos: `--props '{ "title": "Hi" }'`. Windows shells treat the quotes in inline JSON differently, so there, put the props in a file and pass its name: `--props props.json`.
 
 `<Text>` uses the built-in font Inter unless you name another, so it looks the same on every machine. Fonts of your own go in `public/`: `loadFont({ family: "Brand", src: staticFile("Brand.ttf") })`, then `fontFamily: "Brand"`. Installed fonts work by their name too (on Linux, they're found through fontconfig). oxmotion warns when a character comes from a font you didn't name.
 
-With `--gpu`, both commands draw on the GPU: `oxmotion render Intro --gpu`. That can pay off for heavy frames with many blurs and shadows. Simple videos are as fast or faster without it, because there FFmpeg or your own code takes most of the time. `--gpu` needs a graphics card or a built-in GPU, with a driver for DirectX 12 or Vulkan on Windows, for Vulkan on Linux, or for Metal on macOS. Virtual machines, containers and servers often have none; there, leave `--gpu` out.
+The preview draws on the GPU if there is one. With `--gpu`, the other two commands do too: `oxmotion render Intro --gpu`. That can pay off for heavy frames with many blurs and shadows. Simple videos are as fast or faster without it, because there FFmpeg or your own code takes most of the time. `--gpu` needs a graphics card or a built-in GPU, with a driver for DirectX 12 or Vulkan on Windows, for Vulkan on Linux, or for Metal on macOS. Virtual machines, containers and servers often have none; there, leave `--gpu` out.
 
-`console.log` prints to the terminal, with the frame and the line in your code: `[log] src/index.tsx:4:11: frame 12: 0.8`. To look at one frame only, use `oxmotion still Intro --frame 12`.
+`console.log` prints to the messages of the preview, and to the terminal when you render, with the frame and the line in your code: `[log] src/Intro.tsx:8:3: frame 12: 0.8`.
 
 ## How it works
 
@@ -100,16 +94,15 @@ With `--gpu`, both commands draw on the GPU: `oxmotion render Intro --gpu`. That
 - Your TSX runs as JavaScript inside oxmotion. It only *describes* each frame and is never compiled to Rust.
 - Layout, text shaping and drawing happen in Rust, on the CPU. With `--gpu`, the GPU does the drawing. FFmpeg encodes the video.
 - On the GPU, oxmotion uses DirectX 12, Vulkan or Metal through wgpu. No WebGL and no browser are involved.
-- Rendering needs one binary plus FFmpeg: no Chrome, and no Node.js.
+- You need one binary plus FFmpeg: no Chrome, and no Node.js.
 
 ## Planned for v0.1
 
-Today: `useCurrentFrame`, `interpolate`, `spring` and `<Sequence>`; `<Fill>`, `<Box>` and `<Text>`; flexbox, gradients, shadows, transforms, blur and blend modes; and MP4 export on the CPU or the GPU.
+Today: `useCurrentFrame`, `interpolate`, `spring` and `<Sequence>`; `<Fill>`, `<Box>` and `<Text>`; flexbox, gradients, shadows, transforms, blur and blend modes; the preview; and MP4 export on the CPU or the GPU.
 
 - `<Series>`
 - `<Img>`, `<Svg>`, `<Path>`, `<Audio>`, `<Video>`
 - Clip paths
-- A preview window that reloads instantly on save, drawn on the GPU
 
 ## License
 
@@ -120,6 +113,6 @@ Licensed under either of
 
 at your option.
 
-The built-in font Inter (`crates/oxmotion-scene/assets/Inter.ttf`) is licensed under the [SIL Open Font License 1.1](crates/oxmotion-scene/assets/Inter-OFL.txt). `oxmotion licenses` prints that licence.
+The built-in font Inter (`crates/oxmotion-scene/assets/Inter.ttf`) is licensed under the [SIL Open Font License 1.1](crates/oxmotion-scene/assets/Inter-OFL.txt). The preview shows code in the font Hack, which has [its own licence](crates/oxmotion-preview/assets/Hack-LICENSE.txt). `oxmotion licenses` prints both.
 
 Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in oxmotion by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.
