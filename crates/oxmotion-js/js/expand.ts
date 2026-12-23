@@ -12,13 +12,22 @@ import {
   unknownProps,
   warning,
   type Location,
-  type Node,
   type OxElement,
   type Source,
   type Warning,
 } from "./element.ts";
 import { Composition, getComposition, type Registered } from "./registry.ts";
 import { installRandom } from "./random.ts";
+import {
+  Loop,
+  Sequence,
+  Series,
+  SeriesSequence,
+  type LoopProps,
+  type SequenceProps,
+  type SeriesProps,
+  type SeriesSequenceProps,
+} from "./timing.ts";
 
 type FlatNode = {
   kind: string;
@@ -68,25 +77,11 @@ export function useVideoConfig(): VideoConfig {
   return { id, width, height, fps, durationInFrames };
 }
 
-export type SequenceProps = {
-  /** The first frame that shows the children [default: 0]. */
-  from?: number;
-  /** How many frames show the children [default: all that follow]. */
-  durationInFrames?: number;
-  /** A label for the sequence. oxmotion accepts it and doesn't use it yet. */
-  name?: string;
-  children?: Node;
-};
 const SEQUENCE_PROPS = ["from", "durationInFrames", "name", "children"];
+const LOOP_PROPS = ["durationInFrames", "times", "name", "children"];
+const SERIES_PROPS = ["children"];
+const SERIES_SEQUENCE_PROPS = ["durationInFrames", "offset", "name", "children"];
 const NATIVE_PROPS = ["style", "children"];
-
-/**
- * Shows its children from frame `from` for `durationInFrames` frames, and shifts their
- * frame numbers so they start at 0. It adds no element of its own to the layout.
- */
-export function Sequence(_props: SequenceProps): null {
-  throw new Error("<Sequence> must be used as a JSX element, not called as a function");
-}
 
 /** @internal Called by Rust for every frame. Returns { nodes, warnings } as JSON. */
 export function renderFrame(compositionIndex: number, frame: number): string {
@@ -144,6 +139,12 @@ function expand(node: unknown, parent: number | null, parentKind: ParentKind, ow
     expand(props.children, parent, parentKind, source ?? owner);
   } else if (type === Sequence) {
     expandSequence(node, parent, parentKind);
+  } else if (type === Loop) {
+    expandLoop(node, parent, parentKind);
+  } else if (type === Series) {
+    expandSeries(node, parent, parentKind);
+  } else if (type === SeriesSequence) {
+    throw new Error(`<Series.Sequence> must be directly inside <Series>${at(source)}`);
   } else if (type === Composition) {
     throw new Error(`<Composition> can only be used in the default export of the entry file${at(source)}`);
   } else if (typeof type === "function") {
@@ -177,31 +178,98 @@ function expandComponent(element: OxElement, parent: number | null, parentKind: 
   }
 }
 
-function expandSequence(element: OxElement, parent: number | null, parentKind: ParentKind): void {
+/** The prop `name` of a timing element: a finite number, or `initial` if it isn't set. */
+function finite(element: OxElement, name: string, initial: number): number {
+  const value = element.props[name] ?? initial;
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  throw new Error(`${describe(element)} ${name} must be a finite number, got ${describe(value)}${at(element.source)}`);
+}
+
+/** Like `finite`, for a number of frames or rounds. Infinity is one, and stands for no end. */
+function positive(element: OxElement, name: string, initial?: number): number {
+  const value = element.props[name] ?? initial;
+  if (typeof value === "number" && value > 0) return value;
+  throw new Error(`${describe(element)} ${name} must be a positive number, got ${describe(value)}${at(element.source)}`);
+}
+
+/** Expands the children of a timing element, which see the frame number `local`. */
+function expandAt(element: OxElement, local: number, label: string, parent: number | null, parentKind: ParentKind): void {
   const s = current as FrameState;
-  const props = element.props as SequenceProps;
-  // Before the visibility check, so a typo is reported on every frame.
-  s.warnings.push(...unknownProps("<Sequence>", props, SEQUENCE_PROPS, element.source));
-  const from = props.from ?? 0;
-  const duration = props.durationInFrames ?? Infinity;
-  if (typeof from !== "number" || !Number.isFinite(from)) {
-    throw new Error(`<Sequence> from must be a finite number, got ${describe(from)}${at(element.source)}`);
-  }
-  if (typeof duration !== "number" || !(duration > 0)) {
-    throw new Error(`<Sequence> durationInFrames must be a positive number, got ${describe(duration)}${at(element.source)}`);
-  }
-  const local = s.frames[s.frames.length - 1] - from;
-  if (local < 0 || local >= duration) return;
   s.frames.push(local);
-  s.path.push(`<Sequence from={${from}}>`);
+  s.path.push(label);
   try {
-    expand(props.children, parent, parentKind, element.source);
+    expand(element.props.children, parent, parentKind, element.source);
   } catch (error) {
     annotate(error, element);
     throw error;
   } finally {
     s.frames.pop();
     s.path.pop();
+  }
+}
+
+// The props are checked in every frame, also in those that don't show the children, so that a
+// mistake is found right away.
+
+function expandSequence(element: OxElement, parent: number | null, parentKind: ParentKind): void {
+  const props = element.props as SequenceProps;
+  const s = current as FrameState;
+  s.warnings.push(...unknownProps("<Sequence>", props, SEQUENCE_PROPS, element.source));
+  const from = finite(element, "from", 0);
+  const duration = positive(element, "durationInFrames", Infinity);
+  const local = useCurrentFrame() - from;
+  if (local < 0 || local >= duration) return;
+  expandAt(element, local, `<Sequence from={${from}}>`, parent, parentKind);
+}
+
+function expandLoop(element: OxElement, parent: number | null, parentKind: ParentKind): void {
+  const props = element.props as LoopProps;
+  const s = current as FrameState;
+  s.warnings.push(...unknownProps("<Loop>", props, LOOP_PROPS, element.source));
+  const duration = positive(element, "durationInFrames");
+  const times = positive(element, "times", Infinity);
+  const frame = useCurrentFrame();
+  const round = Math.floor(frame / duration);
+  if (round >= times) return;
+  // An endless round is over never, and 0 * Infinity isn't a number.
+  const local = round === 0 ? frame : frame - round * duration;
+  expandAt(element, local, `<Loop durationInFrames={${duration}}>`, parent, parentKind);
+}
+
+function expandSeries(element: OxElement, parent: number | null, parentKind: ParentKind): void {
+  const s = current as FrameState;
+  const series = element.props as SeriesProps;
+  s.warnings.push(...unknownProps("<Series>", series, SERIES_PROPS, element.source));
+  const parts: OxElement[] = [];
+  collectParts(series.children, element, parts);
+  let start = 0;
+  parts.forEach((part, i) => {
+    const props = part.props as SeriesSequenceProps;
+    s.warnings.push(...unknownProps("<Series.Sequence>", props, SERIES_SEQUENCE_PROPS, part.source));
+    start += finite(part, "offset", 0);
+    const duration = positive(part, "durationInFrames", Infinity);
+    if (duration === Infinity && i < parts.length - 1) {
+      throw new Error(`<Series.Sequence> needs durationInFrames, because another one follows it${at(part.source)}`);
+    }
+    const local = useCurrentFrame() - start;
+    start += duration;
+    if (local < 0 || local >= duration) return;
+    expandAt(part, local, `<Series.Sequence> ${i + 1}`, parent, parentKind);
+  });
+}
+
+/** The `<Series.Sequence>` elements in `node`, which can be in arrays and fragments. */
+function collectParts(node: unknown, series: OxElement, parts: OxElement[]): void {
+  if (node === null || node === undefined || typeof node === "boolean") return;
+  if (Array.isArray(node)) {
+    for (const child of node) collectParts(child, series, parts);
+  } else if (isElement(node) && node.type === Fragment) {
+    collectParts(node.props.children, series, parts);
+  } else if (isElement(node) && node.type === SeriesSequence) {
+    parts.push(node);
+  } else {
+    const source = isElement(node) ? node.source : series.source;
+    throw new Error(`<Series> can only contain <Series.Sequence>, got ${describe(node)}${at(source)}`);
   }
 }
 

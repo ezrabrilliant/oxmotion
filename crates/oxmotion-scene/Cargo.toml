@@ -10,7 +10,6 @@ repository.workspace = true
 
 [dependencies]
 oxmotion-core.workspace = true
-color.workspace = true
 # Unused in the code. It loads fontconfig at run time on Linux; see the workspace manifest.
 fontique.workspace = true
 parley.workspace = true

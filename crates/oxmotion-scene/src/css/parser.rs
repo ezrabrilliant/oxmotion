@@ -317,10 +317,9 @@ impl<'a> Parser<'a> {
 
     /// Consumes a colour if one is next.
     pub(crate) fn eat_color(&mut self) -> Option<Color> {
-        let (length, color) = color::parse_color_prefix(self.rest()).ok()?;
+        let (color, length) = Color::parse_prefix(self.rest())?;
         self.at += length;
-        let c = color.to_alpha_color::<color::Srgb>().to_rgba8();
-        Some(Color::rgba(c.r, c.g, c.b, c.a))
+        Some(color)
     }
 
     /// One or two of `left`, `center`, `right`, `top`, `bottom` and lengths. A missing

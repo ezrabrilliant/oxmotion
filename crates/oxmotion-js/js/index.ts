@@ -6,7 +6,8 @@ import type { BoxStyle, SpanStyle, TextStyle } from "./style.ts";
 
 export { Fragment } from "./element.ts";
 export { Composition } from "./registry.ts";
-export { Sequence, useCurrentFrame, useVideoConfig } from "./expand.ts";
+export { useCurrentFrame, useVideoConfig } from "./expand.ts";
+export { Loop, Sequence, Series } from "./timing.ts";
 
 // Native elements. Rust lays them out and draws them, and knows them by these names.
 const native = <Style>(name: string) => name as unknown as NativeElement<Style>;
@@ -25,6 +26,9 @@ export { interpolate } from "./interpolate.ts";
 export { Easing } from "./easing.ts";
 export { spring, measureSpring } from "./spring.ts";
 
+export { interpolateColors } from "./colors.ts";
+export { noise2D, random } from "./noise.ts";
+
 // Files and fonts.
 export { loadFont, staticFile } from "./fonts.ts";
 
@@ -32,8 +36,10 @@ export { loadFont, staticFile } from "./fonts.ts";
 export type { Node } from "./element.ts";
 export type { BoxStyle, SpanStyle, TextStyle } from "./style.ts";
 export type { CompositionProps } from "./registry.ts";
-export type { SequenceProps, VideoConfig } from "./expand.ts";
+export type { VideoConfig } from "./expand.ts";
+export type { LoopProps, SequenceProps, SeriesProps, SeriesSequenceProps } from "./timing.ts";
 export type { ExtrapolateType, InterpolateOptions } from "./interpolate.ts";
+export type { InterpolateColorsOptions } from "./colors.ts";
 export type { EasingFn } from "./easing.ts";
 export type { MeasureSpringOptions, SpringConfig, SpringOptions } from "./spring.ts";
 export type { FontOptions } from "./fonts.ts";

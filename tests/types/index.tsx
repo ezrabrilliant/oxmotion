@@ -7,12 +7,17 @@ import {
   Easing,
   Fill,
   Fragment,
+  Loop,
   Sequence,
+  Series,
   Span,
   Text,
   interpolate,
+  interpolateColors,
   loadFont,
   measureSpring,
+  noise2D,
+  random,
   spring,
   staticFile,
   type BoxStyle,
@@ -53,6 +58,13 @@ export const right = [
   <Dot size={area(2, 3)} />,
   interpolate(1, steps, steps, { easing: Easing.bezier(0, 0, 1, 1) }) + measureSpring({ fps: 30 }),
   loadFont({ family: "a", src: staticFile("a.ttf"), weight: 700 }),
+  <Series>
+    <Series.Sequence durationInFrames={3}><Dot /></Series.Sequence>
+    {[1, 2].map((i) => <Series.Sequence key={i} durationInFrames={i} offset={-1}><Dot /></Series.Sequence>)}
+    <Series.Sequence><Dot /></Series.Sequence>
+  </Series>,
+  <Loop durationInFrames={10} times={2}><Dot /></Loop>,
+  <Box style={{ background: interpolateColors(1, [0, 1], ["red", "blue"]), left: random("x") + noise2D(1, 2, 3) }} />,
 ];
 console.log("typed", 1);
 
@@ -103,6 +115,14 @@ export const wrong = [
   console.clear(),
   // @ts-expect-error no frame
   spring({ fps: 30 }),
+  // @ts-expect-error a loop needs a length
+  <Loop><Dot /></Loop>,
+  // @ts-expect-error no such prop
+  <Series.Sequence from={3} />,
+  // @ts-expect-error no seed
+  random(),
+  // @ts-expect-error colours are text
+  interpolateColors(1, [0, 1], [1, 2]),
   // @ts-expect-error no file
   loadFont({ family: "a" }),
 ];

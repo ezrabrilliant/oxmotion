@@ -6,7 +6,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use oxmotion_core::{
-    CompositionInfo, FontRegistration, FrameOutput, LogLevel, LogMessage, SourceLocation, Warning,
+    Color, CompositionInfo, FontRegistration, FrameOutput, LogLevel, LogMessage, SourceLocation,
+    Warning,
 };
 use rquickjs::{
     CatchResultExt, CaughtError, Coerced, Context, Ctx, Function, Module, Object, Persistent,
@@ -247,13 +248,16 @@ impl QuickJsEngine {
         budget.arm(options.time_budget);
         let loaded = context.with(|ctx| -> Result<_, JsError> {
             let fail = |caught| convert(&registry, &budget, &options, caught, None, None);
-            // Both change globals, so they run before any project module. The entry's own
-            // imports may run modules that never import "oxmotion".
+            // The first two change globals, so they run before any project module. The entry's
+            // own imports may run modules that never import "oxmotion".
             let console_module = import(&ctx, "oxmotion/internal/console.ts").map_err(fail)?;
             let install: Function = console_module.get("installConsole")?;
             let print = print_function(&registry, &options.console, &current_frame);
             install.call::<_, ()>((Function::new(ctx.clone(), print)?,))?;
             import(&ctx, "oxmotion/internal/random.ts").map_err(fail)?;
+            let native_module = import(&ctx, "oxmotion/internal/native.ts").map_err(fail)?;
+            let install: Function = native_module.get("installNative")?;
+            install.call::<_, ()>((native_functions(&ctx)?,))?;
             let entry_module = import(&ctx, entry).map_err(fail)?;
             let root_value: Value = entry_module.get("default")?;
             if root_value.is_undefined() {
@@ -389,6 +393,14 @@ impl JsEngine for QuickJsEngine {
         serde_json::from_str(&result?)
             .map_err(|e| JsError::Internal(format!("invalid frame output: {e}")))
     }
+}
+
+/// What native.ts needs from Rust.
+fn native_functions<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
+    let functions = Object::new(ctx.clone())?;
+    let parse_color = |text: String| Color::parse(&text).map(|c| vec![c.r, c.g, c.b, c.a]);
+    functions.set("parseColor", Function::new(ctx.clone(), parse_color)?)?;
+    Ok(functions)
 }
 
 /// What console.ts calls for every message: it takes the level, the text and the JS stack

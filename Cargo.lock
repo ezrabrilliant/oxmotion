@@ -3537,6 +3537,7 @@ dependencies = [
 name = "oxmotion-core"
 version = "0.0.0"
 dependencies = [
+ "color",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -3624,7 +3625,6 @@ dependencies = [
 name = "oxmotion-scene"
 version = "0.0.0"
 dependencies = [
- "color",
  "fontique 0.14.0",
  "oxmotion-core",
  "parley",

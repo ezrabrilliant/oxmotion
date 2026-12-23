@@ -20,6 +20,21 @@ impl Color {
     pub const fn rgba(r: u8, g: u8, b: u8, a: u8) -> Self {
         Color { r, g, b, a }
     }
+
+    /// The CSS colour at the start of `text`, and how many bytes long it is. It can be hex,
+    /// a function such as `rgb()` or `hsl()`, or a name.
+    pub fn parse_prefix(text: &str) -> Option<(Self, usize)> {
+        let (length, color) = color::parse_color_prefix(text).ok()?;
+        let c = color.to_alpha_color::<color::Srgb>().to_rgba8();
+        Some((Color::rgba(c.r, c.g, c.b, c.a), length))
+    }
+
+    /// The CSS colour that `text` consists of.
+    pub fn parse(text: &str) -> Option<Self> {
+        let text = text.trim();
+        let (color, length) = Self::parse_prefix(text)?;
+        (length == text.len()).then_some(color)
+    }
 }
 
 /// `#rrggbb`, or `#rrggbbaa` when it isn't opaque.
