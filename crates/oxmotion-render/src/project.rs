@@ -40,7 +40,7 @@ impl Project {
     /// `src/index.tsx`), and its fonts. What it prints meanwhile with `console.log` goes to
     /// `options.js.console`.
     pub fn load(root: &Path, entry: &str, options: RenderOptions) -> Result<Self, RenderError> {
-        options.images.recheck();
+        options.pictures.recheck();
         crate::on_render_thread(|| {
             let engine = QuickJsEngine::load(root, entry, options.js.clone())?;
             Ok(Project {

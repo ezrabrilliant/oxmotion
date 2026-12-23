@@ -2,7 +2,9 @@
 //! so any crate can use them without depending on another crate's internals.
 
 mod composition;
+mod dash;
 mod display;
+mod drawing;
 mod font;
 mod frame;
 mod geometry;
@@ -13,10 +15,12 @@ mod path;
 mod tree;
 
 pub use composition::CompositionInfo;
+pub use dash::{Dashed, Lengths, dashed};
 pub use display::{
     BlendMode, Color, DisplayItem, DisplayList, Filter, Glyph, GlyphRun, Gradient, GradientKind,
-    GradientStop, ImagePaint, Layer, Paint, Shape,
+    GradientStop, ImagePaint, Layer, Mixing, Paint, Shape, Spread,
 };
+pub use drawing::Drawing;
 pub use font::{FontData, FontRegistration, FontSlant};
 pub use frame::FrameBuffer;
 pub use geometry::{Point, Radius, Rect, RoundedRect, Transform};

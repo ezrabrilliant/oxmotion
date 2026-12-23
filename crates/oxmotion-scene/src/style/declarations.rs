@@ -16,6 +16,7 @@ pub fn style_declarations() -> String {
         ("TextStyle", "`<Text>`", ElementKind::Text),
         ("SpanStyle", "`<Span>`", ElementKind::Span),
         ("PictureStyle", "`<Img>` and `<Path>`", ElementKind::Path),
+        ("SvgStyle", "`<Svg>`", ElementKind::Svg),
     ] {
         let _ = writeln!(
             out,
@@ -60,7 +61,7 @@ mod tests {
     fn each_element_has_the_properties_that_it_can_use() {
         let text = style_declarations();
         let types: Vec<&str> = text.split("export type ").skip(1).collect();
-        let [container, paragraph, span, picture] = types[..] else {
+        let [container, paragraph, span, picture, drawing] = types[..] else {
             panic!("{text}");
         };
         for (style, expected) in [
@@ -79,6 +80,9 @@ mod tests {
             (picture, "PictureStyle = {\n"),
             (picture, "\twidth?: number | string;\n"),
             (picture, "\tobjectPosition?: number | string;\n"),
+            (drawing, "SvgStyle = {\n"),
+            (drawing, "\tobjectPosition?: number | string;\n"),
+            (drawing, "\tcolor?: string;\n"),
         ] {
             assert!(
                 style.contains(expected),
@@ -90,6 +94,7 @@ mod tests {
             (span, "\twidth?"),
             (picture, "\talignItems?"),
             (picture, "\tcolor?"),
+            (drawing, "\tfontSize?"),
             (container, "\tobjectFit?"),
         ] {
             assert!(!style.contains(other), "{other:?} is in {style}");

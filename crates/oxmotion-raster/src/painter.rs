@@ -86,6 +86,8 @@ fn kept_reach(size: Size, reach: Size, max_side: f64) -> (f64, f64) {
 enum Open<'a> {
     Clip,
     Group,
+    /// With the clips that don't apply to it.
+    Mask(Vec<Clip<'a>>),
     /// With the clips that became layers when the filter started, and the size before it.
     Filter(Vec<Clip<'a>>, Size),
 }
@@ -403,6 +405,21 @@ impl<'list, C: Canvas> Painter<'_, 'list, C> {
                 self.push_clip((shape, transform));
                 Open::Clip
             }
+            Layer::Mask | Layer::Erase => {
+                // What is masked was clipped before. Twice would make the clip's edge thinner.
+                let clips = std::mem::take(&mut self.clips);
+                for _ in &clips {
+                    self.canvas.pop_clip();
+                }
+                let compose = if *layer == Layer::Mask {
+                    Compose::DestIn
+                } else {
+                    Compose::DestOut
+                };
+                let blend = BlendMode::new(Mix::Normal, compose);
+                self.canvas.push_group(blend, 1.0);
+                Open::Mask(clips)
+            }
         };
         self.open.push(open);
     }
@@ -414,6 +431,12 @@ impl<'list, C: Canvas> Painter<'_, 'list, C> {
                 self.clips.pop();
             }
             Some(Open::Group) => self.canvas.pop_layer(),
+            Some(Open::Mask(clips)) => {
+                self.canvas.pop_layer();
+                for clip in clips {
+                    self.push_clip(clip);
+                }
+            }
             Some(Open::Filter(clips, size)) => {
                 self.pop_filter(size);
                 self.layers_to_clips(clips);

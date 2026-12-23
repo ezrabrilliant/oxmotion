@@ -68,13 +68,43 @@ pub enum GradientKind {
         radius_x: f64,
         radius_y: f64,
     },
+    /// Offset 0 is on the first circle and offset 1 on the second one, as in SVG. `place` then
+    /// moves, turns or distorts the whole gradient.
+    Circles {
+        from: (Point, f64),
+        to: (Point, f64),
+        place: Transform,
+    },
 }
 
-/// A gradient. Outside its stops, the first and last colours continue.
+/// What a gradient looks like before its first and after its last stop.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Spread {
+    /// The first and last colours continue.
+    #[default]
+    Pad,
+    /// It runs back and forth.
+    Reflect,
+    /// It starts again.
+    Repeat,
+}
+
+/// How a gradient mixes colours that differ in their opacity.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Mixing {
+    /// The more opaque one counts more, as in CSS.
+    #[default]
+    Premultiplied,
+    /// Colour and opacity change independently, as in SVG.
+    Separate,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Gradient {
     pub kind: GradientKind,
     pub stops: Vec<GradientStop>,
+    pub spread: Spread,
+    pub mixing: Mixing,
 }
 
 /// A picture. Outside of it, its outermost pixels continue.
@@ -181,6 +211,12 @@ pub enum Layer {
     /// Hides what is outside the shape. It doesn't make a group: blend modes inside
     /// still see what is below.
     Clip(Shape),
+    /// Draws the content as one group, but only to see where it is: in the group around it,
+    /// what was drawn so far stays visible there, and vanishes everywhere else. Where the
+    /// content is half transparent, half of it stays.
+    Mask,
+    /// The opposite of `Mask`: what was drawn so far vanishes where the content is.
+    Erase,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -214,6 +250,22 @@ pub enum DisplayItem {
         transform: Transform,
     },
     Pop,
+}
+
+impl DisplayItem {
+    /// The same item in the coordinates outside of `outer`.
+    pub fn inside(&self, outer: &Transform) -> Self {
+        let mut item = self.clone();
+        match &mut item {
+            DisplayItem::Fill { transform, .. }
+            | DisplayItem::Stroke { transform, .. }
+            | DisplayItem::Shadow { transform, .. }
+            | DisplayItem::Glyphs { transform, .. }
+            | DisplayItem::Push { transform, .. } => *transform = outer.then_inner(transform),
+            DisplayItem::Pop => {}
+        }
+        item
+    }
 }
 
 /// Everything one frame draws, in paint order. It doesn't depend on a rendering
@@ -301,6 +353,18 @@ impl DisplayList {
     }
 }
 
+impl Shape {
+    /// About how many lines and curves it has.
+    pub(crate) fn elements(&self) -> usize {
+        match self {
+            Shape::Rounded(_) => 0,
+            Shape::Ring { .. } => 0,
+            Shape::Polygon(points) => points.len(),
+            Shape::Path(path) => path.outline.elements().len(),
+        }
+    }
+}
+
 impl fmt::Display for Shape {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -348,6 +412,21 @@ impl fmt::Display for Paint {
                 short(center.x),
                 short(center.y)
             )?,
+            GradientKind::Circles { from, to, place } => {
+                let circle = |(center, radius): (Point, f64)| {
+                    let [x, y, r] = [center.x, center.y, radius].map(short);
+                    format!("{r} at {x} {y}")
+                };
+                write!(f, "circles({} to {}", circle(from), circle(to))?;
+                if place != Transform::IDENTITY {
+                    write!(f, " {place}")?;
+                }
+            }
+        }
+        match gradient.spread {
+            Spread::Pad => {}
+            Spread::Reflect => write!(f, ", reflect")?,
+            Spread::Repeat => write!(f, ", repeat")?,
         }
         for stop in &gradient.stops {
             write!(f, ", {} {}", stop.color, short(f64::from(stop.offset)))?;
@@ -400,6 +479,8 @@ impl fmt::Display for Layer {
                 write!(f, "drop-shadow {x} {y}  blur={blur}  {color}")
             }
             Layer::Clip(shape) => write!(f, "clip {shape}"),
+            Layer::Mask => write!(f, "mask"),
+            Layer::Erase => write!(f, "erase"),
         }
     }
 }
@@ -423,6 +504,8 @@ mod tests {
                 DisplayItem::Fill {
                     shape: Shape::Rounded(rect),
                     paint: Paint::Gradient(Gradient {
+                        spread: Spread::Pad,
+                        mixing: Mixing::Premultiplied,
                         kind: GradientKind::Linear {
                             start: Point::new(0.0, 50.0),
                             end: Point::new(200.0, 50.0),

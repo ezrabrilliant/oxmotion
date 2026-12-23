@@ -4,13 +4,13 @@ use std::borrow::Cow;
 use std::sync::Arc;
 
 use oxmotion_core::{
-    BlendMode, Color, FillRule, Filter, FontData, Gradient, GradientKind, RoundedRect, Shape,
-    Transform,
+    BlendMode, Color, FillRule, Filter, FontData, Gradient, GradientKind, Mixing, RoundedRect,
+    Shape, Spread, Transform,
 };
 use vello_common::color::{AlphaColor, Srgb};
 use vello_common::filter_effects::{self, EdgeMode, FilterGraph, FilterPrimitive};
 use vello_common::kurbo::{Affine, BezPath, Point, Rect, Vec2};
-use vello_common::peniko::{self, Blob, ColorStop, Fill, Mix};
+use vello_common::peniko::{self, Blob, ColorStop, Extend, Fill, InterpolationAlphaSpace, Mix};
 
 /// How far a Bézier curve's control points lie along the tangents when it stands in for
 /// a quarter of an ellipse: 4/3 · (√2 − 1).
@@ -127,8 +127,31 @@ pub(crate) fn gradient(gradient: &Gradient) -> (peniko::Gradient, Affine) {
             Affine::translate((center.x, center.y))
                 * Affine::scale_non_uniform(1.0, radius_y / radius_x),
         ),
+        GradientKind::Circles { from, to, place } => {
+            let ((c0, r0), (c1, r1)) = (from, to);
+            let circles = peniko::Gradient::new_two_point_radial(
+                (c0.x, c0.y),
+                r0 as f32,
+                (c1.x, c1.y),
+                r1 as f32,
+            );
+            (circles, affine(&place))
+        }
     };
-    (geometry.with_stops(stops.as_slice()), transform)
+    let extend = match gradient.spread {
+        Spread::Pad => Extend::Pad,
+        Spread::Reflect => Extend::Reflect,
+        Spread::Repeat => Extend::Repeat,
+    };
+    let alpha = match gradient.mixing {
+        Mixing::Premultiplied => InterpolationAlphaSpace::Premultiplied,
+        Mixing::Separate => InterpolationAlphaSpace::Unpremultiplied,
+    };
+    let gradient = geometry
+        .with_stops(stops.as_slice())
+        .with_extend(extend)
+        .with_interpolation_alpha_space(alpha);
+    (gradient, transform)
 }
 
 pub(crate) fn font(font: &FontData) -> peniko::FontData {

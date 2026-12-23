@@ -40,7 +40,7 @@ macro_rules! scenes {
     };
 }
 
-scenes! { animation backgrounds blend borders clips effects images layout paths shadows text transforms }
+scenes! { animation backgrounds blend borders clips drawings effects images layout paths shadows text transforms }
 
 #[test]
 fn every_scene_file_is_listed() {

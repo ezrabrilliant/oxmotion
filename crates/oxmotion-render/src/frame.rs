@@ -2,11 +2,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use oxmotion_core::{
-    CompositionInfo, DisplayList, ElementTree, FontRegistration, FrameBuffer, Image, LogMessage,
-    Warning,
+    Color, CompositionInfo, DisplayList, Drawing, ElementTree, FontRegistration, FrameBuffer,
+    Image, LogMessage, Warning,
 };
 use oxmotion_js::{Console, JsEngine, JsError, LoadOptions, QuickJsEngine};
-use oxmotion_media::Images;
+use oxmotion_media::Pictures;
 use oxmotion_raster::{CpuRasterizer, Gpu, GpuRasterizer, Rasterizer};
 use oxmotion_scene::{FontLibrary, PictureFiles, SceneBuilder};
 
@@ -25,9 +25,9 @@ pub struct RenderOptions {
     /// Extra threads that share the drawing of one frame; 0 draws on the calling thread.
     /// They aren't used with a GPU.
     pub raster_threads: u16,
-    /// Where decoded images are kept. If you load a project again and again, give it the same
-    /// one each time, so that only the files that have changed are decoded again.
-    pub images: Images,
+    /// Where decoded images and drawings are kept. If you load a project again and again, give
+    /// it the same one each time, so that only the files that have changed are read again.
+    pub pictures: Pictures,
 }
 
 impl Default for RenderOptions {
@@ -37,7 +37,7 @@ impl Default for RenderOptions {
             system_fonts: true,
             gpu: None,
             raster_threads: 0,
-            images: Images::default(),
+            pictures: Pictures::default(),
         }
     }
 }
@@ -55,14 +55,14 @@ impl FrameRenderer {
     /// Loads the project at `root`, whose compositions are registered in `entry` (such as
     /// `src/index.tsx`), and its fonts.
     pub fn load(root: &Path, entry: &str, options: RenderOptions) -> Result<Self, RenderError> {
-        options.images.recheck();
+        options.pictures.recheck();
         let console = options.js.console.clone();
         let rasterizer = rasterizer(&options);
         let engine = QuickJsEngine::load(root, entry, options.js)?;
         let fonts = load_fonts(root, engine.fonts(), options.system_fonts)?;
         let files = Files {
             root: root.to_path_buf(),
-            images: options.images,
+            pictures: options.pictures,
         };
         Ok(Self::new(engine, console, fonts, files, rasterizer))
     }
@@ -85,7 +85,7 @@ impl FrameRenderer {
         console.take();
         let files = Files {
             root: root.to_path_buf(),
-            images: options.images,
+            pictures: options.pictures,
         };
         Ok(Self::new(engine, console, fonts, files, rasterizer))
     }
@@ -162,13 +162,18 @@ impl FrameRenderer {
 /// The files of a project, for its pictures.
 struct Files {
     root: PathBuf,
-    images: Images,
+    pictures: Pictures,
 }
 
 impl PictureFiles for Files {
     fn image(&self, src: &str) -> Result<Arc<Image>, String> {
-        let image = self.images.get(&self.root, src);
+        let image = self.pictures.image(&self.root, src);
         image.map_err(|error| error.to_string())
+    }
+
+    fn drawing(&self, src: &str, color: Color) -> Result<Arc<Drawing>, String> {
+        let drawing = self.pictures.drawing(&self.root, src, color);
+        drawing.map_err(|error| error.to_string())
     }
 }
 

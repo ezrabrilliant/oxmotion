@@ -10,8 +10,8 @@ use std::time::Duration;
 
 use eframe::egui::ColorImage;
 use oxmotion_render::{
-    CompositionInfo, Console, Driver, FrameBuffer, FrameRenderer, Gpu, Images, JsError,
-    LoadOptions, LogMessage, Project, RasterError, RenderError, RenderOptions, WarningLog,
+    CompositionInfo, Console, Driver, FrameBuffer, FrameRenderer, Gpu, JsError, LoadOptions,
+    LogMessage, Pictures, Project, RasterError, RenderError, RenderOptions, WarningLog,
     render_thread,
 };
 
@@ -329,7 +329,7 @@ impl Shared {
     /// The thread that loads the project, again and again.
     fn load(&self) {
         // Those whose files stay the same are kept when the project is loaded again.
-        let images = Images::default();
+        let pictures = Pictures::default();
         let mut retries = 0;
         loop {
             let mut state = self.lock();
@@ -358,7 +358,7 @@ impl Shared {
                         ..LoadOptions::default()
                     },
                     gpu,
-                    images: images.clone(),
+                    pictures: pictures.clone(),
                     ..RenderOptions::default()
                 };
                 Project::load(&self.source.root, &self.source.entry, options).map_err(|error| {

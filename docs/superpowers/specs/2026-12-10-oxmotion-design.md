@@ -438,7 +438,8 @@ FFmpeg                                       frame 0   frame 1 …
 - The first frame that uses an image blocks only until that image is decoded. There is no
   `delayRender()`: because frames are pure, loading an asset is just a cache miss.
 - `<Svg>` files are parsed with `usvg` and converted into display-list paths, then cached
-  in the same way.
+  in the same way. That covers gradients, patterns, clips, masks, blend modes, blurs and
+  shadows. Text, animations and other filters aren't drawn and lead to a warning.
 
 ### 8.2 Fonts
 

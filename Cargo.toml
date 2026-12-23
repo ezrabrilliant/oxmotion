@@ -27,6 +27,8 @@ stacker = "=0.1.25"
 # Pictures: the files, and the colours that their profiles stand for.
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
 moxcms = "0.8.2"
+# Resolves SVG files into plain shapes.
+usvg = { version = "0.51", default-features = false }
 # CSS colours. vello and parley use the same crate, so it adds nothing to a build.
 color = "0.3.3"
 # Layout, text and drawing. All of them still change their APIs between minor versions.

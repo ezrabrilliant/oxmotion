@@ -1,8 +1,6 @@
-//! `strokeDasharray`: which parts of a line are drawn.
+//! `stroke-dasharray`: which parts of a line are drawn.
 
-use kurbo::Stroke;
-
-use crate::outline::Lengths;
+use kurbo::{BezPath, ParamCurveArclen, PathEl, Shape, Stroke, segments};
 
 /// The most dashes that a path can have. Each one is a shape of its own, so a pattern of tiny
 /// ones could take minutes to draw.
@@ -11,9 +9,38 @@ const MAX_DASHES: f64 = 10_000.0;
 /// The part of a path's length that nobody can see: 0.1 pixels of a path of 1000.
 const INVISIBLE: f64 = 1e-4;
 
+/// How long the lines of an outline are.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Lengths {
+    pub total: f64,
+    /// Of the longest of the lines that the outline consists of.
+    pub longest: f64,
+}
+
+impl Lengths {
+    pub fn of(outline: &BezPath) -> Self {
+        let bounds = outline.bounding_box();
+        let accuracy = (bounds.width() + bounds.height()) * 1e-7;
+        let elements = outline.elements();
+        let starts = (0..elements.len())
+            .filter(|i| matches!(elements[*i], PathEl::MoveTo(_)))
+            .collect::<Vec<usize>>();
+        let ends = starts.iter().skip(1).copied().chain([elements.len()]);
+        let lengths = starts.iter().zip(ends).map(|(start, end)| {
+            segments(elements[*start..end].iter().copied())
+                .map(|segment| segment.arclen(accuracy))
+                .sum::<f64>()
+        });
+        lengths.fold(Lengths::default(), |all, length| Lengths {
+            total: all.total + length,
+            longest: all.longest.max(length),
+        })
+    }
+}
+
 /// What is left of a line with dashes.
 #[derive(Debug, Clone, PartialEq)]
-pub(super) enum Dashed {
+pub enum Dashed {
     /// No gap touches it.
     Solid,
     /// No dash touches it.
@@ -29,7 +56,7 @@ pub(super) enum Dashed {
 /// A line without a gap isn't just faster to draw: the ends of a closed path are joined, and
 /// don't show two caps. And a path that isn't drawn yet, as at the start of an animation, has
 /// no dot from a round cap at its start.
-pub(super) fn dashed(stroke: Stroke, pattern: &[f64], offset: f64, lengths: Lengths) -> Dashed {
+pub fn dashed(stroke: Stroke, pattern: &[f64], offset: f64, lengths: Lengths) -> Dashed {
     // As in SVG, a list with an odd number of values is repeated.
     let repeats = 1 + pattern.len() % 2;
     let period = pattern.iter().sum::<f64>() * repeats as f64;

@@ -12,6 +12,7 @@ oxmotion-core.workspace = true
 image.workspace = true
 moxcms.workspace = true
 thiserror.workspace = true
+usvg.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

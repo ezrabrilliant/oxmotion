@@ -6,7 +6,7 @@ use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits};
 use moxcms::{ColorProfile, DataColorSpace, Layout, TransformExecutor, TransformOptions};
 use oxmotion_core::Image;
 
-use crate::ImageError;
+use crate::PictureError;
 
 /// The most pixels an image can have: 16384x16384, which takes 1 GiB.
 const MAX_AREA: u64 = 16_384 * 16_384;
@@ -17,9 +17,9 @@ const MAX_BYTES: u64 = MAX_AREA * 8 * 2;
 
 /// Decodes an image as browsers show it: turned as its metadata says, in the colours of its
 /// profile. Of an animation, it is the first frame. `path` is for messages.
-pub(crate) fn decode(path: &str, file: &[u8]) -> Result<Image, ImageError> {
+pub(crate) fn decode(path: &str, file: &[u8]) -> Result<Image, PictureError> {
     let format = format(path, file)?;
-    let broken = |error: image::ImageError| ImageError::Broken {
+    let broken = |error: image::ImageError| PictureError::Broken {
         path: path.to_string(),
         message: error.to_string(),
     };
@@ -31,7 +31,7 @@ pub(crate) fn decode(path: &str, file: &[u8]) -> Result<Image, ImageError> {
     let (width, height) = decoder.dimensions();
     let is_small_enough = u64::from(width) * u64::from(height) <= MAX_AREA;
     if !is_small_enough || width.max(height) > u16::MAX.into() {
-        return Err(ImageError::TooLarge {
+        return Err(PictureError::TooLarge {
             path: path.to_string(),
             width,
             height,
@@ -51,7 +51,7 @@ pub(crate) fn decode(path: &str, file: &[u8]) -> Result<Image, ImageError> {
     let side = |pixels: u32| u16::try_from(pixels).expect("it was checked before");
     let (width, height) = (side(image.width()), side(image.height()));
     if width == 0 || height == 0 {
-        return Err(ImageError::Broken {
+        return Err(PictureError::Broken {
             path: path.to_string(),
             message: "it has no pixels".to_string(),
         });
@@ -60,7 +60,7 @@ pub(crate) fn decode(path: &str, file: &[u8]) -> Result<Image, ImageError> {
 }
 
 /// The format of a file, by its first bytes. Its name doesn't matter, as in browsers.
-fn format(path: &str, file: &[u8]) -> Result<ImageFormat, ImageError> {
+fn format(path: &str, file: &[u8]) -> Result<ImageFormat, PictureError> {
     let format = image::guess_format(file).ok();
     let name = match format {
         Some(format @ (ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::WebP)) => {
@@ -73,17 +73,22 @@ fn format(path: &str, file: &[u8]) -> Result<ImageFormat, ImageError> {
         Some(ImageFormat::Ico) => "an ICO file",
         _ if is_heic(file) => "a HEIC file",
         _ if is_svg(file) => {
-            return Err(ImageError::Svg {
+            return Err(PictureError::IsSvg {
                 path: path.to_string(),
             });
         }
         _ if file.is_empty() => "empty",
         _ => "of an unknown kind",
     };
-    Err(ImageError::Format {
+    Err(PictureError::Format {
         path: path.to_string(),
         name,
     })
+}
+
+/// Whether the file is one of the kinds that can be decoded.
+pub(crate) fn is_image(file: &[u8]) -> bool {
+    format("", file).is_ok()
 }
 
 /// Photos of iPhones are.

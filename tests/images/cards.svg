@@ -1,0 +1,61 @@
+<svg width="160" height="90" viewBox="0 0 160 90" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <rect width="160" height="90" fill="#e0e7ff"/>
+  <circle cx="40" cy="58" r="16" fill="#f472b6" filter="url(#glow)"/>
+  <g filter="url(#shadows)">
+    <rect x="12" y="10" width="52" height="34" rx="6" fill="white"/>
+    <path d="M20 22H50M20 30H40" stroke="#6366f1" stroke-width="4" stroke-linecap="round"/>
+  </g>
+  <g filter="url(#glass)">
+    <rect x="30" y="50" width="52" height="28" rx="6" fill="white" fill-opacity=".35"/>
+  </g>
+  <mask id="fade" maskUnits="userSpaceOnUse" x="90" y="8" width="60" height="32">
+    <rect x="90" y="8" width="60" height="32" fill="url(#light)"/>
+    <circle cx="100" cy="24" r="5" fill="black"/>
+  </mask>
+  <g mask="url(#fade)">
+    <rect x="92" y="6" width="56" height="40" rx="8" fill="#4f46e5"/>
+    <path d="M92 26H148" stroke="#facc15" stroke-width="8"/>
+  </g>
+  <mask id="leaf" style="mask-type:alpha" maskUnits="userSpaceOnUse" x="92" y="48" width="56" height="36">
+    <path d="M94 82C94 58 110 50 146 50C146 74 130 82 94 82Z" fill="#D9D9D9"/>
+  </mask>
+  <g mask="url(#leaf)">
+    <rect x="92" y="48" width="56" height="36" fill="#10b981"/>
+    <circle cx="112" cy="66" r="14" fill="#facc15" style="mix-blend-mode:multiply"/>
+  </g>
+  <defs>
+    <linearGradient id="light" x1="90" y1="8" x2="150" y2="8" gradientUnits="userSpaceOnUse">
+      <stop stop-color="white"/>
+      <stop offset="1" stop-color="white" stop-opacity="0"/>
+    </linearGradient>
+    <filter id="glow" x="12" y="30" width="56" height="56" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feFlood flood-opacity="0" result="BackgroundImageFix"/>
+      <feBlend in="SourceGraphic" in2="BackgroundImageFix" result="shape"/>
+      <feGaussianBlur stdDeviation="4"/>
+    </filter>
+    <filter id="shadows" x="0" y="0" width="76" height="66" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feFlood flood-opacity="0" result="BackgroundImageFix"/>
+      <feColorMatrix in="SourceAlpha" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 127 0" result="hardAlpha"/>
+      <feOffset dy="1"/>
+      <feGaussianBlur stdDeviation="1"/>
+      <feColorMatrix values="0 0 0 0 0.1 0 0 0 0 0.1 0 0 0 0 0.3 0 0 0 0.3 0"/>
+      <feBlend in2="BackgroundImageFix" result="first"/>
+      <feColorMatrix in="SourceAlpha" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 127 0" result="hardAlpha"/>
+      <feOffset dx="2" dy="6"/>
+      <feGaussianBlur stdDeviation="4"/>
+      <feColorMatrix values="0 0 0 0 0.3 0 0 0 0 0.2 0 0 0 0 0.9 0 0 0 0.4 0"/>
+      <feBlend in2="first" result="second"/>
+      <feBlend in="SourceGraphic" in2="second" result="shape"/>
+    </filter>
+    <filter id="glass" x="18" y="42" width="76" height="52" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feFlood flood-opacity="0" result="BackgroundImageFix"/>
+      <feColorMatrix in="SourceAlpha" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 127 0" result="hardAlpha"/>
+      <feOffset dy="4"/>
+      <feGaussianBlur stdDeviation="2"/>
+      <feComposite in2="hardAlpha" operator="out"/>
+      <feColorMatrix values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0.5 0"/>
+      <feBlend in2="BackgroundImageFix" result="shadow"/>
+      <feBlend in="SourceGraphic" in2="shadow" result="shape"/>
+    </filter>
+  </defs>
+</svg>

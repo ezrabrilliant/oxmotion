@@ -1,4 +1,6 @@
-use oxmotion_core::{Color, Gradient, GradientKind, GradientStop, Paint, Point, Rect};
+use oxmotion_core::{
+    Color, Gradient, GradientKind, GradientStop, Mixing, Paint, Point, Rect, Spread,
+};
 
 use super::parser::{Length, Parser, Position, ValueError};
 
@@ -371,7 +373,12 @@ fn gradient(kind: GradientKind, stops: impl Iterator<Item = (f64, Color)>) -> Pa
             color,
         })
         .collect();
-    Paint::Gradient(Gradient { kind, stops })
+    Paint::Gradient(Gradient {
+        kind,
+        stops,
+        spread: Spread::Pad,
+        mixing: Mixing::Premultiplied,
+    })
 }
 
 /// The colour `share` of the way from `from` to `to`, mixed in premultiplied sRGB as

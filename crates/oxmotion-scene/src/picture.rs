@@ -1,14 +1,14 @@
 //! Elements that draw a picture instead of having children, and how large they are.
 
-mod dashes;
+mod drawing;
 mod image;
 mod path;
 
 use std::sync::Arc;
 
 use oxmotion_core::{
-    DisplayItem, ElementKind, ElementTree, Image, Node, Point, Rect, RoundedRect, Transform,
-    Warning,
+    Color, DisplayItem, Drawing, ElementKind, ElementTree, Image, Node, Point, Rect, RoundedRect,
+    Transform, Warning,
 };
 use taffy::{MaybeMath, MaybeResolve, ResolveOrZero, Size, SizingMode};
 
@@ -36,6 +36,9 @@ pub(crate) enum Fit {
 pub trait PictureFiles {
     /// The image in the file `src`. The error says what is wrong with it, and names the file.
     fn image(&self, src: &str) -> Result<Arc<Image>, String>;
+
+    /// The drawing in the SVG file `src`, with this `currentColor`.
+    fn drawing(&self, src: &str, color: Color) -> Result<Arc<Drawing>, String>;
 }
 
 /// What one picture element draws.
@@ -53,6 +56,7 @@ pub(crate) struct Picture {
 enum Content {
     Path(PathPicture),
     Image(Arc<Image>),
+    Drawing(Arc<Drawing>),
 }
 
 /// Reads picture elements. It keeps parsed paths between frames.
@@ -79,24 +83,42 @@ impl PictureReader {
             let mut props = Props { node, warnings };
             Ok(match node.kind {
                 ElementKind::Path => Some(self.paths.picture(&mut props, style)),
-                ElementKind::Img => Some(image::picture(self.image(&props)?)),
+                ElementKind::Img => {
+                    let image = self.file(&props, |files, src| files.image(src))?;
+                    Some(image::picture(image))
+                }
+                ElementKind::Svg => {
+                    let color = style.text.color;
+                    let drawing = self.file(&props, |files, src| files.drawing(src, color))?;
+                    Some(drawing::picture(drawing, &mut props))
+                }
                 _ => None,
             })
         };
         nodes.map(&mut read).collect()
     }
 
-    fn image(&self, props: &Props<'_>) -> Result<Arc<Image>, SceneError> {
+    /// What `read` makes of the file that `src` names.
+    fn file<T>(
+        &self,
+        props: &Props<'_>,
+        read: impl FnOnce(&dyn PictureFiles, &str) -> Result<T, String>,
+    ) -> Result<T, SceneError> {
         let src = props.text("src").filter(|src| !src.is_empty());
-        let image = match (src, &self.files) {
-            (Some(src), Some(files)) => files.image(&src),
+        let content = match (src, &self.files) {
+            (Some(src), Some(files)) => read(files.as_ref(), &src),
             (Some(src), None) => Err(format!("{src} can't be read here")),
-            (None, _) => Err(
-                "src is missing; put the image in public/ and write src={staticFile(\"name.png\")}"
-                    .to_string(),
-            ),
+            (None, _) => {
+                let example = match props.node.kind {
+                    ElementKind::Svg => "name.svg",
+                    _ => "name.png",
+                };
+                Err(format!(
+                    "src is missing; put the file in public/ and write src={{staticFile(\"{example}\")}}"
+                ))
+            }
         };
-        image.map_err(|problem| SceneError::Picture {
+        content.map_err(|problem| SceneError::Picture {
             element: props.node.kind,
             problem,
             source_location: props.node.source.clone(),
@@ -171,6 +193,7 @@ impl Picture {
         match &self.content {
             Content::Path(path) => path.draw(&transform.then_inner(&place), items),
             Content::Image(image) => image::draw(image, place, area, *transform, items),
+            Content::Drawing(drawing) => drawing::draw(drawing, place, area, transform, items),
         }
     }
 }
@@ -229,8 +252,17 @@ struct Props<'a> {
 
 impl<'a> Props<'a> {
     fn warn(&mut self, name: &str, problem: &str) {
+        self.note(name, problem);
+        // Only the first message is shown if an animated value causes several.
+        if let Some(warning) = self.warnings.last_mut() {
+            warning.group = Some(format!("prop.{name}"));
+        }
+    }
+
+    /// A warning of which there can be several at the same prop.
+    fn note(&mut self, name: &str, problem: &str) {
         self.warnings.push(Warning {
-            group: Some(format!("prop.{name}")),
+            group: None,
             hint: false,
             message: format!("<{:?}> {name}: {problem}", self.node.kind),
             source: self.node.source.clone(),
@@ -260,6 +292,8 @@ impl<'a> Props<'a> {
 
 #[cfg(test)]
 mod tests {
+    use oxmotion_core::{Paint, Shape};
+
     use super::*;
     use crate::SceneBuilder;
     use crate::testing::{test_fonts, tree};
@@ -292,6 +326,24 @@ mod tests {
                 return Err(format!("{src} doesn't exist"));
             }
             Ok(Arc::new(Image::new(src, 40, 20, vec![255; 40 * 20 * 4])))
+        }
+
+        /// A square of 10×10 in the middle of 20×20.
+        fn drawing(&self, src: &str, color: Color) -> Result<Arc<Drawing>, String> {
+            if src != "a.svg" {
+                return Err(format!("{src} doesn't exist"));
+            }
+            let square = RoundedRect::sharp(Rect::new(5.0, 5.0, 10.0, 10.0));
+            Ok(Arc::new(Drawing {
+                width: 20.0,
+                height: 20.0,
+                items: vec![DisplayItem::Fill {
+                    shape: Shape::Rounded(square),
+                    paint: Paint::Solid(color),
+                    transform: Transform::IDENTITY,
+                }],
+                problems: vec!["contains text, which isn't drawn".to_string()],
+            }))
         }
     }
 
@@ -382,11 +434,69 @@ mod tests {
             assert_eq!(
                 image(&format!(r#""props":{{{props}}}"#)),
                 Err(
-                    "<Img>: src is missing; put the image in public/ and write src={staticFile(\"name.png\")}"
+                    "<Img>: src is missing; put the file in public/ and write src={staticFile(\"name.png\")}"
                         .to_string()
                 )
             );
         }
+    }
+
+    /// The display list and the warnings of an `<Svg>` with this style.
+    fn svg(style: &str) -> (String, Vec<String>) {
+        let nodes = format!(
+            r#"[
+                {{"kind":"Box","parent":null,"style":{{"alignItems":"flex-start"}}}},
+                {{"kind":"Svg","parent":0,"props":{{"src":"a.svg"}},"style":{{{style}}}}}
+            ]"#
+        );
+        let mut warnings = Vec::new();
+        let scene = SceneBuilder::new(test_fonts())
+            .with_files(Files)
+            .build(&tree(&nodes), 200, 100, &mut warnings)
+            .unwrap();
+        let messages = warnings.into_iter().map(|w| w.message).collect();
+        let text = scene.to_text();
+        let items = text.strip_prefix("frame 200x100\n").unwrap();
+        (items.to_string(), messages)
+    }
+
+    #[test]
+    fn a_drawing_fits_into_its_box() {
+        assert_eq!(svg("").0, "fill 5 5 10x10  #000000\n");
+        assert_eq!(
+            svg(r##""height":60,"color":"#7c5cff""##).0,
+            "fill 5 5 10x10  #7c5cff  matrix(3 0 0 3 0 0)\n"
+        );
+        assert_eq!(
+            svg(r#""width":60,"height":20,"padding":5"#).0,
+            "fill 5 5 10x10  #000000  matrix(0.5 0 0 0.5 25 5)\n"
+        );
+        assert_eq!(
+            svg(r#""width":60,"height":20,"objectFit":"fill""#).0,
+            "fill 5 5 10x10  #000000  matrix(3 0 0 1 0 0)\n"
+        );
+    }
+
+    #[test]
+    fn a_drawing_is_cut_off_where_its_box_ends() {
+        assert_eq!(
+            svg(r#""width":60,"height":20,"objectFit":"cover""#).0,
+            "push clip 0 0 60x20\n  fill 5 5 10x10  #000000  matrix(3 0 0 3 0 -20)\npop\n"
+        );
+        assert_eq!(
+            svg(r#""borderRadius":10"#).0,
+            "push clip 0 0 20x20 r=10\n  fill 5 5 10x10  #000000\npop\n"
+        );
+        let outside = r#""width":60,"height":20,"objectFit":"none","objectPosition":"100px 0""#;
+        assert_eq!(svg(outside).0, "");
+    }
+
+    #[test]
+    fn what_a_drawing_misses_is_a_warning() {
+        assert_eq!(
+            svg("").1,
+            ["<Svg> src: a.svg contains text, which isn't drawn"]
+        );
     }
 
     /// Like `path`, for a node that causes no warnings.

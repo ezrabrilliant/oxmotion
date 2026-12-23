@@ -5,8 +5,8 @@ use std::sync::{Arc, OnceLock};
 
 use oxmotion_core::{
     BlendMode, Color, DisplayItem, DisplayList, Filter, FontData, FrameBuffer, GlyphRun, Gradient,
-    GradientKind, GradientStop, Image, ImagePaint, Layer, Paint, Point, Radius, Rect, RoundedRect,
-    Shape, Transform,
+    GradientKind, GradientStop, Image, ImagePaint, Layer, Mixing, Paint, Point, Radius, Rect,
+    RoundedRect, Shape, Spread, Transform,
 };
 use vello_common::pixmap::Pixmap;
 
@@ -248,6 +248,8 @@ fn two_stops(kind: GradientKind) -> Paint {
     Paint::Gradient(Gradient {
         kind,
         stops: vec![stop(0.0, RED), stop(1.0, BLUE)],
+        spread: Spread::Pad,
+        mixing: Mixing::Premultiplied,
     })
 }
 
@@ -280,6 +282,68 @@ fn gradients_run_between_their_ends() {
     assert!(along_y[0].abs_diff(along_x[0]) < 12, "{along_y:?}");
     assert_eq!(frame.pixel(20, 32), [0, 0, 255, 255]);
     assert_eq!(frame.pixel(1, 1), [255; 4]);
+}
+
+#[test]
+fn gradients_can_go_on_after_their_end() {
+    let pixel = |spread, x| {
+        let Paint::Gradient(gradient) = two_stops(GradientKind::Linear {
+            start: Point::new(0.0, 0.0),
+            end: Point::new(10.0, 0.0),
+        }) else {
+            unreachable!()
+        };
+        let paint = Paint::Gradient(Gradient { spread, ..gradient });
+        let area = Shape::Rounded(sharp(0.0, 0.0, 40.0, 40.0));
+        draw(vec![fill(area, paint)]).pixel(x, 20)
+    };
+    let [near_start, near_end] = [[242, 0, 13, 255], [13, 0, 242, 255]];
+    for (spread, after) in [
+        (Spread::Pad, [0, 0, 255, 255]),
+        (Spread::Reflect, near_end),
+        (Spread::Repeat, near_start),
+    ] {
+        assert_close(pixel(spread, 0), near_start);
+        assert_close(pixel(spread, 9), near_end);
+        assert_close(pixel(spread, 10), after);
+    }
+}
+
+#[test]
+fn gradients_can_go_from_one_circle_to_another() {
+    let paint = two_stops(GradientKind::Circles {
+        from: (Point::new(15.0, 0.0), 0.0),
+        to: (Point::new(20.0, 0.0), 20.0),
+        place: Transform([1.0, 0.0, 0.0, 0.5, 0.0, 20.0]),
+    });
+    let area = Shape::Rounded(sharp(0.0, 0.0, 40.0, 40.0));
+    let frame = draw(vec![fill(area, paint)]);
+    // Halfway, the circle has a radius of 10 around 17.5, and half of that vertically.
+    assert_close(frame.pixel(27, 20), [128, 0, 127, 255]);
+    assert_close(frame.pixel(7, 20), [128, 0, 127, 255]);
+    assert_close(frame.pixel(17, 25), [115, 0, 140, 255]);
+    assert_eq!(frame.pixel(20, 38), [0, 0, 255, 255]);
+}
+
+#[test]
+fn transparent_stops_can_keep_their_color() {
+    let middle = |mixing| {
+        let transparent = Color { a: 0, ..BLUE };
+        let stop = |offset, color| GradientStop { offset, color };
+        let paint = Paint::Gradient(Gradient {
+            kind: GradientKind::Linear {
+                start: Point::new(0.5, 0.0),
+                end: Point::new(40.5, 0.0),
+            },
+            stops: vec![stop(0.0, RED), stop(1.0, transparent)],
+            spread: Spread::Pad,
+            mixing,
+        });
+        let area = Shape::Rounded(sharp(0.0, 0.0, 40.0, 40.0));
+        draw(vec![fill(area, paint)]).pixel(20, 20)
+    };
+    assert_close(middle(Mixing::Premultiplied), [128, 0, 0, 128]);
+    assert_close(middle(Mixing::Separate), [64, 0, 64, 128]);
 }
 
 fn shadow(shape: RoundedRect, std_dev: f32) -> DisplayItem {
@@ -513,6 +577,125 @@ fn clips_hide_what_is_outside_and_end_with_their_pop() {
     assert_eq!(frame.pixel(10, 10), [255, 0, 0, 255]);
     assert_eq!(frame.pixel(25, 10), [0; 4]);
     assert_eq!(frame.pixel(35, 35), [0, 0, 255, 255]);
+}
+
+#[test]
+fn masks_change_only_what_is_in_their_group() {
+    let half = Color { a: 128, ..WHITE };
+    let everything = sharp(0.0, 0.0, 40.0, 40.0);
+    let group = || {
+        push(Layer::Group {
+            opacity: 1.0,
+            blend: BlendMode::Normal,
+        })
+    };
+    let masked = |layer: Layer| {
+        draw(vec![
+            solid(everything, BLUE),
+            group(),
+            solid(everything, RED),
+            push(layer),
+            solid(sharp(10.0, 0.0, 10.0, 40.0), WHITE),
+            solid(sharp(20.0, 0.0, 10.0, 40.0), half),
+            DisplayItem::Pop,
+            DisplayItem::Pop,
+        ])
+    };
+    let (red, blue, mixed) = ([255, 0, 0, 255], [0, 0, 255, 255], [128, 0, 127, 255]);
+    let frame = masked(Layer::Mask);
+    for (x, expected) in [(5, blue), (15, red), (25, mixed), (35, blue)] {
+        assert_close(frame.pixel(x, 20), expected);
+    }
+    let frame = masked(Layer::Erase);
+    for (x, expected) in [(5, red), (15, blue), (25, mixed), (35, red)] {
+        assert_close(frame.pixel(x, 20), expected);
+    }
+}
+
+#[test]
+fn an_empty_mask_hides_everything_and_an_empty_eraser_nothing() {
+    for (layer, is_visible) in [(Layer::Mask, false), (Layer::Erase, true)] {
+        let frame = draw(vec![
+            push(Layer::Group {
+                opacity: 1.0,
+                blend: BlendMode::Normal,
+            }),
+            solid(sharp(0.0, 0.0, 40.0, 40.0), RED),
+            push(layer),
+            DisplayItem::Pop,
+            DisplayItem::Pop,
+        ]);
+        assert_eq!(frame.pixel(20, 20)[3] == 255, is_visible);
+    }
+}
+
+/// The edge of a clip must not count twice: for what is masked and for the mask.
+#[test]
+fn clips_around_a_mask_apply_once() {
+    let frame = |has_mask: bool| {
+        let everything = sharp(0.0, 0.0, 40.0, 40.0);
+        let mut items = vec![
+            // Its edge covers half of the pixels at 10.
+            push(Layer::Clip(Shape::Rounded(sharp(10.5, 0.0, 20.0, 40.0)))),
+            push(Layer::Group {
+                opacity: 1.0,
+                blend: BlendMode::Normal,
+            }),
+            solid(everything, RED),
+        ];
+        if has_mask {
+            items.extend([
+                push(Layer::Mask),
+                solid(everything, WHITE),
+                DisplayItem::Pop,
+            ]);
+        }
+        items.extend([
+            // The clip still works after the mask.
+            solid(sharp(0.0, 20.0, 40.0, 20.0), BLUE),
+            DisplayItem::Pop,
+            DisplayItem::Pop,
+        ]);
+        draw(items)
+    };
+    let (with, without) = (frame(true), frame(false));
+    for x in [5, 10, 20, 30, 35] {
+        for y in [10, 30] {
+            assert_close(with.pixel(x, y), without.pixel(x, y));
+        }
+    }
+    assert!((100..156).contains(&with.pixel(10, 10)[3]));
+}
+
+/// A mask with a blur in it, below another clip and with one inside.
+#[test]
+fn masks_can_contain_every_layer() {
+    let frame = draw(vec![
+        push(Layer::Clip(Shape::Rounded(sharp(0.0, 0.0, 40.0, 30.0)))),
+        push(Layer::Group {
+            opacity: 0.5,
+            blend: BlendMode::Normal,
+        }),
+        solid(sharp(0.0, 0.0, 40.0, 40.0), RED),
+        push(Layer::Mask),
+        push(Layer::Clip(Shape::Rounded(sharp(0.0, 10.0, 40.0, 30.0)))),
+        push(Layer::Filter(Filter::Blur { std_dev: 2.0 })),
+        solid(sharp(20.0, 0.0, 20.0, 40.0), WHITE),
+        push(Layer::Erase),
+        solid(sharp(30.0, 0.0, 10.0, 40.0), WHITE),
+        DisplayItem::Pop,
+        DisplayItem::Pop,
+        DisplayItem::Pop,
+        DisplayItem::Pop,
+        DisplayItem::Pop,
+        DisplayItem::Pop,
+    ]);
+    // Above of the inner clip, below of the outer one, and where it was erased.
+    for (x, y) in [(25, 5), (25, 35), (38, 20)] {
+        assert_close(frame.pixel(x, y), [0; 4]);
+    }
+    assert!((110..=128).contains(&frame.pixel(25, 20)[3]));
+    assert!((40..90).contains(&frame.pixel(20, 20)[3]));
 }
 
 #[test]

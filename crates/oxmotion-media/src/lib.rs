@@ -1,9 +1,11 @@
-//! Reads the files a project uses: fonts and images. Drawings and media clips will use the
-//! same rules.
+//! Reads the files a project uses: fonts, images and drawings. Media clips will use the same
+//! rules.
 
 mod asset;
+mod cache;
 mod decode;
-mod images;
+mod pictures;
+mod svg;
 
 pub use asset::{AssetError, read_asset};
-pub use images::{ImageError, Images};
+pub use pictures::{PictureError, Pictures};

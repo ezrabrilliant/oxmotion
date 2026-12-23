@@ -8,7 +8,7 @@ use oxmotion_js::{JsEngine, JsError};
 
 fn render(element: &str) -> Result<FrameOutput, JsError> {
     let main = format!(
-        "import {{ Box, Img, Path, Span, Text }} from \"oxmotion\";\n\
+        "import {{ Box, Img, Path, Span, Svg, Text }} from \"oxmotion\";\n\
          export const Main = () => {element};\n"
     );
     let dir = project(&[("src/index.tsx", ENTRY), ("src/Main.tsx", &main)]);
@@ -73,9 +73,30 @@ fn an_image_needs_only_its_file() {
 }
 
 #[test]
+fn a_drawing_needs_only_its_file() {
+    let output = render(r#"<Svg src="a.svg" fill="red" style={{ color: "blue" }} />"#).unwrap();
+    assert_eq!(
+        messages(&output),
+        ["<Svg> doesn't support the prop \"fill\", so it has no effect"]
+    );
+    assert_eq!(
+        output.tree.to_text(),
+        "Svg src=\"a.svg\" {color: \"blue\"}  @src/Main.tsx:2:27\n"
+    );
+}
+
+#[test]
 fn names_from_html_point_to_the_element() {
-    let error = render(r#"<img src="a.png" />"#).unwrap_err().to_string();
-    assert!(error.contains("Use <Img>."), "{error}");
+    for (element, hint) in [
+        (r#"<img src="a.png" />"#, "Use <Img>."),
+        (
+            r#"<svg viewBox="0 0 9 9"><path d="M0 0H9" /></svg>"#,
+            "Use <Path> for a shape and <Svg> for a file.",
+        ),
+    ] {
+        let error = render(element).unwrap_err().to_string();
+        assert!(error.contains(hint), "{error}");
+    }
 }
 
 #[test]

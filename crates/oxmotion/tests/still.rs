@@ -213,32 +213,43 @@ fn a_project_that_fails_to_render_exits_with_1() {
 }
 
 #[test]
-fn an_image_that_cannot_be_read_is_an_error_at_its_element() {
-    let still = |src: &str| {
-        let image = format!("<Img src=\"{src}\" />");
+fn a_picture_that_cannot_be_read_is_an_error_at_its_element() {
+    let still = |name: &str, src: &str| {
+        let picture = format!("<{name} src=\"{src}\" />");
         let index = INDEX
-            .replace("<Box style={{ zIndex: 1 }} />", &image)
-            .replace("Fill,", "Fill, Img,");
+            .replace("<Box style={{ zIndex: 1 }} />", &picture)
+            .replace("Fill,", "Fill, Img, Svg,");
         let dir = write_project(&index);
         std::fs::create_dir(dir.path().join("public")).unwrap();
-        std::fs::write(dir.path().join("public/text.png"), "not an image").unwrap();
+        for (file, text) in [("text.png", "not an image"), ("cut.svg", "<svg")] {
+            std::fs::write(dir.path().join("public").join(file), text).unwrap();
+        }
         let output = oxmotion(dir.path(), &["still", "Main"]);
         assert_eq!(output.code, 1);
         let error = output.stderr.lines().last().unwrap().to_string();
         error
-            .strip_prefix("error: frame 0: src/index.tsx:7:7: <Img>: ")
+            .strip_prefix(&format!("error: frame 0: src/index.tsx:7:7: <{name}>: "))
             .unwrap()
             .to_string()
     };
-    assert_eq!(still("cat.png"), "cat.png doesn't exist");
+    assert_eq!(still("Img", "cat.png"), "cat.png doesn't exist");
+    assert_eq!(still("Svg", "cat.svg"), "cat.svg doesn't exist");
     assert_eq!(
-        still("text.png"),
+        still("Img", "text.png"),
         "text.png doesn't exist, but public/text.png does; write \
          staticFile(\"text.png\")"
     );
     assert_eq!(
-        still("public/text.png"),
+        still("Img", "public/text.png"),
         "public/text.png is of an unknown kind; only PNG, JPEG and WebP images can be used"
+    );
+    assert_eq!(
+        still("Img", "public/cut.svg"),
+        "public/cut.svg is an SVG drawing; use <Svg> instead of <Img>"
+    );
+    assert_eq!(
+        still("Svg", "public/cut.svg"),
+        "can't decode public/cut.svg: the document does not have a root node"
     );
 }
 

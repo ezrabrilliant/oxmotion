@@ -32,7 +32,7 @@ pub use oxmotion_core::{
 };
 pub use oxmotion_encode::{EncodeError, Ffmpeg, FfmpegError};
 pub use oxmotion_js::{Console, JsError, LoadOptions};
-pub use oxmotion_media::{AssetError, Images};
+pub use oxmotion_media::{AssetError, Pictures};
 pub use oxmotion_raster::{Driver, Gpu, GpuError, RasterError};
 pub use oxmotion_scene::{INTER, INTER_LICENSE, SceneError};
 pub use project::{Project, RenderedFrame};

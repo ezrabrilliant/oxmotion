@@ -16,7 +16,7 @@ use crate::picture::Fit;
 /// Which elements a property has an effect on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum AppliesTo {
-    /// `<Fill>`, `<Box>` and `<Text>`.
+    /// Everything but `<Span>`.
     Boxes,
     /// `<Fill>` and `<Box>`: it arranges child elements.
     Containers,
@@ -24,7 +24,9 @@ pub(super) enum AppliesTo {
     Paragraphs,
     /// `<Text>` and `<Span>`.
     Characters,
-    /// `<Img>` and `<Path>`.
+    /// `<Text>`, `<Span>` and `<Svg>`.
+    Colored,
+    /// `<Img>`, `<Svg>` and `<Path>`.
     Pictures,
 }
 
@@ -57,7 +59,7 @@ pub(super) fn find(name: &str) -> Option<usize> {
     INDEX.get(name).copied()
 }
 
-use AppliesTo::{Boxes, Characters, Containers, Paragraphs, Pictures};
+use AppliesTo::{Boxes, Characters, Colored, Containers, Paragraphs, Pictures};
 
 /// Applied in this order, so a shorthand must come before its longhands.
 pub(super) static PROPERTIES: &[Property] = &[
@@ -531,7 +533,7 @@ pub(super) static PROPERTIES: &[Property] = &[
         )?;
         Ok(())
     }),
-    property("color", Characters, |s, v, _| {
+    property("color", Colored, |s, v, _| {
         s.text.color = value(v, |p| p.color())?;
         Ok(())
     }),

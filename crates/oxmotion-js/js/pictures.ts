@@ -1,12 +1,19 @@
 // Elements that are pictures. Rust draws them from their props, and they have no children.
 
 // Written by Rust, like the other styles (see index.ts).
-import type { PictureStyle } from "./style.ts";
+import type { PictureStyle, SvgStyle } from "./style.ts";
 
 export type ImgProps = {
   /** A PNG, JPEG or WebP file: `staticFile("photo.jpg")` for `public/photo.jpg`. */
   src: string;
   style?: PictureStyle;
+};
+
+export type SvgProps = {
+  /** An SVG file: `staticFile("logo.svg")` for `public/logo.svg`. */
+  src: string;
+  /** Its `color` is the colour of everything that the file draws in `currentColor`. */
+  style?: SvgStyle;
 };
 
 export type PathProps = {
@@ -48,6 +55,8 @@ type Names<Props> = Record<Exclude<keyof Props, "style">, true>;
 
 const IMG: Names<ImgProps> = { src: true };
 
+const SVG: Names<SvgProps> = { src: true };
+
 const PATH: Names<PathProps> = {
   d: true,
   fill: true,
@@ -66,5 +75,6 @@ const PATH: Names<PathProps> = {
 /** @internal The names of the picture elements, and of the props that each has besides `style`. */
 export const PICTURES: ReadonlyMap<string, readonly string[]> = new Map([
   ["Img", Object.keys(IMG)],
+  ["Svg", Object.keys(SVG)],
   ["Path", Object.keys(PATH)],
 ]);

@@ -4,10 +4,11 @@ use std::borrow::Cow;
 use std::sync::Arc;
 
 use kurbo::{BezPath, Cap, Join, Stroke};
-use oxmotion_core::{Color, DisplayItem, FillRule, Paint, Path, Rect, Shape, Transform};
+use oxmotion_core::{
+    Color, Dashed, DisplayItem, FillRule, Paint, Path, Rect, Shape, Transform, dashed,
+};
 use taffy::Size;
 
-use super::dashes::{Dashed, dashed};
 use super::{Content, Fit, Picture, Props};
 use crate::cache::StringCache;
 use crate::css::{Parser, ValueError};

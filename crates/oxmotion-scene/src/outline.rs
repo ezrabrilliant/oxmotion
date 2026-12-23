@@ -2,7 +2,8 @@
 
 use std::sync::{Arc, OnceLock};
 
-use kurbo::{BezPath, ParamCurveArclen, PathEl, Point, Rect, Shape, segments};
+use kurbo::{BezPath, PathEl, Point, Rect, Shape};
+use oxmotion_core::Lengths;
 use svgtypes::{Error, PathParser, PathSegment, SimplePathSegment, SimplifyingPathParser};
 
 use crate::css::MAX_NUMBER;
@@ -16,13 +17,6 @@ pub(crate) struct Outline {
     pub(crate) problem: Option<String>,
     bounds: OnceLock<Rect>,
     lengths: OnceLock<Lengths>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct Lengths {
-    pub(crate) total: f64,
-    /// Of the longest of the lines that the outline consists of.
-    pub(crate) longest: f64,
 }
 
 impl Outline {
@@ -62,30 +56,7 @@ impl Outline {
     }
 
     pub(crate) fn lengths(&self) -> Lengths {
-        *self.lengths.get_or_init(|| {
-            let bounds = self.bounds();
-            let accuracy = (bounds.width() + bounds.height()) * 1e-7;
-            let elements = self.path.elements();
-            let starts = (0..elements.len())
-                .filter(|i| matches!(elements[*i], PathEl::MoveTo(_)))
-                .collect::<Vec<usize>>();
-            let ends = starts.iter().skip(1).copied().chain([elements.len()]);
-            let lengths = starts.iter().zip(ends).map(|(start, end)| {
-                segments(elements[*start..end].iter().copied())
-                    .map(|segment| segment.arclen(accuracy))
-                    .sum::<f64>()
-            });
-            lengths.fold(
-                Lengths {
-                    total: 0.0,
-                    longest: 0.0,
-                },
-                |all, length| Lengths {
-                    total: all.total + length,
-                    longest: all.longest.max(length),
-                },
-            )
-        })
+        *self.lengths.get_or_init(|| Lengths::of(&self.path))
     }
 }
 

@@ -13,6 +13,7 @@ import {
   Sequence,
   Series,
   Span,
+  Svg,
   Text,
   interpolate,
   interpolateColors,
@@ -26,6 +27,7 @@ import {
   type ImgProps,
   type Node,
   type PathProps,
+  type SvgProps,
 } from "oxmotion";
 // @ts-expect-error only a part of oxmotion, which the engine doesn't import
 import { bezier } from "oxmotion/easing";
@@ -45,6 +47,7 @@ const row: BoxStyle = { flexDirection: "row", gap: 4 };
 const size: Size = { width: 3 };
 const Arrow = (props: Omit<PathProps, "d">) => <Path d="M0 0H9" {...props} />;
 const Round = ({ src }: ImgProps) => <Img src={src} style={{ borderRadius: "50%", objectFit: "cover" }} />;
+const Icon = ({ src, style }: SvgProps) => <Svg src={src} style={{ width: 24, ...style }} />;
 const steps = [0, 1] as const;
 const Late = async () => <Dot />;
 const video = { width: 1, height: 1, fps: 1, durationInFrames: 1 };
@@ -72,6 +75,7 @@ export const right = [
   <Loop durationInFrames={10} times={2}><Dot /></Loop>,
   <Img src={staticFile("a.png")} />,
   <Round src="a.png" />,
+  <Icon src={staticFile("a.svg")} style={{ color: "red", objectFit: "fill" }} />,
   <Path d="M0 0H9" />,
   <Path d="M0 0H9" stroke="red" strokeWidth={2} strokeDasharray={[4, 2]} viewBox="0 0 9 9" style={{ width: 90 }} />,
   <Arrow fill="none" strokeLinecap="round" viewBox={[0, 0, 9, 9]} style={{ objectFit: "cover", clipPath: "circle()" }} />,
@@ -136,6 +140,10 @@ export const wrong = [
   interpolateColors(1, [0, 1], [1, 2]),
   // @ts-expect-error no file
   <Img style={{ width: 90 }} />,
+  // @ts-expect-error an image has colours of its own
+  <Img src="a.png" style={{ color: "red" }} />,
+  // @ts-expect-error the file says what is in it
+  <Svg src="a.svg" viewBox="0 0 9 9" />,
   // @ts-expect-error an image has no children
   <Img src="a.png"><Dot /></Img>,
   // @ts-expect-error no outline
