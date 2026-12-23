@@ -67,6 +67,11 @@ function state(hook: string): FrameState {
   return current;
 }
 
+/** @internal The warnings of the frame that renders now. Without one, `helper` is an error. */
+export function frameWarnings(helper: string): Warning[] {
+  return state(helper).warnings;
+}
+
 /** The frame number, relative to the enclosing <Sequence>. */
 export function useCurrentFrame(): number {
   const s = state("useCurrentFrame()");
@@ -317,7 +322,7 @@ function emitNative(element: OxElement, parent: number | null, parentKind: Paren
   }
   const index = s.nodes.length;
   const node: FlatNode = { kind, parent };
-  const style = normalizeStyle(props.style, kind, source);
+  const style = normalizeStyle(props.style, `<${kind}>`, source);
   if (Object.keys(style).length > 0) node.style = style;
   if (source) node.source = location(source);
   s.nodes.push(node);
@@ -349,13 +354,18 @@ function emitText(text: string, parent: number | null, parentKind: ParentKind, o
   (current as FrameState).nodes.push({ kind: "Run", parent, text: text.toWellFormed() });
 }
 
-function normalizeStyle(style: unknown, kind: string, source: Source | null): Values {
+/**
+ * What Rust can use of a style, and a warning for everything else. `owner` is what has the
+ * style, such as "<Box>".
+ * @internal
+ */
+export function normalizeStyle(style: unknown, owner: string, source: Source | null): Values {
   if (style === undefined || style === null) return {};
   if (typeof style !== "object" || Array.isArray(style)) {
-    warn("style", `<${kind}> style must be an object, got ${describe(style)}`, source);
+    warn("style", `${owner} style must be an object, got ${describe(style)}`, source);
     return {};
   }
-  return normalizeValues(style as Record<string, unknown>, `<${kind}> style.`, "style.", source);
+  return normalizeValues(style as Record<string, unknown>, `${owner} style.`, "style.", source);
 }
 
 /**

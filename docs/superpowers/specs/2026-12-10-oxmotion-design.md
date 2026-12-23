@@ -247,7 +247,8 @@ These are native elements, not HTML.
 | `noise2D(seed, x, y)` | Deterministic 2D noise in [−1, 1], with values that never change |
 | `staticFile(path)` | Resolves a file in `public/` |
 | `loadFont({ family, src, weight?, style? })` | Registers a font file for `fontFamily` |
-| `measureText(text, style)`, `fitText(text, style, { width })` | Text metrics computed by Rust (parley), returned synchronously |
+| `measureText(text, style)` | `{ width, height }` of a `<Text>` with this style, computed by Rust and returned synchronously |
+| `fitText(text, style, { width })` | The largest `fontSize` with which the text fits in this width without wrapping |
 
 `interpolate`, `spring` and `Easing` must produce the same numbers as Remotion's versions,
 within 1e-6 (tested against values recorded from running Remotion; section 13.1). oxmotion never copies

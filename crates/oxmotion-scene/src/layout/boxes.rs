@@ -68,15 +68,16 @@ impl<'a> Boxes<'a> {
         id
     }
 
-    /// Finds the place of every box, for a frame of this size.
-    pub(super) fn compute(&mut self, width: f32, height: f32) {
+    /// Finds the place of every box, with this much space for the frame.
+    pub(super) fn compute(&mut self, space: Size<AvailableSpace>) {
         let frame = NodeId::from(0_usize);
-        let space = Size {
-            width: AvailableSpace::Definite(width),
-            height: AvailableSpace::Definite(height),
-        };
         taffy::compute_root_layout(self, frame, space);
         taffy::round_layout(self, frame);
+    }
+
+    /// Where a box is in its parent, before its edges are moved to whole pixels.
+    pub(super) fn exact(&self, id: NodeId) -> &Layout {
+        &self.node(id).exact
     }
 
     /// Where a box is in its parent, with its edges at whole pixels of the frame.

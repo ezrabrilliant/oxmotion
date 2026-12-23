@@ -1,6 +1,7 @@
 use oxmotion_core::{DisplayList, ElementTree, Warning};
 
 use crate::layout::layout;
+use crate::measure::Answers;
 use crate::paint::paint;
 use crate::picture::{PictureFiles, PictureReader};
 use crate::style::StyleResolver;
@@ -10,9 +11,10 @@ use crate::{FontLibrary, SceneError};
 /// Turns element trees into display lists. It keeps fonts, parsed CSS and scratch
 /// memory between frames, so each render thread should reuse its own.
 pub struct SceneBuilder {
-    styles: StyleResolver,
-    text: TextEngine,
+    pub(crate) styles: StyleResolver,
+    pub(crate) text: TextEngine,
     pictures: PictureReader,
+    pub(crate) answers: Answers,
 }
 
 impl SceneBuilder {
@@ -21,6 +23,7 @@ impl SceneBuilder {
             styles: StyleResolver::default(),
             text: TextEngine::new(fonts),
             pictures: PictureReader::default(),
+            answers: Answers::default(),
         }
     }
 

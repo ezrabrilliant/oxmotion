@@ -42,6 +42,7 @@ const BUILTINS: &[(&str, &str)] = &[
     ),
     ("oxmotion/internal/noise.ts", include_str!("../js/noise.ts")),
     ("oxmotion/internal/fonts.ts", include_str!("../js/fonts.ts")),
+    ("oxmotion/internal/text.ts", include_str!("../js/text.ts")),
     (
         "oxmotion/internal/numbers.ts",
         include_str!("../js/numbers.ts"),

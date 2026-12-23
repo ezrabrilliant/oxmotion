@@ -1,11 +1,14 @@
+use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 
 use oxmotion_core::{
     Color, CompositionInfo, DisplayList, Drawing, ElementTree, FontRegistration, FrameBuffer,
-    Image, LogMessage, Warning,
+    Image, LogMessage, StyleValue, Warning,
 };
-use oxmotion_js::{Console, JsEngine, JsError, LoadOptions, QuickJsEngine};
+use oxmotion_js::{Console, JsEngine, JsError, LoadOptions, QuickJsEngine, TextMeasurer};
 use oxmotion_media::Pictures;
 use oxmotion_raster::{CpuRasterizer, Gpu, GpuRasterizer, Rasterizer};
 use oxmotion_scene::{FontLibrary, PictureFiles, SceneBuilder};
@@ -47,9 +50,12 @@ impl Default for RenderOptions {
 pub struct FrameRenderer {
     engine: QuickJsEngine,
     console: Console,
-    scenes: SceneBuilder,
+    scenes: SharedScenes,
     rasterizer: Box<dyn Rasterizer>,
 }
+
+/// The JS engine has it too, to measure text with the same fonts and caches.
+type SharedScenes = Rc<RefCell<SceneBuilder>>;
 
 impl FrameRenderer {
     /// Loads the project at `root`, whose compositions are registered in `entry` (such as
@@ -91,16 +97,19 @@ impl FrameRenderer {
     }
 
     fn new(
-        engine: QuickJsEngine,
+        mut engine: QuickJsEngine,
         console: Console,
         fonts: FontLibrary,
         files: Files,
         rasterizer: Box<dyn Rasterizer>,
     ) -> Self {
+        let scenes = SceneBuilder::new(fonts).with_files(files);
+        let scenes = Rc::new(RefCell::new(scenes));
+        engine.set_text_measurer(Box::new(Measurer(Rc::clone(&scenes))));
         FrameRenderer {
             engine,
             console,
-            scenes: SceneBuilder::new(fonts).with_files(files),
+            scenes,
             rasterizer,
         }
     }
@@ -153,9 +162,37 @@ impl FrameRenderer {
             })?;
         let list = self
             .scenes
+            .borrow_mut()
             .build(&output.tree, width, height, warnings)
             .map_err(|error| RenderError::Scene { frame, error })?;
         Ok((output.tree, list))
+    }
+}
+
+/// Answers `measureText()` and `fitText()`.
+struct Measurer(SharedScenes);
+
+impl TextMeasurer for Measurer {
+    fn measure(
+        &mut self,
+        text: &str,
+        style: &BTreeMap<String, StyleValue>,
+        warnings: &mut Vec<Warning>,
+    ) -> Result<(f64, f64), String> {
+        let size = self.0.borrow_mut().measure_text(text, style, warnings);
+        size.map_err(|error| error.to_string())
+    }
+
+    fn fit(
+        &mut self,
+        text: &str,
+        style: &BTreeMap<String, StyleValue>,
+        width: f64,
+        warnings: &mut Vec<Warning>,
+    ) -> Result<f64, String> {
+        let mut scenes = self.0.borrow_mut();
+        let size = scenes.fit_text(text, style, width, warnings);
+        size.map_err(|error| error.to_string())
     }
 }
 

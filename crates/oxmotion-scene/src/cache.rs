@@ -15,15 +15,23 @@ impl<V> Default for StringCache<V> {
 
 impl<V: Clone> StringCache<V> {
     pub(crate) fn get(&mut self, text: &str, read: impl FnOnce(&str) -> V) -> V {
-        if let Some(known) = self.0.get(text) {
-            return known.clone();
+        if let Some(known) = self.find(text) {
+            return known;
         }
         let value = read(text);
+        self.insert(text, value.clone());
+        value
+    }
+
+    pub(crate) fn find(&self, text: &str) -> Option<V> {
+        self.0.get(text).cloned()
+    }
+
+    pub(crate) fn insert(&mut self, text: &str, value: V) {
         if self.0.len() >= CAPACITY {
             self.0.clear();
         }
-        self.0.insert(text.to_string(), value.clone());
-        value
+        self.0.insert(text.to_string(), value);
     }
 
     #[cfg(test)]

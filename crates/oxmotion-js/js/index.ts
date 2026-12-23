@@ -37,6 +37,8 @@ export { spring, measureSpring } from "./spring.ts";
 export { interpolateColors } from "./colors.ts";
 export { noise2D, random } from "./noise.ts";
 
+export { fitText, measureText } from "./text.ts";
+
 // Files and fonts.
 export { loadFont, staticFile } from "./fonts.ts";
 
@@ -51,6 +53,7 @@ export type { ExtrapolateType, InterpolateOptions } from "./interpolate.ts";
 export type { InterpolateColorsOptions } from "./colors.ts";
 export type { EasingFn } from "./easing.ts";
 export type { MeasureSpringOptions, SpringConfig, SpringOptions } from "./spring.ts";
+export type { FitTextLimits, TextSize } from "./text.ts";
 export type { FontOptions } from "./fonts.ts";
 
 // QuickJS has no console, and TypeScript only knows the ones of browsers and Node.js.

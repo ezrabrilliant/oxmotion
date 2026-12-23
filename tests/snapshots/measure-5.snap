@@ -1,0 +1,55 @@
+---
+source: crates/oxmotion-render/tests/scenes.rs
+---
+Fill {alignItems: "flex-start", background: "white", gap: 7, padding: 16}  @scenes/measure.tsx:40:5
+  Box {background: "#e2e8f0", width: 288}  @scenes/measure.tsx:8:3
+    Text {fontSize: 19.40625, fontWeight: 800, letterSpacing: -1, lineHeight: 1.1}  @scenes/measure.tsx:9:5
+      "A title that fits, and it is longer now"
+  Box {background: "#e2e8f0", width: 288}  @scenes/measure.tsx:8:3
+    Text {fontFamily: "Quicksand", fontSize: 21.578125, fontWeight: 600, lineHeight: 1.1, padding: "0 10px"}  @scenes/measure.tsx:9:5
+      "Short, and it is longer now"
+  Box {height: 28}  @scenes/measure.tsx:19:5
+    Box {background: "#bbf7d0", height: 28, left: 0, position: "absolute", top: 0, width: 57.09375}  @scenes/measure.tsx:25:11
+      Text {fontFamily: "Quicksand", fontSize: 22}  @scenes/measure.tsx:26:13
+        "Every"
+    Box {background: "#fecdd3", height: 28, left: 63.09375, position: "absolute", top: 2, width: 51.15625}  @scenes/measure.tsx:25:11
+      Text {fontFamily: "Quicksand", fontSize: 22}  @scenes/measure.tsx:26:13
+        "word"
+    Box {background: "#bbf7d0", height: 28, left: 120.25, position: "absolute", top: 4, width: 36.15625}  @scenes/measure.tsx:25:11
+      Text {fontFamily: "Quicksand", fontSize: 22}  @scenes/measure.tsx:26:13
+        "has"
+    Box {background: "#fecdd3", height: 28, left: 162.40625, position: "absolute", top: 6, width: 22.9375}  @scenes/measure.tsx:25:11
+      Text {fontFamily: "Quicksand", fontSize: 22}  @scenes/measure.tsx:26:13
+        "its"
+    Box {background: "#bbf7d0", height: 28, left: 191.34375, position: "absolute", top: 8, width: 42.5625}  @scenes/measure.tsx:25:11
+      Text {fontFamily: "Quicksand", fontSize: 22}  @scenes/measure.tsx:26:13
+        "own"
+    Box {background: "#fecdd3", height: 28, left: 239.90625, position: "absolute", top: 10, width: 37.03125}  @scenes/measure.tsx:25:11
+      Text {fontFamily: "Quicksand", fontSize: 22}  @scenes/measure.tsx:26:13
+        "box"
+  Box {background: "#fef3c7", height: 42, width: 178.53125}  @scenes/measure.tsx:44:7
+    Text {border: "1px solid #64748b", fontSize: 12, maxWidth: 200, padding: 5}  @scenes/measure.tsx:45:9
+      "The box around this text is as high as measureText() says."
+
+frame 320x180
+fill 0 0 320x180  #ffffff
+fill 16 16 288x21  #e2e8f0
+text "A title that fits, and it is longer now"  x=16 y=33  size=19.41  #000000
+fill 16 44 288x24  #e2e8f0
+text "Short, and it is longer now"  x=26 y=64  size=21.58  #000000
+fill 16 75 57x28  #bbf7d0
+text "Every"  x=16 y=97  size=22  #000000
+fill 79 77 51x28  #fecdd3
+text "word"  x=79 y=99  size=22  #000000
+fill 136 79 36x28  #bbf7d0
+text "has"  x=136 y=101  size=22  #000000
+fill 178 81 23x28  #fecdd3
+text "its"  x=178 y=103  size=22  #000000
+fill 207 83 43x28  #bbf7d0
+text "own"  x=207 y=105  size=22  #000000
+fill 256 85 37x28  #fecdd3
+text "box"  x=256 y=107  size=22  #000000
+fill 16 110 179x42  #fef3c7
+fill ring(16 110 179x42 minus 17 111 177x40)  #64748b
+text "The box around this text is as "  x=22 y=128  size=12  #000000
+text "high as measureText() says."  x=22 y=143  size=12  #000000

@@ -18,7 +18,8 @@ use serde::Deserialize;
 use crate::loader::{IMPORT_ERROR_KEY, ModuleRegistry, OxLoader, OxResolver, SharedRegistry};
 use crate::resolve::project_module_id;
 use crate::stack::map_stack;
-use crate::{Console, JsError, StackFrame};
+use crate::text::{self, SharedMeasurer};
+use crate::{Console, JsError, StackFrame, TextMeasurer};
 
 /// Runs a project's JS and returns one element tree per frame.
 ///
@@ -33,6 +34,9 @@ pub trait JsEngine {
     /// Problems found while loading that didn't stop it, such as unknown
     /// `<Composition>` props.
     fn load_warnings(&self) -> &[Warning];
+
+    /// Sets who answers `measureText()` and `fitText()`. Without anyone, they are errors.
+    fn set_text_measurer(&mut self, measurer: Box<dyn TextMeasurer>);
 
     /// Runs the composition's component for `frame` and returns its element tree.
     fn render_frame(&mut self, composition_id: &str, frame: u32) -> Result<FrameOutput, JsError>;
@@ -129,6 +133,7 @@ pub struct QuickJsEngine {
     budget: Budget,
     /// The frame being rendered, for `console.log`.
     current_frame: Rc<Cell<Option<u32>>>,
+    text_measurer: SharedMeasurer,
     render: Persistent<Function<'static>>,
     /// expand.ts's `failureSite`: where a failed frame's error passed through.
     failure_site: Persistent<Function<'static>>,
@@ -244,6 +249,7 @@ impl QuickJsEngine {
         let context = Context::full(&runtime)?;
 
         let current_frame = Rc::new(Cell::new(None));
+        let text_measurer = SharedMeasurer::default();
 
         budget.arm(options.time_budget);
         let loaded = context.with(|ctx| -> Result<_, JsError> {
@@ -258,7 +264,9 @@ impl QuickJsEngine {
             import(&ctx, "oxmotion/internal/numbers.ts").map_err(fail)?;
             let native_module = import(&ctx, "oxmotion/internal/native.ts").map_err(fail)?;
             let install: Function = native_module.get("installNative")?;
-            install.call::<_, ()>((native_functions(&ctx)?,))?;
+            let functions = native_functions(&ctx)?;
+            text::add_functions(&ctx, &functions, &text_measurer, &registry)?;
+            install.call::<_, ()>((functions,))?;
             let entry_module = import(&ctx, entry).map_err(fail)?;
             let root_value: Value = entry_module.get("default")?;
             if root_value.is_undefined() {
@@ -299,6 +307,7 @@ impl QuickJsEngine {
             registry,
             budget,
             current_frame,
+            text_measurer,
             render,
             failure_site,
             compositions: registration.compositions,
@@ -352,6 +361,10 @@ impl JsEngine for QuickJsEngine {
         &self.load_warnings
     }
 
+    fn set_text_measurer(&mut self, measurer: Box<dyn TextMeasurer>) {
+        *self.text_measurer.borrow_mut() = Some(measurer);
+    }
+
     fn render_frame(&mut self, composition_id: &str, frame: u32) -> Result<FrameOutput, JsError> {
         let (index, composition) = self
             .compositions
@@ -396,7 +409,7 @@ impl JsEngine for QuickJsEngine {
     }
 }
 
-/// What native.ts needs from Rust.
+/// What native.ts needs from Rust, but for the functions of `text::add_functions`.
 fn native_functions<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
     let functions = Object::new(ctx.clone())?;
     let parse_color = |text: String| Color::parse(&text).map(|c| vec![c.r, c.g, c.b, c.a]);

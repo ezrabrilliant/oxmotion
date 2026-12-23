@@ -6,6 +6,7 @@ mod css;
 mod error;
 mod fonts;
 mod layout;
+mod measure;
 mod outline;
 mod paint;
 mod picture;

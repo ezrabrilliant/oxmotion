@@ -1,8 +1,8 @@
 mod boxes;
 
 use oxmotion_core::{ElementTree, Rect};
-use taffy::prelude::length;
-use taffy::{NodeId, Size};
+use taffy::prelude::{TaffyMaxContent, auto, length, zero};
+use taffy::{AvailableSpace, NodeId, Size};
 
 use crate::picture::Picture;
 use crate::style::Style;
@@ -71,7 +71,10 @@ pub(crate) fn layout(
         let parent = node.parent.and_then(|p| ids[p as usize]).unwrap_or(frame);
         ids.push(Some(boxes.add(Some(parent), &style.layout, content)));
     }
-    boxes.compute(width as f32, height as f32);
+    boxes.compute(Size {
+        width: AvailableSpace::Definite(width as f32),
+        height: AvailableSpace::Definite(height as f32),
+    });
     boxes.break_lines();
 
     let sides = |r: taffy::Rect<f32>| [r.top, r.right, r.bottom, r.left].map(f64::from);
@@ -97,6 +100,27 @@ pub(crate) fn layout(
         });
     }
     placed
+}
+
+/// The size of a `<Text>` that nothing around it limits: only its own style does.
+pub(crate) fn text_size(style: &taffy::Style, paragraph: &mut Paragraph) -> Size<f32> {
+    let around = taffy::Style {
+        flex_direction: taffy::FlexDirection::Column,
+        align_items: taffy::AlignItems::FLEX_START,
+        ..taffy::Style::default()
+    };
+    // Where it is doesn't matter.
+    let style = taffy::Style {
+        position: taffy::Position::Relative,
+        inset: auto(),
+        margin: zero(),
+        ..style.clone()
+    };
+    let mut boxes = Boxes::with_capacity(2);
+    let frame = boxes.add(None, &around, Content::Boxes);
+    let text = boxes.add(Some(frame), &style, Content::Text(paragraph));
+    boxes.compute(Size::MAX_CONTENT);
+    boxes.exact(text).size
 }
 
 #[cfg(test)]

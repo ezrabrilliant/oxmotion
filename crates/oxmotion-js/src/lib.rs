@@ -9,10 +9,12 @@ mod error;
 mod loader;
 mod resolve;
 mod stack;
+mod text;
 mod transform;
 
 pub use console::Console;
 pub use declarations::type_declarations;
 pub use engine::{JsEngine, LoadOptions, QuickJsEngine};
 pub use error::{JsError, StackFrame};
+pub use text::TextMeasurer;
 pub use transform::{Transformed, transform};
