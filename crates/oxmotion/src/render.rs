@@ -11,8 +11,7 @@ use oxmotion_render::{
 };
 
 use crate::project::{ENTRY, find_project, read_props};
-use crate::signals;
-use crate::{CliError, print_error, print_logs};
+use crate::{CliError, gpu, print_error, print_logs, signals};
 
 #[derive(Args)]
 pub struct RenderArgs {
@@ -23,7 +22,8 @@ pub struct RenderArgs {
     #[arg(short, long)]
     output: Option<PathBuf>,
 
-    /// How many frames to render at once [default: the number of processor cores - 1]
+    /// How many frames to render at once [default: the number of processor cores - 1, with
+    /// --gpu at most 6]
     #[arg(long, value_name = "N", value_parser = clap::value_parser!(u16).range(1..))]
     concurrency: Option<u16>,
 
@@ -38,6 +38,10 @@ pub struct RenderArgs {
     /// H.264 quality, from 0 (lossless) to 51 (worst)
     #[arg(long, value_name = "N", default_value_t = 18, value_parser = clap::value_parser!(u8).range(0..=51))]
     crf: u8,
+
+    /// Draw on the GPU instead of the processor
+    #[arg(long)]
+    gpu: bool,
 
     /// Treat warnings as errors
     #[arg(long)]
@@ -73,15 +77,17 @@ pub fn run(args: RenderArgs) -> Result<(), CliError> {
     video.strict = args.strict;
     video.concurrency = args.concurrency.map(usize::from);
     let root = find_project()?;
-    let options = RenderOptions {
-        js: LoadOptions {
-            input_props: args.props.as_deref().map(read_props).transpose()?,
-            ..LoadOptions::default()
-        },
-        ..RenderOptions::default()
-    };
+    let input_props = args.props.as_deref().map(read_props).transpose()?;
     // First of all, so that nobody waits for a video that can't be written.
     let ffmpeg = Ffmpeg::find().map_err(|e| CliError::Usage(e.to_string()))?;
+    let options = RenderOptions {
+        js: LoadOptions {
+            input_props,
+            ..LoadOptions::default()
+        },
+        gpu: gpu::open(args.gpu)?,
+        ..RenderOptions::default()
+    };
 
     let cancelled = Arc::new(AtomicBool::new(false));
     signals::cancel_on_signal(&cancelled)

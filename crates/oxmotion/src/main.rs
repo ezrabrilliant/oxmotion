@@ -1,5 +1,6 @@
 //! The `oxmotion` command.
 
+mod gpu;
 mod licenses;
 mod project;
 mod render;
@@ -11,7 +12,7 @@ use std::io::Write;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
-use oxmotion_render::{Console, EncodeError, JsError, RenderError};
+use oxmotion_render::{Console, EncodeError, JsError, RasterError, RenderError};
 
 /// Programmatic video in TSX, rendered natively.
 #[derive(Parser)]
@@ -51,11 +52,15 @@ impl From<RenderError> for CliError {
                 | JsError::FrameOutOfRange { .. }
                 | JsError::InvalidInputProps { .. },
             )
-            // The output, FFmpeg and the threads are on this machine, so the user changes
-            // them and not the project.
+            // The output, FFmpeg, the GPU and the threads are on this machine, so the user
+            // changes them and not the project.
             | RenderError::Encode(
                 EncodeError::Output { .. } | EncodeError::Replace { .. } | EncodeError::Start(_),
             )
+            | RenderError::Raster {
+                error: RasterError::Gpu { .. } | RasterError::GpuFrameSize { .. },
+                ..
+            }
             | RenderError::Threads(_) => CliError::Usage(message),
             RenderError::Cancelled => CliError::Cancelled,
             _ => CliError::Render(message),
@@ -103,10 +108,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn ffmpeg_that_cannot_start_and_missing_threads_are_environment_errors() {
+    fn problems_of_the_machine_are_environment_errors() {
         let start = RenderError::Encode(EncodeError::Start(io::Error::other("no such file")));
         let threads = RenderError::Threads(io::Error::other("out of threads"));
-        for error in [start, threads] {
+        let gpu = RenderError::Raster {
+            frame: 12,
+            error: RasterError::Gpu {
+                gpu: "GeForce".into(),
+                reason: "it stopped working".into(),
+            },
+        };
+        assert_eq!(
+            gpu.to_string(),
+            "frame 12: GeForce failed: it stopped working"
+        );
+        for error in [start, threads, gpu] {
             assert!(matches!(CliError::from(error), CliError::Usage(_)));
         }
     }

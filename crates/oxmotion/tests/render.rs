@@ -124,6 +124,26 @@ nb_frames=90
     );
 }
 
+/// Runs only if `OXMOTION_GPU` is set, as `cargo xtask test-gpu` does.
+#[test]
+#[ignore = "needs FFmpeg"]
+fn the_gpu_draws_every_frame_once_and_in_order() {
+    if std::env::var_os("OXMOTION_GPU").is_none() {
+        return;
+    }
+    let dir = write_project(BARCODE);
+    let args = ["render", "Barcode", "--gpu", "--concurrency", "8"];
+    let output = oxmotion(dir.path(), &args);
+    let lines: Vec<&str> = output.stderr.lines().collect();
+    assert!(
+        lines.len() == 1 && lines[0].starts_with("GPU: "),
+        "{lines:?}"
+    );
+    assert_eq!(output.code, 0);
+    let video = dir.path().join("out/Barcode.mp4");
+    assert_eq!(barcodes(&video), (0..90).collect::<Vec<usize>>());
+}
+
 #[test]
 #[ignore = "needs FFmpeg"]
 fn two_renders_to_one_output_do_not_damage_each_other() {

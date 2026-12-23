@@ -2,7 +2,7 @@ mod common;
 
 use std::path::Path;
 
-use common::{command, oxmotion, write_project};
+use common::{command, oxmotion, run, write_project};
 
 const INDEX: &str = r#"import { Box, Composition, Fill, useCurrentFrame } from "oxmotion";
 
@@ -136,6 +136,53 @@ fn wrong_arguments_exit_with_2() {
         "{}",
         elsewhere.stderr
     );
+}
+
+#[test]
+fn without_a_gpu_nothing_is_drawn() {
+    // wgpu then finds none, because this system doesn't have that interface.
+    let missing = if cfg!(windows) { "metal" } else { "dx12" };
+    let dir = project();
+    let mut still = command(dir.path(), &["still", "Main", "--gpu"]);
+    let output = run(still.env("WGPU_BACKEND", missing));
+    let (start, end) = (
+        "error: oxmotion found no GPU that it can use (",
+        "). Without --gpu, oxmotion draws on the processor\n",
+    );
+    let stderr = &output.stderr;
+    assert!(
+        stderr.starts_with(start) && stderr.ends_with(end),
+        "{stderr}"
+    );
+    assert_eq!((output.code, output.stdout.as_str()), (2, ""));
+    assert!(!dir.path().join("out").exists());
+}
+
+#[test]
+fn the_gpu_must_have_a_known_kind() {
+    let dir = project();
+    let mut still = command(dir.path(), &["still", "Main", "--gpu"]);
+    let output = run(still.env("OXMOTION_GPU", "fast"));
+    assert_eq!(
+        output.stderr,
+        "error: OXMOTION_GPU must be hardware or software (got \"fast\")\n"
+    );
+    assert_eq!(output.code, 2);
+}
+
+/// Runs only if `OXMOTION_GPU` is set, as `cargo xtask test-gpu` does.
+#[test]
+fn a_still_can_be_drawn_on_the_gpu() {
+    if std::env::var_os("OXMOTION_GPU").is_none() {
+        return;
+    }
+    let dir = project();
+    let output = oxmotion(dir.path(), &["still", "Main", "--gpu", "--frame", "8"]);
+    assert!(output.stderr.starts_with("GPU: "), "{}", output.stderr);
+    assert_eq!(output.stdout, "out/Main.png (20x10, frame 8)\n");
+    let image = dir.path().join("out/Main.png");
+    assert_eq!(pixel(&image, 7, 2), [0, 0, 255, 255]);
+    assert_eq!(pixel(&image, 8, 2), [255, 0, 0, 255]);
 }
 
 #[test]

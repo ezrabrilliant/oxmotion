@@ -7,7 +7,7 @@ use oxmotion_render::{
 };
 
 use crate::project::{ENTRY, find_project, read_props};
-use crate::{CliError, print_error, print_logs};
+use crate::{CliError, gpu, print_error, print_logs};
 
 #[derive(Args)]
 pub struct StillArgs {
@@ -25,6 +25,10 @@ pub struct StillArgs {
     /// Props that override defaultProps: a JSON object, or a file that contains one
     #[arg(long, value_name = "JSON|FILE")]
     props: Option<String>,
+
+    /// Draw on the GPU instead of the processor
+    #[arg(long)]
+    gpu: bool,
 }
 
 pub fn run(args: &StillArgs) -> Result<(), CliError> {
@@ -45,6 +49,7 @@ pub fn run(args: &StillArgs) -> Result<(), CliError> {
             input_props: args.props.as_deref().map(read_props).transpose()?,
             ..LoadOptions::default()
         },
+        gpu: gpu::open(args.gpu)?,
         raster_threads: extra_threads(),
         ..RenderOptions::default()
     };

@@ -56,3 +56,29 @@ jobs:
       - run: choco install ffmpeg --yes --no-progress
         if: runner.os == 'Windows'
       - run: cargo test --workspace --locked -- --ignored
+
+  # The same drawing on the GPU, with drivers that draw on the processor: lavapipe on Linux
+  # and WARP on Windows. They are slow, but run the code for GPUs.
+  gpu-soft:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - run: sudo apt-get update && sudo apt-get install --yes ffmpeg mesa-vulkan-drivers
+        if: runner.os == 'Linux'
+      - run: choco install ffmpeg --yes --no-progress
+        if: runner.os == 'Windows'
+      - run: cargo xtask test-gpu
+        env:
+          OXMOTION_GPU: software
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: gpu-snapshots-${{ matrix.os }}
+          path: target/snapshots/
+          if-no-files-found: ignore
