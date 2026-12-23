@@ -1,6 +1,6 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::str::FromStr;
-use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 
 use vello_common::pixmap::Pixmap;
 
@@ -84,6 +84,13 @@ pub struct Gpu {
     name: Arc<str>,
     /// What went wrong first outside of a call. Nothing works after that.
     failure: Arc<OnceLock<Failure>>,
+    /// Held while a renderer is created with DirectX 12, `None` with other interfaces.
+    ///
+    /// wgpu keeps the shaders that it compiled and shares them between threads. But the objects
+    /// from Microsoft's compiler (`d3dcompiler_47.dll`) don't count their users in a way that
+    /// several threads can rely on. Now and then, one was freed while it was still in use, and
+    /// the process crashed.
+    creating: Option<Arc<Mutex<()>>>,
     /// The textures of pictures that several frames use, as long as the pictures exist.
     textures: Arc<Mutex<Vec<SharedTexture>>>,
 }
@@ -167,13 +174,21 @@ impl Gpu {
         device.set_device_lost_callback(move |_, _| {
             let _ = first.set(Failure::Lost);
         });
+        let creating = (info.backend == wgpu::Backend::Dx12).then(Arc::default);
         Ok(Gpu {
+            creating,
             device,
             queue,
             name: name.into(),
             failure,
             textures: Arc::default(),
         })
+    }
+
+    /// Waits until no other thread creates a renderer, if that is necessary.
+    pub(super) fn turn_to_create(&self) -> Option<MutexGuard<'_, ()>> {
+        let creating = self.creating.as_ref()?;
+        Some(creating.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
     /// Its name and the interface it is used through, such as

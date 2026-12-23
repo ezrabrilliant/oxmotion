@@ -53,7 +53,10 @@ impl Target {
             width,
             height,
         };
+        // vello_gpu compiles all of its shaders here, and none while it draws.
+        let turn = gpu.turn_to_create();
         let (renderer, resources) = Renderer::new_with(&gpu.device, &gpu.queue, &config, settings);
+        drop(turn);
         let usage = TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC;
         let texture = texture(gpu, width, height, usage);
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
