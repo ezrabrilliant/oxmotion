@@ -21,6 +21,10 @@ pub(crate) trait Canvas {
     /// The most pixels that a picture of a shadow can have before a blur filter is faster.
     const MAX_SHADOW_PIXELS: usize;
 
+    /// Whether a picture that is turned by less than 1/4096 is drawn as if it weren't turned,
+    /// unless its quality is `High`.
+    const IGNORES_SMALL_TURNS: bool;
+
     /// Makes a premultiplied picture ready to paint with.
     fn add_picture(&mut self, picture: Pixmap) -> ImageSource;
     fn set_transform(&mut self, transform: Affine);
@@ -107,6 +111,7 @@ impl Canvas for CpuCanvas<'_> {
         Self: 'a;
 
     const MAX_SHADOW_PIXELS: usize = usize::MAX;
+    const IGNORES_SMALL_TURNS: bool = true;
 
     same_for_every_backend!();
 
@@ -139,6 +144,8 @@ impl Canvas for GpuCanvas<'_> {
     /// Measured on an RTX 4070 SUPER. The processor makes the picture, and it has to be copied
     /// to the GPU.
     const MAX_SHADOW_PIXELS: usize = 200_000;
+    /// It couldn't draw `High` either, without a feature that oxmotion doesn't enable.
+    const IGNORES_SMALL_TURNS: bool = false;
 
     same_for_every_backend!();
 

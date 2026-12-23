@@ -26,9 +26,14 @@ pub(crate) const REACH: f64 = 3.0;
 /// From here on, a blurred edge is 0 or 1 for a picture with 8 bits. In standard deviations.
 const TAIL: f64 = 4.0;
 
-/// The most pixels of a picture. Only shadows that fill a frame of about 4K and have a small
-/// blur would need more. They get a little less detail.
+/// Pictures with more pixels than this get less detail, but at least half of it. Only shadows
+/// that fill a frame of 4K or more and have a small blur need so many. Because the deviation
+/// is at least 2 pixels, a picture with half the detail has about as many pixels as the frame.
 const MAX_AREA: f64 = 4096.0 * 4096.0;
+
+/// The most parts that a round corner is cut into. Only radii of more than 100,000 standard
+/// deviations would need more.
+const MAX_CUTS: f64 = 4096.0;
 
 /// Pictures of up to this many pixels show the whole shadow, even if a part isn't visible.
 const WHOLE: f64 = 256.0 * 256.0;
@@ -89,8 +94,8 @@ impl SoftShadow {
             return None;
         }
         let step = step
-            .max(area.width().max(area.height()) / (max_side - 1.0))
-            .max((area.area() / MAX_AREA).sqrt());
+            .max((area.area() / MAX_AREA).sqrt().min(step * 2.0))
+            .max(area.width().max(area.height()) / (max_side - 1.0));
         let shadow = SoftShadow {
             shape,
             std_dev,
@@ -216,7 +221,7 @@ fn strips(shape: &RoundedRect, from: f64, to: f64, std_dev: f64) -> Vec<Strip> {
         };
         // A straight line then differs from the ellipse by at most 1/256 of the deviation.
         let most = (std_dev / 32.0 / radius.x.max(radius.y)).sqrt();
-        let count = ((last - first) / most).ceil().max(1.0);
+        let count = ((last - first) / most).ceil().clamp(1.0, MAX_CUTS);
         cuts.extend((0..=count as usize).map(|i| {
             let angle = first + (last - first) * i as f64 / count;
             (end + down * radius.y * (1.0 - angle.cos())).clamp(top, bottom)
@@ -401,6 +406,10 @@ pub(crate) mod tests {
         assert!(width * height <= 4097 * 4097, "{width}x{height}");
         let shown = shadow.area + corner;
         assert!(shown.contains_rect(frame), "{shown:?}");
+        // The picture of an 8K frame has more pixels instead of even less detail.
+        let frame = Rect::new(-707_300.0, -707_300.0, -699_620.0, -702_980.0);
+        let (shadow, _) = SoftShadow::new(&huge, 2.0, frame, 16_384.0).unwrap();
+        assert_eq!(shadow.step, 1.0);
         let bar = shape(0.0, 0.0, 1e5, 10.0, [0.0; 4]);
         let everywhere = Rect::new(-1e6, -1e6, 1e6, 1e6);
         let (shadow, _) = SoftShadow::new(&bar, 2.0, everywhere, 1000.0).unwrap();
@@ -416,6 +425,16 @@ pub(crate) mod tests {
         ] {
             assert_eq!(SoftShadow::new(&shape, 2.0, visible, 1000.0), None);
         }
+    }
+
+    #[test]
+    fn corners_of_any_size_are_cut_into_a_few_strips() {
+        let wide = RoundedRect {
+            rect: oxmotion_core::Rect::new(0.0, 0.0, 1e15, 100.0),
+            radii: [Radius { x: 5e14, y: 50.0 }; 4],
+        };
+        let strips = strips(&wide, -10.0, 110.0, 2.0);
+        assert!(strips.len() < 20_000, "{}", strips.len());
     }
 
     #[test]

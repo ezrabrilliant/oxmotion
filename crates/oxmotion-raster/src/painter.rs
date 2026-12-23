@@ -163,7 +163,8 @@ impl<'list, C: Canvas> Painter<'_, 'list, C> {
             };
             if shadow.pixels() <= C::MAX_SHADOW_PIXELS {
                 let place = Affine::translate(corner) * shadow.transform();
-                self.soft_shadow(shadow, c, place, &outside);
+                let quality = self.quality(affine(transform) * place);
+                self.soft_shadow(shadow, c, place, quality, &outside);
                 return;
             }
         }
@@ -185,8 +186,31 @@ impl<'list, C: Canvas> Painter<'_, 'list, C> {
         }
     }
 
+    /// How vello has to interpolate a picture with this transform.
+    ///
+    /// Straight lines between the pixels are good enough. But if a turn is ignored, the picture
+    /// can be off by half a pixel at the other end of a wide frame.
+    fn quality(&self, transform: Affine) -> ImageQuality {
+        let [_, down, across, ..] = transform.inverse().as_coeffs();
+        let slope = down.abs().max(across.abs());
+        let moved = slope * self.size.width.max(self.size.height);
+        // From here on, it could change a colour by 1/255.
+        if C::IGNORES_SMALL_TURNS && slope <= 1.0 / 4096.0 && moved > 0.1 {
+            ImageQuality::High
+        } else {
+            ImageQuality::Medium
+        }
+    }
+
     /// Fills `path` with the picture of a shadow. `place` is the picture's own transform.
-    fn soft_shadow(&mut self, shadow: SoftShadow, c: Color, place: Affine, path: &BezPath) {
+    fn soft_shadow(
+        &mut self,
+        shadow: SoftShadow,
+        c: Color,
+        place: Affine,
+        quality: ImageQuality,
+        path: &BezPath,
+    ) {
         let made = self
             .shadows
             .iter()
@@ -199,7 +223,7 @@ impl<'list, C: Canvas> Painter<'_, 'list, C> {
             image
         };
         let sampler = ImageSampler {
-            quality: ImageQuality::Medium,
+            quality,
             ..ImageSampler::default()
         };
         self.canvas.set_paint(Image { image, sampler });

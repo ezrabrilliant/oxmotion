@@ -747,23 +747,35 @@ fn a_blur_stays_inside_the_clips_around_it() {
 
 #[test]
 fn shadows_are_exact_wherever_they_are() {
-    let shape = round(sharp(0.0, 0.0, 60.0, 40.0), [12.0; 4]);
-    // The deviation, and where the shape is: its angle and its corner. The last ones reach out
-    // of the frame, so only a part of their picture is made.
+    let card = round(sharp(0.0, 0.0, 60.0, 40.0), [12.0; 4]);
+    let small = (120, 120);
+    // Of the shadows of this one, only the visible part of the picture is made.
+    let page = round(sharp(0.0, 0.0, 1000.0, 800.0), [30.0; 4]);
+    let large = (600, 400);
+    let panel = round(sharp(0.0, 0.0, 1600.0, 700.0), [50.0; 4]);
+    let wide = (1900, 120);
+    // The deviation, and where the shape is: its angle and its corner.
     let shadows = [
-        (2.0, 0.0, (20.0, 30.0)),
-        (3.0, 30.0, (50.0, 30.0)),
-        (12.0, 0.0, (30.5, 40.25)),
-        (12.0, 77.0, (60.0, 20.0)),
-        (30.0, 0.0, (-45.0, 60.0)),
-        (30.0, 45.0, (100.0, 90.0)),
+        (small, card, 2.0, 0.0, (20.0, 30.0)),
+        (small, card, 3.0, 30.0, (50.0, 30.0)),
+        (small, card, 12.0, 0.0, (30.5, 40.25)),
+        (small, card, 12.0, 77.0, (60.0, 20.0)),
+        (small, card, 30.0, 0.0, (-45.0, 60.0)),
+        (small, card, 30.0, 45.0, (100.0, 90.0)),
+        (large, page, 2.0, 0.0, (100.0, 100.0)),
+        (large, page, 2.0, 20.0, (300.0, 50.0)),
+        (large, page, 6.0, 0.0, (-900.0, -700.0)),
+        (large, page, 6.0, 20.0, (300.0, 50.0)),
+        // So little that vello_cpu would ignore it.
+        (wide, panel, 40.0, 0.13, (150.0, 40.0)),
+        (wide, panel, 40.0, -0.05, (150.0, 60.0)),
     ];
-    for (std_dev, angle, (x, y)) in shadows {
+    for ((width, height), shape, std_dev, angle, (x, y)) in shadows {
         let (sin, cos) = f64::to_radians(angle).sin_cos();
         let transform = Transform([cos, sin, -sin, cos, x, y]);
-        let frame = render(&DisplayList {
-            width: 120,
-            height: 120,
+        let list = DisplayList {
+            width,
+            height,
             items: vec![DisplayItem::Shadow {
                 shape,
                 std_dev,
@@ -771,44 +783,77 @@ fn shadows_are_exact_wherever_they_are() {
                 cutout: sharp(0.0, 0.0, 0.0, 0.0),
                 transform,
             }],
-        });
+        };
+        let on_cpu = CpuRasterizer::new(0).render(&list).unwrap();
+        let mut frames = vec![("CPU", on_cpu, 2.5)];
+        if let Some(gpu) = gpu() {
+            let on_gpu = GpuRasterizer::new(gpu).render(&list).unwrap();
+            // Two of the pictures are too large for the GPU, so vello's filter draws them.
+            let is_filtered = shape == page && std_dev == 2.0;
+            frames.push(("GPU", on_gpu, if is_filtered { 6.0 } else { 2.5 }));
+        }
         let back = affine(&transform).inverse();
-        for at in (0..120 * 120).step_by(97) {
-            let (x, y) = (at % 120, at / 120);
-            let center = back * vello_common::kurbo::Point::new(x as f64 + 0.5, y as f64 + 0.5);
+        // Every pixel takes long, so this checks about 150 of each frame.
+        let pixels = width * height;
+        for at in (0..pixels).step_by((pixels / 150 + 1) as usize) {
+            let (x, y) = (at % width, at / width);
+            let center =
+                back * vello_common::kurbo::Point::new(f64::from(x) + 0.5, f64::from(y) + 0.5);
             let exact = exact(&shape, std_dev.into(), center) * 255.0;
-            let drawn = f64::from(frame.pixel(x, y)[3]);
-            assert!(
-                (drawn - exact).abs() <= 2.5,
-                "{drawn} instead of {exact:.2} at ({x}, {y}), with {std_dev} and {angle}°"
-            );
+            for (name, frame, tolerance) in &frames {
+                let drawn = f64::from(frame.pixel(x, y)[3]);
+                assert!(
+                    (drawn - exact).abs() <= *tolerance,
+                    "{name}: {drawn} instead of {exact:.2} at ({x}, {y}), with {std_dev} and {angle}°"
+                );
+            }
         }
     }
 }
 
 #[test]
 fn equal_shadows_can_be_in_different_places() {
-    // The first one is partly outside of the frame, so its picture isn't good for the others.
-    let shadow = |x: f64| DisplayItem::Shadow {
-        shape: sharp(0.0, 0.0, 20.0, 20.0),
-        std_dev: 4.0,
-        color: BLUE,
-        cutout: sharp(0.0, 0.0, 0.0, 0.0),
-        transform: Transform::translate(x, 30.0),
-    };
-    let draw = |items| {
-        render(&DisplayList {
-            width: 200,
-            height: 80,
-            items,
-        })
-    };
-    let places = [-15.0, 60.0, 140.0];
-    let together = draw(places.map(shadow).to_vec());
-    for (x, place) in [(0..30, -15.0), (30..110, 60.0), (110..200, 140.0)] {
-        let alone = draw(vec![shadow(place)]);
-        for (x, y) in x.flat_map(|x| (0..80).map(move |y| (x, y))) {
-            assert_eq!(together.pixel(x, y), alone.pixel(x, y), "({x}, {y})");
+    let small = sharp(0.0, 0.0, 20.0, 20.0);
+    // The pictures of these only show the visible part, and that is another one for each.
+    let large = sharp(0.0, 0.0, 1000.0, 800.0);
+    for (shape, places) in [
+        (small, [(-15.0, 30.0), (60.0, 30.0), (140.0, 30.0)]),
+        (large, [(-985.0, 30.0), (60.0, 60.0), (140.0, -780.0)]),
+    ] {
+        let shadow = |(x, y)| DisplayItem::Shadow {
+            shape,
+            std_dev: 4.0,
+            color: BLUE,
+            cutout: sharp(0.0, 0.0, 0.0, 0.0),
+            transform: Transform::translate(x, y),
+        };
+        let draw = |items| {
+            render(&DisplayList {
+                width: 200,
+                height: 80,
+                items,
+            })
+        };
+        let clip = |from: f64, to: f64| {
+            push(Layer::Clip(Shape::Rounded(sharp(
+                from,
+                0.0,
+                to - from,
+                80.0,
+            ))))
+        };
+        let columns = [(0, 30), (30, 110), (110, 200)];
+        let mut items = Vec::new();
+        for ((from, to), place) in columns.into_iter().zip(places) {
+            let clip = clip(from.into(), to.into());
+            items.extend([clip, shadow(place), DisplayItem::Pop]);
+        }
+        let together = draw(items);
+        for ((from, to), place) in columns.into_iter().zip(places) {
+            let alone = draw(vec![shadow(place)]);
+            for (x, y) in (from..to).flat_map(|x| (0..80).map(move |y| (x, y))) {
+                assert_eq!(together.pixel(x, y), alone.pixel(x, y), "({x}, {y})");
+            }
         }
     }
 }
@@ -826,22 +871,27 @@ fn shadows_with_a_wide_blur_can_be_drawn_on_several_threads() {
 
 #[test]
 fn a_shadow_inside_a_filter_reaches_into_the_frame() {
-    // The shadow is outside of the frame. The blur around it brings some of it back.
-    let shape = sharp(-30.0, 10.0, 20.0, 20.0);
-    let frame = render(&list(vec![
-        push(Layer::Filter(Filter::Blur { std_dev: 6.0 })),
-        shadow(shape, 3.0),
-        DisplayItem::Pop,
-    ]));
-    // Both blurs together have a deviation of √(6² + 3²).
-    let deviation = 45_f64.sqrt();
-    let exact = exact(
-        &shape,
-        deviation,
-        vello_common::kurbo::Point::new(0.5, 20.5),
-    ) * 255.0;
-    let drawn = f64::from(frame.pixel(0, 20)[3]);
-    assert!((drawn - exact).abs() <= 2.0, "{drawn} instead of {exact}");
+    // The shadows are outside of the frame. The blur around them brings some of them back.
+    // Only a part of the second one's picture is made.
+    for shape in [
+        sharp(-30.0, 10.0, 20.0, 20.0),
+        sharp(-1010.0, -400.0, 1000.0, 800.0),
+    ] {
+        let frame = render(&list(vec![
+            push(Layer::Filter(Filter::Blur { std_dev: 6.0 })),
+            shadow(shape, 3.0),
+            DisplayItem::Pop,
+        ]));
+        // Both blurs together have a deviation of √(6² + 3²).
+        let deviation = 45_f64.sqrt();
+        let exact = exact(
+            &shape,
+            deviation,
+            vello_common::kurbo::Point::new(0.5, 20.5),
+        ) * 255.0;
+        let drawn = f64::from(frame.pixel(0, 20)[3]);
+        assert!((drawn - exact).abs() <= 2.0, "{drawn} instead of {exact}");
+    }
 }
 
 #[test]

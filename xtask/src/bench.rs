@@ -17,6 +17,10 @@ const SCENES: [&str; 3] = ["simple-spring", "layer-heavy", "kinetic-text"];
 /// The frames that the comparison pictures show.
 const SHOWN: [u32; 3] = [30, 165, 299];
 
+/// The frame that is measured as a picture. Everything of the scenes is there, unlike in the
+/// first frame.
+const STILL: u32 = 165;
+
 /// How often the memory of the running programs is read.
 const SAMPLE: Duration = Duration::from_millis(50);
 
@@ -119,7 +123,9 @@ impl Bench {
         check(cargo().args(["--package", "oxmotion-render", "--example", "frames"]))?;
         let target = target_folder(&root)?;
         let remotion = root.join("bench/remotion");
-        if !remotion.join("node_modules").exists() {
+        let wanted = json(&remotion.join("package.json"))?["dependencies"]["remotion"].take();
+        let installed = installed(&remotion).unwrap_or_default();
+        if installed != wanted {
             eprintln!("Installing Remotion");
             check(program("npm").arg("ci").current_dir(&remotion))?;
         }
@@ -194,6 +200,17 @@ impl Bench {
         command
     }
 
+    fn remotion_still(&self, scene: &str, output: &Path, gl: Option<&str>) -> Command {
+        let mut command = self.remotion(["still"]);
+        command
+            .arg(self.bundle())
+            .arg(scene)
+            .arg(output)
+            .arg(format!("--frame={STILL}"))
+            .args(gl.map(|gl| format!("--gl={gl}")));
+        command
+    }
+
     fn oxmotion(&self, arguments: [&str; 2], output: &Path, gpu: bool) -> Command {
         let mut command = Command::new(&self.oxmotion);
         command
@@ -210,6 +227,12 @@ impl Bench {
         self.oxmotion(["render", scene], &video, gpu)
     }
 
+    fn oxmotion_still(&self, scene: &str, output: &Path, gpu: bool) -> Command {
+        let mut command = self.oxmotion(["still", scene], output, gpu);
+        command.arg(format!("--frame={STILL}"));
+        command
+    }
+
     fn frames(&self, scene: &str) -> Command {
         let mut command = Command::new(&self.frames);
         command
@@ -219,30 +242,40 @@ impl Bench {
         command
     }
 
-    /// The fastest setting for Remotion, and what each one took.
+    /// The fastest setting for Remotion, and what each one took. Settings that don't work on
+    /// this machine, such as a way to a GPU that isn't there, are left out.
     fn search(&self, scene: &str) -> Result<(Setting, Vec<Value>)> {
         let threads = std::thread::available_parallelism()?.get();
         let mut tried = Vec::new();
         let mut best: Option<(f64, Setting)> = None;
+        let mut problem = None;
         for gl in [None, Some("angle")] {
             for concurrency in [threads / 4, threads / 2, threads - 1] {
-                let setting = Setting {
-                    concurrency: concurrency.max(1),
-                    gl,
+                let concurrency = concurrency.max(1);
+                let setting = Setting { concurrency, gl };
+                let name = format!("concurrency {concurrency}, gl {}", gl.unwrap_or("default"));
+                let seconds = match time(&mut self.remotion_render(scene, setting)) {
+                    Ok(seconds) => seconds,
+                    Err(error) => {
+                        eprintln!("  Remotion failed with {name}");
+                        tried
+                            .push(json!({ "concurrency": concurrency, "gl": gl, "seconds": null }));
+                        problem = Some(error);
+                        continue;
+                    }
                 };
-                let seconds = time(&mut self.remotion_render(scene, setting))?;
-                eprintln!(
-                    "  Remotion with concurrency {concurrency}, gl {}: {seconds:.1} s",
-                    gl.unwrap_or("default")
-                );
+                eprintln!("  Remotion with {name}: {seconds:.1} s");
                 tried.push(json!({ "concurrency": concurrency, "gl": gl, "seconds": seconds }));
                 if best.is_none_or(|(fastest, _)| seconds < fastest) {
                     best = Some((seconds, setting));
                 }
             }
         }
-        let (_, setting) = best.ok_or("nothing was tried")?;
-        Ok((setting, tried))
+        match (best, problem) {
+            (Some((_, setting)), _) => Ok((setting, tried)),
+            (None, Some(error)) => Err(error),
+            (None, None) => Err("nothing was tried".into()),
+        }
     }
 
     fn scene(&self, scene: &str, runs: usize, system: &mut System) -> Result<Value> {
@@ -275,20 +308,14 @@ impl Bench {
             memory(&mut self.oxmotion_render(scene, true), system)?,
         ];
         let still = self.out.join("still.png");
-        let mut remotion_still = || {
-            let mut command = self.remotion(["still"]);
-            command.arg(self.bundle()).arg(scene).arg(&still);
-            command.args(setting.gl.map(|gl| format!("--gl={gl}")));
-            time(&mut command)
-        };
         let stills = [
-            median_of(runs, &mut remotion_still)?,
             median_of(runs, || {
-                time(&mut self.oxmotion(["still", scene], &still, false))
+                time(&mut self.remotion_still(scene, &still, setting.gl))
             })?,
             median_of(runs, || {
-                time(&mut self.oxmotion(["still", scene], &still, true))
+                time(&mut self.oxmotion_still(scene, &still, false))
             })?,
+            median_of(runs, || time(&mut self.oxmotion_still(scene, &still, true)))?,
         ];
         let drawing = [
             median_of(runs, || printed(&mut self.frames(scene)))?,
@@ -340,9 +367,6 @@ impl Bench {
     }
 
     fn versions(&self) -> Result<Value> {
-        let package: Value = serde_json::from_str(&fs::read_to_string(
-            self.root.join("bench/remotion/package.json"),
-        )?)?;
         let first_line = |text: String| text.lines().next().unwrap_or_default().to_string();
         // Its own copy, which is not the one on the PATH.
         let ffmpeg = output(&mut self.remotion(["ffmpeg", "-version"]))?;
@@ -358,15 +382,24 @@ impl Bench {
             .map(|folder| folder.file_name().to_string_lossy().into_owned());
         Ok(json!({
             "oxmotion": first_line(output(
-                Command::new("git").args(["rev-parse", "--short", "HEAD"]).current_dir(&self.root),
+                Command::new("git").args(["describe", "--always", "--dirty"]).current_dir(&self.root),
             )?),
             "ffmpeg": first_line(output(Command::new("ffmpeg").arg("-version"))?),
-            "remotion": package["dependencies"]["remotion"],
+            "remotion": installed(&self.root.join("bench/remotion"))?,
             "remotion_ffmpeg": ffmpeg,
             "remotion_chrome": chrome,
             "node": first_line(output(Command::new("node").arg("--version"))?),
         }))
     }
+}
+
+/// The version of Remotion in a project.
+fn installed(project: &Path) -> Result<Value> {
+    Ok(json(&project.join("node_modules/remotion/package.json"))?["version"].take())
+}
+
+fn json(file: &Path) -> Result<Value> {
+    Ok(serde_json::from_str(&fs::read_to_string(file)?)?)
 }
 
 fn machine(system: &System, bench: &Bench) -> Result<Value> {
@@ -443,7 +476,8 @@ fn tree_memory(root: &Child, system: &mut System) -> u64 {
     system.refresh_processes_specifics(
         ProcessesToUpdate::All,
         true,
-        ProcessRefreshKind::nothing().with_memory(),
+        // On Linux, a task is a thread, and each would count as a process.
+        ProcessRefreshKind::nothing().with_memory().without_tasks(),
     );
     let root = Pid::from_u32(root.id());
     let belongs = |mut pid: Pid| {
@@ -551,7 +585,7 @@ fn report(results: &Value, base: &str) -> String {
          {} with {} threads, {} GB of memory, {}, {}.\n\n\
          Every video has 300 frames of 1920×1080 at 30 fps, encoded by x264 with CRF 18 and the \
          preset medium. Times are medians of {} runs, from the start of the command to the \
-         finished file. What was measured and how: [bench/README.md](../README.md). All runs: \
+         finished file. What was measured and how: [bench/README.md](../README.md). All exports: \
          [{base}.json]({base}.json).\n",
         text(&results["date"]),
         text(&machine["cpu"]),
@@ -583,15 +617,15 @@ fn report(results: &Value, base: &str) -> String {
              {}| Speed, with Remotion as 1× | 1× | {} | {} |\n\
              | Drawing alone, without encoding | | {} | {} |\n{}\
              | Most memory used | {} MB | {} MB | {} MB |\n\n\
-             x264 alone needs {} for these frames. Remotion was fastest with \
-             `--concurrency={}`{}.\n\n\
+             x264 alone needs {} for these frames. Of the settings that were tried, Remotion was \
+             fastest with `--concurrency={}`{}.\n\n\
              ![Frames {} of both videos: oxmotion on the left, Remotion on the right]({base}-{name}.jpg)\n",
             row("Export", "export"),
             times(cpu),
             times(gpu),
             seconds(&cpu["drawing"]),
             seconds(&gpu["drawing"]),
-            row("One frame as a PNG", "still"),
+            row(&format!("Frame {STILL} as a PNG"), "still"),
             remotion["memory_mb"],
             cpu["memory_mb"],
             gpu["memory_mb"],

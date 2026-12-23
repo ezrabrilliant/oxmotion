@@ -355,12 +355,15 @@ fn grow(caster: &RoundedRect, spread: f64) -> RoundedRect {
             (r + spread).max(0.0)
         }
     };
+    let rect = caster.rect.inset([-spread; 4]);
+    let radii = caster.radii.map(|r| Radius {
+        x: radius(r.x),
+        y: radius(r.y),
+    });
+    // A negative spread can leave less room than the corners need.
     RoundedRect {
-        rect: caster.rect.inset([-spread; 4]),
-        radii: caster.radii.map(|r| Radius {
-            x: radius(r.x),
-            y: radius(r.y),
-        }),
+        rect,
+        radii: fit_radii(radii, rect),
     }
 }
 

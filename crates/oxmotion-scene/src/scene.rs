@@ -208,6 +208,13 @@ pop
     }
 
     #[test]
+    fn the_corners_of_a_smaller_shadow_fit_into_it() {
+        let text = single(r#""boxShadow":"0 0 20px -20px red","borderRadius":"50px 0 0 0""#);
+        // The radius is 30 before that, but the shadow is only 10 high.
+        assert!(text.contains("60x10 r=[10/10 0/0 0/0 0/0] "), "{text}");
+    }
+
+    #[test]
     fn a_thin_border_at_a_fractional_position_has_all_four_sides() {
         assert_eq!(
             list(

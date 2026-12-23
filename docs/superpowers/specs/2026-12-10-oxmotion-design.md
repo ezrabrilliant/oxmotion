@@ -322,9 +322,9 @@ Remotion's source code, which isn't OSI-licensed.
 - **Box shadows:** if the blur is at least 2 pixels wide (its standard deviation in the
   frame), oxmotion calculates a small picture of the blurred shape and stretches it over the
   shadow's area. A blurred shape has no fine detail, so 4 pixels for each standard deviation
-  are enough. That is up to 8 times as fast as vello's blur filter, and at most 2.5/255 off
-  the exact Gaussian. Other shadows use the filter, and on the GPU also those whose picture
-  would have more than 200,000 pixels.
+  are enough. That is faster than vello's blur filter, and at most 2.5/255 off the exact
+  Gaussian (4/255 in frames larger than 4K). Other shadows use the filter, and on the GPU also
+  those whose picture would have more than 200,000 pixels. The GPU's filter is up to 6/255 off.
 - Post-v0.1, implemented by oxmotion itself in this crate: mask layers and colour filters
   (`brightness`, `grayscale`, `hue-rotate`, …).
 - Output is premultiplied RGBA8. Before encoding to H.264, frames are composited over opaque
@@ -358,7 +358,7 @@ Remotion's source code, which isn't OSI-licensed.
 - There are never more workers than frames to render, or than frames that fit in the
   window.
 - **`--concurrency N`** (the same flag name as Remotion) sets the number of workers. The
-  default is logical cores − 1, minimum 1, and the milestone-1 benchmark tunes it.
+  default is logical cores − 1, minimum 1.
 - **Shared between workers:** decoded images and font data (read-only), and one video
   decoder per source file (section 8.4). **Per worker:** the JS runtime, the CSS cache,
   layout and text contexts, and the pixel buffer.
@@ -737,21 +737,21 @@ bench/
 | `layer-heavy` | 200 boxes with shadows, blur and blend modes | drawing |
 | `kinetic-text` | a spring for each word | text and JS |
 
-Each scene has 300 frames in 1080p30. Each time is the median of 5 runs, after one warm-up run
-that is discarded. The tools take turns.
+Each scene has 300 frames in 1080p30. These times are the median of 5 runs, after one warm-up
+run that is discarded. For the exports, the tools take turns. Memory is measured in a run of
+its own.
 
 | Metric | Remotion | oxmotion CPU | oxmotion `--gpu` |
 |---|---|---|---|
 | Export: command start → finished MP4 | ✓ | ✓ | ✓ |
 | Drawing alone, without the encoder | | ✓ | ✓ |
 | x264 alone, with frames from memory | ✓ (the limit for all three) | | |
-| One frame as a PNG · most memory used | ✓ | ✓ | ✓ |
+| Frame 165 as a PNG · most memory used | ✓ | ✓ | ✓ |
 
 **Fairness rules:**
 - Resolution, fps, number of frames and x264 settings are the same.
-- Remotion runs with the settings that are fastest for it on that machine (`--concurrency` and
-  `--gl`), which the benchmark searches first. oxmotion runs with its defaults. The same
-  concurrency for both would slow Remotion down, because its workers are browser tabs.
+- The benchmark first tries six settings for Remotion (three values of `--concurrency`, two of
+  `--gl`) and uses the fastest one for that scene. oxmotion runs with its defaults.
 - Remotion's bundling isn't part of its times, and is reported separately.
 - The versions of Remotion, Chrome, Node.js and both FFmpegs are recorded.
 - Frames 30, 165 and 299 from both tools are saved side by side with the results, so readers
