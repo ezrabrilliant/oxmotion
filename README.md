@@ -107,6 +107,10 @@ When you use a style that oxmotion can't draw, a warning names it and the line i
 - On the GPU, oxmotion uses DirectX 12, Vulkan or Metal through wgpu. No WebGL and no browser are involved.
 - You need one binary plus FFmpeg: no Chrome, and no Node.js.
 
+## Contributing
+
+[CONTRIBUTING.md](CONTRIBUTING.md) says how to build and test oxmotion, and where things are.
+
 ## License
 
 Licensed under either of

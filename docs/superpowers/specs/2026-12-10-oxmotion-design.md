@@ -785,6 +785,7 @@ types     cargo xtask types: tsc over a new project, all videos in the repo, a l
 test      ubuntu · windows · macos (ARM): unit, stage snapshots, CPU pixel snapshots
 gpu-soft  ubuntu (lavapipe) · windows (WARP): GPU pixel snapshots, barcode test with --gpu
 e2e       ubuntu · windows, with FFmpeg: barcode, ffprobe, audio onset, error messages
+package   cargo package: each crate builds from what crates.io would get
 ```
 
 ---
