@@ -3,13 +3,14 @@ use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use oxmotion_core::{
     Color, CompositionInfo, DisplayList, Drawing, ElementTree, FontRegistration, FrameBuffer,
     Image, LogMessage, Moment, Sound, StyleValue, VideoPicture, Warning,
 };
 use oxmotion_js::{Console, JsEngine, JsError, LoadOptions, QuickJsEngine, TextMeasurer};
-use oxmotion_media::{Pictures, SoundError, Sounds, Videos, find_sound};
+use oxmotion_media::{Pictures, Prepared, SoundError, Sounds, Videos, find_sound};
 use oxmotion_raster::{CpuRasterizer, Gpu, GpuRasterizer, Rasterizer};
 use oxmotion_scene::{FontLibrary, PictureFiles, SceneBuilder};
 
@@ -83,13 +84,9 @@ impl FrameRenderer {
         options.recheck();
         let console = options.js.console.clone();
         let rasterizer = rasterizer(&options);
+        let files = Files::new(root, &options);
         let engine = QuickJsEngine::load(root, entry, options.js)?;
         let fonts = load_fonts(root, engine.fonts(), options.system_fonts)?;
-        let files = Files {
-            root: root.to_path_buf(),
-            pictures: options.pictures,
-            videos: options.videos,
-        };
         Ok(Self::new(engine, console, fonts, files, rasterizer))
     }
 
@@ -103,17 +100,13 @@ impl FrameRenderer {
     ) -> Result<Self, RenderError> {
         let console = Console::default();
         let rasterizer = rasterizer(&options);
+        let files = Files::new(root, &options);
         let js = LoadOptions {
             console: console.clone(),
             ..options.js
         };
         let engine = QuickJsEngine::load(root, entry, js)?;
         console.take();
-        let files = Files {
-            root: root.to_path_buf(),
-            pictures: options.pictures,
-            videos: options.videos,
-        };
         Ok(Self::new(engine, console, fonts, files, rasterizer))
     }
 
@@ -256,6 +249,22 @@ struct Files {
     root: PathBuf,
     pictures: Pictures,
     videos: Videos,
+    /// Ends the wait for a picture.
+    stop: Arc<AtomicBool>,
+    /// The pictures of the videos in the current frame.
+    prepared: RefCell<Prepared>,
+}
+
+impl Files {
+    fn new(root: &Path, options: &RenderOptions) -> Self {
+        Files {
+            root: root.to_path_buf(),
+            pictures: options.pictures.clone(),
+            videos: options.videos.clone(),
+            stop: Arc::clone(&options.js.stop),
+            prepared: RefCell::default(),
+        }
+    }
 }
 
 impl PictureFiles for Files {
@@ -270,8 +279,18 @@ impl PictureFiles for Files {
     }
 
     fn video(&self, src: &str, moment: &Moment) -> Result<VideoPicture, String> {
-        let picture = self.videos.picture(&self.root, src, moment);
+        let picture = self.videos.picture(&self.root, src, moment, &self.stop);
         picture.map_err(|error| error.to_string())
+    }
+
+    fn prepare_videos(&self, videos: &[(&str, Moment)]) {
+        let prepared = if videos.len() > 1 {
+            self.videos.prepare(&self.root, videos, &self.stop)
+        } else {
+            Prepared::default()
+        };
+        // Those of the frame before are only forgotten now.
+        self.prepared.replace(prepared);
     }
 }
 

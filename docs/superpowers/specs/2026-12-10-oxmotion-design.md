@@ -421,7 +421,8 @@ FFmpeg                                       frame 0   frame 1 …
   (exit code 2).
 - On any error, on Ctrl+C, and on Unix on SIGTERM, oxmotion stops the workers and FFmpeg,
   deletes the `.part` file and exits with a non-zero code, also while FFmpeg is finishing
-  the video. Each worker finishes its current frame first.
+  the video. A frame that is being drawn is finished first, but its JavaScript and the wait
+  for the picture of a video end at once.
 - On Windows, FFmpeg and everything it starts belong to a job. So all of it stops, also when
   `ffmpeg.exe` is only a small program that starts the real one (Chocolatey installs it that
   way), and when oxmotion itself is killed.
@@ -513,22 +514,40 @@ clip.mp4 ─▶ ffmpeg -ss 0.4 (yuv420p, native frame rate) ─┘ decodes a bit
   1 ms of tolerance. Nothing is converted to the composition's fps, so files with a changing
   frame rate, any `playbackRate` and any composition work the same way.
 - A **run** is one FFmpeg that decodes from some place on. All threads take their pictures from
-  it. It stays 12 pictures (at most 128 MB) ahead of the latest request, and then waits; after 5
-  seconds without one it ends. A request that is more than 3 seconds ahead, or before what is
-  there, starts another run a second earlier than needed. If a file can only start decoding
-  further back, the next try begins 10 times as far back.
+  it. It stays 12 pictures ahead of the latest request, or fewer if they are large: all runs
+  together use at most half of the memory for that. Then it waits, and after 5 seconds without a
+  request it ends. A request that is before what is there, or more than 3 seconds after what the
+  run was started for or has reached, starts another run a second earlier than needed. If a file
+  can only start decoding further back, the next try begins 10 times as far back.
+- **A frame asks for all its videos at once.** So 20 of them are decoded at the same time, and not
+  one after the other. As many runs as a frame has videos can always decode. Beyond that there
+  are at most 12 (24 if that turns out to be too few), so that someone who moves through a video
+  quickly doesn't start one after the other.
 - **`-copyts` with `showinfo`** gives the time, size and pixel shape of each picture. The times
   are the same wherever a run begins, except in MPEG program streams, which are always decoded
-  from their start.
+  from their start. They count from the start of the file, for the picture and the sound: in MPEG
+  streams FFmpeg would count from the first picture or the first sound.
+- **Several recordings in one MPEG transport stream** each have their own clock. The times of the
+  packets show that, without decoding them. Such a file is decoded from its start, and FFmpeg
+  makes one clock of all.
+- Matroska and WebM round times to milliseconds. If the pictures come at a usual rate, the exact
+  times are used, so that 29.97 pictures per second don't stutter in 30.
+- In videos that are refreshed in strips instead of with whole pictures, the first ones after a
+  seek can have mistakes. They are left out, and the run begins further back.
+- **A file that ends too early says so:** its last picture stays, with a warning (an error with
+  `--strict`). If FFmpeg fails or is stopped, another one goes on where it was. If that gets no
+  further, or after four times, it is an error.
 - Pictures are kept as YUV. FFmpeg delivers them twice as fast as RGBA, with 3 instead of 8
   bytes for 2 pixels. Rust converts them when a frame draws them. 256 MB of them are kept, and up to
   2 GB if they were forgotten too early.
 - **Colours are those that Chrome shows.** Files without colour tags count as BT.601 below 720
-  rows and as BT.709 otherwise. P3, BT.2020, PAL and NTSC primaries are converted. HDR (PQ and
+  rows and as BT.709 otherwise. The primaries of P3, BT.2020, PAL, NTSC, cinemas and film are
+  converted, and the curves of old televisions and of files that contain the light itself. HDR (PQ and
   HLG) is decoded with 10 bits and tone-mapped: 203 nits become half the light of white, and a
   curve brings the rest up to 1000 nits below it.
 - A video without `loop` keeps its last picture after its end or `trimAfter`. The rounds of a
-  loop are as long as the pictures, also for the sound, which is cut or gets silence.
+  loop are as long as the pictures, also for the sound, which is cut or gets silence. Each has a
+  whole number of samples for both, so they stay together for hours.
 - VP8 and VP9 with alpha are decoded by libvpx, because FFmpeg's own decoders drop the alpha.
 - The audio of a `<Video>` goes through the audio pipeline in 8.3. A file without sound is no
   error.

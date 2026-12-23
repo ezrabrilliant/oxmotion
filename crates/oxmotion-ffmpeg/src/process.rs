@@ -40,14 +40,17 @@ pub enum ProcessError {
 
 impl ProcessError {
     /// What FFmpeg said first, which is what went wrong. The rest is what doesn't work because
-    /// of it.
-    pub fn reason(&self) -> Option<&str> {
-        let ProcessError::Failed { messages, .. } = self else {
+    /// of it. If something else stopped it, it said nothing.
+    pub fn reason(&self) -> Option<String> {
+        let ProcessError::Failed { messages, status } = self else {
             return None;
         };
-        let first = messages.lines().next().unwrap_or("ffmpeg failed");
+        let Some(first) = messages.lines().next() else {
+            return Some(format!("ffmpeg stopped with {status}"));
+        };
         // `[in#0 @ 000001b43fb85840] Error opening input: …`
-        Some(first.split_once("] ").map_or(first, |(_, text)| text))
+        let reason = first.split_once("] ").map_or(first, |(_, text)| text);
+        Some(reason.to_string())
     }
 
     /// Whether the file has no stream of the kind that `-map` asks for.

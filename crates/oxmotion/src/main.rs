@@ -73,7 +73,7 @@ impl From<RenderError> for CliError {
                 ..
             })
             | RenderError::Threads(_) => CliError::Usage(message),
-            RenderError::Cancelled => CliError::Cancelled,
+            RenderError::Cancelled | RenderError::Js(JsError::Stopped) => CliError::Cancelled,
             RenderError::Raster { error, .. } => match gpu::advice(&error) {
                 Some(advice) => CliError::Usage(format!("{message}. {advice}")),
                 None => CliError::Render(message),

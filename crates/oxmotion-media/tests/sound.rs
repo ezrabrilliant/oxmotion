@@ -201,9 +201,17 @@ fn a_sound_that_starts_late_in_its_file_stays_late() {
         "-map",
         "1:a",
     ];
-    make(dir.path(), "late.mp4", &arguments);
-    let samples = play(dir.path(), &Sounds::default(), &sound("late.mp4"), 4).unwrap();
-    assert_beeps(&samples, &[1500.0], 1.0, "late");
+    // MP2 is up to 11 ms late by itself.
+    for (name, tolerance) in [
+        ("a.mp4", 1.0),
+        ("a.mkv", 1.0),
+        ("a.ts", 25.0),
+        ("a.mpg", 12.0),
+    ] {
+        make(dir.path(), name, &arguments);
+        let samples = play(dir.path(), &Sounds::default(), &sound(name), 4).unwrap();
+        assert_beeps(&samples, &[1500.0], tolerance, name);
+    }
 }
 
 #[test]

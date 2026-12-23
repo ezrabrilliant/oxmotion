@@ -1,13 +1,17 @@
 //! These tests run FFmpeg, so a plain `cargo test` skips them:
 //! `cargo test --workspace -- --ignored`
 
+use std::fmt::Display;
 use std::path::Path;
 use std::process::Command;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use oxmotion_core::{Moment, VideoPicture};
 use oxmotion_media::{VideoError, Videos};
+
+/// Nobody cancels anything.
+static GO_ON: AtomicBool = AtomicBool::new(false);
 
 /// Makes a file with FFmpeg.
 fn make(folder: &Path, name: &str, arguments: &[&str]) {
@@ -22,7 +26,7 @@ fn make(folder: &Path, name: &str, arguments: &[&str]) {
 
 /// Pictures of 160x32 pixels that show their number: each column of 16 pixels is a bit of it,
 /// the lowest one first.
-fn numbers(fps: u32) -> String {
+fn numbers(fps: impl Display) -> String {
     format!(
         "nullsrc=s=160x32:r={fps},\
          geq=lum='if(bitand(N,pow(2,floor(X/16))),235,16)':cb=128:cr=128,format=yuv420p"
@@ -30,7 +34,7 @@ fn numbers(fps: u32) -> String {
 }
 
 /// Makes a file with so many numbered pictures.
-fn make_numbers(folder: &Path, name: &str, fps: u32, count: u32, arguments: &[&str]) {
+fn make_numbers(folder: &Path, name: &str, fps: impl Display, count: u32, arguments: &[&str]) {
     let (numbers, count) = (numbers(fps), count.to_string());
     let input = ["-f", "lavfi", "-i", &numbers, "-frames:v", &count];
     make(folder, name, &[&input, arguments].concat());
@@ -63,7 +67,7 @@ fn after(elapsed: f64) -> Moment {
 
 /// The number of the picture of a file at a time.
 fn shown(videos: &Videos, folder: &Path, name: &str, elapsed: f64) -> u32 {
-    let picture = videos.picture(folder, name, &after(elapsed));
+    let picture = videos.picture(folder, name, &after(elapsed), &GO_ON);
     let picture = picture.unwrap_or_else(|error| panic!("{name} at {elapsed}: {error}"));
     assert_eq!(picture.problem, None, "{name}");
     number(&picture)
@@ -149,7 +153,7 @@ fn a_picture_far_from_the_others_is_decoded_once() {
 
 /// The number of the picture at a moment, and what is wrong.
 fn at(videos: &Videos, folder: &Path, name: &str, moment: Moment) -> (u32, Option<String>) {
-    let picture = videos.picture(folder, name, &moment).unwrap();
+    let picture = videos.picture(folder, name, &moment, &GO_ON).unwrap();
     (number(&picture), picture.problem)
 }
 
@@ -291,7 +295,9 @@ fn a_picture_is_turned_and_has_its_right_shape() {
         &[&input[..], &["-c", "copy"]].concat(),
     );
     let videos = Videos::default();
-    let picture = videos.picture(folder, "turned.mp4", &after(0.0)).unwrap();
+    let picture = videos
+        .picture(folder, "turned.mp4", &after(0.0), &GO_ON)
+        .unwrap();
     assert_eq!((picture.width, picture.height), (90, 160));
     assert_eq!((picture.image.width(), picture.image.height()), (90, 160));
     // As phones store it: what was on the left is on top.
@@ -305,7 +311,9 @@ fn a_picture_is_turned_and_has_its_right_shape() {
     let wide = ["-vf", "setsar=2", "-frames:v", "1"];
     let input = ["-i", a.to_str().unwrap()];
     make(folder, "wide.mp4", &[&input[..], &wide].concat());
-    let picture = videos.picture(folder, "wide.mp4", &after(0.0)).unwrap();
+    let picture = videos
+        .picture(folder, "wide.mp4", &after(0.0), &GO_ON)
+        .unwrap();
     assert_eq!((picture.width, picture.height), (320, 90));
     assert_eq!((picture.image.width(), picture.image.height()), (160, 90));
 }
@@ -348,7 +356,7 @@ fn a_video_can_be_transparent() {
     let videos = Videos::default();
     for (name, arguments) in formats {
         make(folder, name, &[&input[..], arguments].concat());
-        let picture = videos.picture(folder, name, &after(0.1)).unwrap();
+        let picture = videos.picture(folder, name, &after(0.1), &GO_ON).unwrap();
         assert!(!picture.image.is_opaque(), "{name}");
         let near = |[r, g, b, a]: [u8; 4], expected: [u8; 4]| {
             let pairs = [r, g, b, a].into_iter().zip(expected);
@@ -423,7 +431,7 @@ fn colors_are_those_that_the_file_says() {
         ("pq.webm", [200, 200, 200]),
     ];
     for (name, expected) in expected {
-        let picture = videos.picture(folder, name, &after(0.1)).unwrap();
+        let picture = videos.picture(folder, name, &after(0.1), &GO_ON).unwrap();
         let [red, green, blue, _] = pixel(&picture, 0.5, 0.5);
         let mut pairs = [red, green, blue].into_iter().zip(expected);
         let is_near = pairs.all(|(a, b): (u8, u8)| a.abs_diff(b) <= 2);
@@ -459,13 +467,12 @@ fn a_file_that_is_no_video_says_so() {
     make(folder, "cover.mp3", &[&input[..], &copy].concat());
     std::fs::write(folder.join("text.mp4"), "no video").unwrap();
     std::fs::write(folder.join("empty.mp4"), "").unwrap();
-    make_numbers(folder, "a.mp4", 30, 90, &["-movflags", "faststart"]);
-    let whole = std::fs::read(folder.join("a.mp4")).unwrap();
-    std::fs::write(folder.join("head.mp4"), &whole[..whole.len() * 9 / 10]).unwrap();
 
     let videos = Videos::default();
     let error = |name: &str, elapsed: f64| {
-        let error = videos.picture(folder, name, &after(elapsed)).unwrap_err();
+        let error = videos
+            .picture(folder, name, &after(elapsed), &GO_ON)
+            .unwrap_err();
         (error.to_string(), error)
     };
     let (text, _) = error("missing.mp4", 0.0);
@@ -486,10 +493,216 @@ fn a_file_that_is_no_video_says_so() {
             "{text}"
         );
     }
-    // What there is of a file that was cut off can be shown. Then the last picture stays.
-    assert_eq!(shown(&videos, folder, "head.mp4", 0.5), 15);
-    let last = shown(&videos, folder, "head.mp4", 2.9);
-    assert!((30..80).contains(&last), "{last}");
+}
+
+#[test]
+#[ignore = "needs FFmpeg"]
+fn a_file_that_was_cut_off_says_so_after_its_last_picture() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path();
+    for name in ["a.mp4", "a.webm"] {
+        make_numbers(folder, name, 30, 90, &["-movflags", "faststart"]);
+        let whole = std::fs::read(folder.join(name)).unwrap();
+        std::fs::write(folder.join(name), &whole[..whole.len() * 7 / 10]).unwrap();
+        // In the usual order, and only the end.
+        for first in [0.5, 2.9] {
+            let videos = Videos::default();
+            if first < 1.0 {
+                assert_eq!(shown(&videos, folder, name, first), 15, "{name}");
+            }
+            let (last, problem) = at(&videos, folder, name, after(2.9));
+            assert!((30..80).contains(&last), "{name}: {last}");
+            let end = f64::from(last + 1) / 30.0;
+            assert_eq!(
+                problem.unwrap(),
+                format!(
+                    "{name} is damaged: its pictures end after {end:.1} of 3.0 seconds, \
+                     so the last one stays"
+                )
+            );
+            // Nothing is wrong with those that are there.
+            assert_eq!(shown(&videos, folder, name, end - 0.02), last, "{name}");
+        }
+    }
+}
+
+/// What a file says about itself isn't taken for what FFmpeg says about it.
+#[test]
+#[ignore = "needs FFmpeg"]
+fn a_title_can_say_anything() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path();
+    let titles = [
+        "-metadata",
+        "title=Music Video: vp8, yuv420p",
+        "-metadata",
+        "comment=Duration: 00:00:01.00, start: 5.0",
+    ];
+    let source = "color=red@0.5:s=64x64,format=yuva420p";
+    let encode = ["-c:v", "libvpx-vp9", "-frames:v", "60"];
+    let input = ["-f", "lavfi", "-i", source];
+    make(folder, "a.webm", &[&input[..], &encode, &titles].concat());
+    let moment = Moment {
+        start: 1.5,
+        ..after(0.0)
+    };
+    let picture = Videos::default().picture(folder, "a.webm", &moment, &GO_ON);
+    let picture = picture.unwrap();
+    assert_eq!(picture.problem, None);
+    assert!(!picture.image.is_opaque());
+}
+
+/// A sound of 5 seconds, as the first input.
+const SOUND: [&str; 4] = ["-f", "lavfi", "-i", "sine=d=5"];
+
+#[test]
+#[ignore = "needs FFmpeg"]
+fn pictures_that_start_after_the_sound_stay_with_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path();
+    let numbers = numbers(10);
+    let late = ["-itsoffset", "1.5", "-f", "lavfi", "-i", &numbers];
+    for name in ["a.ts", "a.mpg", "a.mp4", "a.mkv"] {
+        // MPEG-1 and 2 have no 10 pictures per second.
+        let rate: &[&str] = match name {
+            "a.mpg" => &["-r", "30", "-c:v", "mpeg2video", "-q:v", "2"],
+            _ => &[],
+        };
+        let output = ["-map", "0:a", "-map", "1:v", "-t", "4.5"];
+        make(folder, name, &[&SOUND[..], &late, &output, rate].concat());
+        // In the middle of each, because the sound can begin a bit before the file.
+        for (time, number) in [
+            (0.0, 0),
+            (1.45, 0),
+            (1.55, 0),
+            (1.65, 1),
+            (2.55, 10),
+            (4.45, 29),
+        ] {
+            let own = Videos::default();
+            assert_eq!(shown(&own, folder, name, time), number, "{name} at {time}");
+        }
+    }
+}
+
+#[test]
+#[ignore = "needs FFmpeg"]
+fn recordings_that_were_put_together_play_one_after_the_other() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path();
+    // The clock starts again after the first one, and jumps after the second one.
+    let starts = [("1.ts", "0"), ("2.ts", "0"), ("3.ts", "500")];
+    for (name, start) in starts {
+        let arguments = ["-g", "10", "-output_ts_offset", start];
+        make_numbers(folder, name, 25, 50, &arguments);
+    }
+    let all = starts.map(|(name, _)| std::fs::read(folder.join(name)).unwrap());
+    std::fs::write(folder.join("all.ts"), all.concat()).unwrap();
+    let time = |index: u32| (f64::from(index) + 0.5) / 25.0;
+    let videos = Videos::default();
+    for index in 0..150 {
+        assert_eq!(shown(&videos, folder, "all.ts", time(index)), index % 50);
+    }
+    for index in [120, 60, 30, 149] {
+        let videos = Videos::default();
+        assert_eq!(shown(&videos, folder, "all.ts", time(index)), index % 50);
+    }
+    for (index, expected) in [(149, 49), (151, 1), (150 * 7 + 60, 10)] {
+        let moment = Moment {
+            is_loop: true,
+            ..after(time(index))
+        };
+        let found = at(&Videos::default(), folder, "all.ts", moment);
+        assert_eq!(found, (expected, None), "{index}");
+    }
+}
+
+/// Programs that cut videos often only write in the file where it ends.
+#[test]
+#[ignore = "needs FFmpeg"]
+fn a_loop_ends_where_the_file_says_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path();
+    make_numbers(folder, "a.mp4", 30, 120, &["-bf", "3"]);
+    let mut file = std::fs::read(folder.join("a.mp4")).unwrap();
+    let list = file.windows(4).position(|name| name == b"elst").unwrap();
+    // After the version and the number of entries comes the length, in milliseconds.
+    let length = &mut file[list + 12..list + 16];
+    assert_eq!(length, 4000_u32.to_be_bytes());
+    length.copy_from_slice(&2500_u32.to_be_bytes());
+    std::fs::write(folder.join("a.mp4"), file).unwrap();
+    let videos = Videos::default();
+    for (frame, expected) in [(0, 0), (74, 74), (75, 0), (80, 5), (150, 0)] {
+        let moment = Moment {
+            is_loop: true,
+            ..after(f64::from(frame) / 30.0)
+        };
+        let found = at(&videos, folder, "a.mp4", moment);
+        assert_eq!(found, (expected, None), "{frame}");
+    }
+}
+
+/// Some videos never have a whole new picture. After a seek, FFmpeg needs a while until all of
+/// it is right.
+#[test]
+#[ignore = "needs FFmpeg"]
+fn pictures_that_come_in_strips_have_no_mistakes() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path();
+    let source = ["-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=8"];
+    let strips = [
+        "-c:v",
+        "libx264",
+        "-x264-params",
+        "intra-refresh=1:keyint=30",
+    ];
+    make(folder, "a.mp4", &[&source[..], &strips].concat());
+    let pixels = |videos: &Videos, frame: u32| {
+        let moment = after(f64::from(frame) / 30.0);
+        let picture = videos.picture(folder, "a.mp4", &moment, &GO_ON).unwrap();
+        picture.image.levels()[0].prepared(|pixels| pixels)
+    };
+    let videos = Videos::default();
+    for frame in (150..240).step_by(6) {
+        let own = pixels(&Videos::default(), frame);
+        assert!(own == pixels(&videos, frame), "{frame}");
+    }
+}
+
+/// The times in WebM and Matroska files are rounded to milliseconds.
+#[test]
+#[ignore = "needs FFmpeg"]
+fn rounded_times_do_not_make_a_video_stutter() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path();
+    make_numbers(folder, "a.mkv", "30000/1001", 1020, &["-g", "100"]);
+    let videos = Videos::default();
+    let numbers = (0..1015).map(|frame| shown(&videos, folder, "a.mkv", f64::from(frame) / 30.0));
+    let numbers: Vec<u32> = numbers.collect();
+    let steps = numbers.windows(2).map(|pair| pair[1] - pair[0]);
+    // One picture is on twice in 1001 frames.
+    assert_eq!(steps.clone().filter(|step| *step == 0).count(), 1);
+    assert_eq!(steps.filter(|step| *step == 1).count(), 1013);
+}
+
+#[test]
+#[ignore = "needs FFmpeg"]
+fn nobody_waits_after_it_was_cancelled() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path();
+    make_numbers(folder, "a.mp4", 30, 30, &[]);
+    let videos = Videos::default();
+    let stop = AtomicBool::new(true);
+    let looped = Moment {
+        is_loop: true,
+        ..after(1.5)
+    };
+    for moment in [after(0.5), looped] {
+        let stopped = videos.picture(folder, "a.mp4", &moment, &stop);
+        assert_eq!(stopped.unwrap_err(), VideoError::Cancelled);
+        // That says nothing about the file.
+        assert_eq!(at(&videos, folder, "a.mp4", moment), (15, None));
+    }
 }
 
 #[test]
@@ -499,10 +712,18 @@ fn a_file_can_be_replaced() {
     let folder = dir.path();
     std::fs::write(folder.join("a.mp4"), "no video").unwrap();
     let videos = Videos::default();
-    assert!(videos.picture(folder, "a.mp4", &after(0.0)).is_err());
+    assert!(
+        videos
+            .picture(folder, "a.mp4", &after(0.0), &GO_ON)
+            .is_err()
+    );
     make_numbers(folder, "a.mp4", 30, 60, &[]);
     // It is looked at again only when the project is loaded again.
-    assert!(videos.picture(folder, "a.mp4", &after(0.0)).is_err());
+    assert!(
+        videos
+            .picture(folder, "a.mp4", &after(0.0), &GO_ON)
+            .is_err()
+    );
     videos.recheck();
     assert_eq!(shown(&videos, folder, "a.mp4", 1.0), 30);
     // Slower, so another picture is there at that time. The FFmpeg of the old file may still
@@ -552,7 +773,7 @@ fn a_video_can_change_its_size() {
     let videos = Videos::default();
     for index in 0..50 {
         let moment = after(f64::from(index) / 25.0);
-        let picture = videos.picture(folder, "both.ts", &moment).unwrap();
+        let picture = videos.picture(folder, "both.ts", &moment, &GO_ON).unwrap();
         let size = if index < 25 { (160, 32) } else { (320, 64) };
         assert_eq!((picture.width, picture.height), size, "{index}");
         assert_eq!(number(&picture), index % 25, "{index}");
