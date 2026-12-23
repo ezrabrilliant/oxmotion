@@ -1,7 +1,6 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::str::FromStr;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
-use std::time::Duration;
 
 use super::PATIENCE;
 use crate::RasterError;
@@ -88,6 +87,11 @@ pub struct Gpu {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Failure {
     Memory,
+    /// The GPU is gone, for example because its driver restarted.
+    Lost,
+    /// It took too long for a frame.
+    Slow,
+    /// An error of wgpu. If the GPU is gone, it can be about anything that was in use.
     Other(String),
 }
 
@@ -102,10 +106,6 @@ impl From<wgpu::Error> for Failure {
 
 /// What went wrong, in one line. wgpu's messages have several.
 fn reason(message: &str) -> String {
-    // A GPU that goes away while something is made for it gives a message about that thing.
-    if message.contains("is lost") {
-        return "it stopped working".to_string();
-    }
     let lines = message.lines().map(str::trim);
     let lines: Vec<&str> = lines.filter(|line| !line.is_empty()).collect();
     lines.join(" ")
@@ -158,7 +158,7 @@ impl Gpu {
         }));
         let first = failure.clone();
         device.set_device_lost_callback(move |_, _| {
-            let _ = first.set(Failure::Other("it stopped working".to_string()));
+            let _ = first.set(Failure::Lost);
         });
         Ok(Gpu {
             device,
@@ -187,38 +187,52 @@ impl Gpu {
 
     /// An error if something went wrong on any thread that uses this GPU.
     pub(super) fn check(&self) -> Result<(), RasterError> {
-        match self.failure.get() {
-            Some(Failure::Memory) => Err(RasterError::GpuMemory {
-                gpu: self.name.to_string(),
-            }),
-            Some(Failure::Other(reason)) => Err(self.failed(reason.clone())),
-            None => Ok(()),
+        let reason = match self.failure.get() {
+            None => return Ok(()),
+            Some(Failure::Memory) => {
+                return Err(RasterError::GpuMemory {
+                    gpu: self.name.to_string(),
+                });
+            }
+            Some(Failure::Slow) => format!(
+                "it didn't draw a frame within {} seconds",
+                PATIENCE.as_secs()
+            ),
+            Some(Failure::Other(reason)) if !self.is_lost() => reason.clone(),
+            Some(Failure::Lost | Failure::Other(_)) => "it stopped working".to_string(),
+        };
+        Err(self.failed(reason))
+    }
+
+    /// Makes sure that `check` knows if the GPU is gone. Call it when drawing went wrong.
+    pub(super) fn find_failure(&self) {
+        if self.is_lost() {
+            let _ = self.failure.set(Failure::Lost);
         }
     }
 
-    /// Waits up to a second until `check` knows why drawing went wrong.
+    /// Whether the GPU is gone.
     ///
-    /// wgpu only says that a GPU is gone once it draws nothing any more, also for other
-    /// threads. It may say so on one of those, a moment after this one failed.
-    pub(super) fn wait_for_failure(&self) {
-        for _ in 0..50 {
-            if self.failure.get().is_some() {
-                return;
-            }
-            // wgpu panics if the GPU is gone.
-            let _ = catch_unwind(AssertUnwindSafe(|| self.device.poll(wgpu::PollType::Poll)));
-            std::thread::sleep(Duration::from_millis(20));
-        }
+    /// wgpu only says so once nothing is being drawn any more, also for other threads, which
+    /// can take seconds. But from the start, it gives out no memory, without an error.
+    fn is_lost(&self) -> bool {
+        let probe = || {
+            let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: None,
+                size: wgpu::MAP_ALIGNMENT,
+                usage: wgpu::BufferUsages::COPY_SRC,
+                mapped_at_creation: true,
+            });
+            buffer.slice(..).get_mapped_range_mut().is_ok()
+        };
+        !catch_unwind(AssertUnwindSafe(probe)).unwrap_or(false)
     }
 
     /// The error for a GPU that takes too long. Nobody waits for it again.
     pub(super) fn give_up(&self) -> RasterError {
-        let reason = format!(
-            "it didn't draw a frame within {} seconds",
-            PATIENCE.as_secs()
-        );
-        let _ = self.failure.set(Failure::Other(reason.clone()));
-        self.failed(reason)
+        let _ = self.failure.set(Failure::Slow);
+        // Something else may have gone wrong before.
+        self.check().expect_err("there is a failure")
     }
 
     pub(super) fn failed(&self, reason: String) -> RasterError {
@@ -240,16 +254,11 @@ mod tests {
             source: source(),
             description: description.to_string(),
         };
-        let lost = "Validation Error\n\nCaused by:\n  In Device::create_buffer\n    Parent device is lost\n";
         let other = "Validation Error\n\nCaused by:\n  Buffer is too large\n";
         for (error, expected) in [
             (
                 wgpu::Error::OutOfMemory { source: source() },
                 Failure::Memory,
-            ),
-            (
-                validation(lost),
-                Failure::Other("it stopped working".into()),
             ),
             (
                 validation(other),

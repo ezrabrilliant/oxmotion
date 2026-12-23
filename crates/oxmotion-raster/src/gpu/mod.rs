@@ -56,7 +56,7 @@ impl Rasterizer for GpuRasterizer {
             Ok((target, frame))
         }));
         if matches!(drawn, Err(_) | Ok(Err(RasterError::Gpu { .. }))) {
-            self.gpu.wait_for_failure();
+            self.gpu.find_failure();
         }
         // What went wrong first says more than the errors that came from it.
         self.gpu.check()?;
@@ -163,6 +163,46 @@ mod tests {
                 assert_eq!(error, expected);
             }
         }
+    }
+
+    #[test]
+    fn a_gpu_is_known_to_be_lost_before_wgpu_says_so() {
+        let Some(driver) = Driver::from_env().unwrap() else {
+            return;
+        };
+        let gpu = Gpu::open(driver).unwrap();
+        gpu.find_failure();
+        assert_eq!(gpu.check(), Ok(()));
+        gpu.device.destroy();
+        // wgpu calls back when somebody asks it, and nobody did.
+        assert_eq!(gpu.check(), Ok(()));
+        gpu.find_failure();
+        let error = gpu.check().unwrap_err().to_string();
+        assert_eq!(error, format!("{} failed: it stopped working", gpu.name()));
+    }
+
+    #[test]
+    fn an_error_that_came_from_a_lost_gpu_does_not_hide_that() {
+        let Some(driver) = Driver::from_env().unwrap() else {
+            return;
+        };
+        let gpu = Gpu::open(driver).unwrap();
+        // Used in a way that it wasn't made for.
+        let misuse = || {
+            let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+                label: None,
+                size: 4,
+                usage: wgpu::BufferUsages::COPY_SRC,
+                mapped_at_creation: false,
+            });
+            gpu.queue.write_buffer(&buffer, 0, &[0; 4]);
+        };
+        misuse();
+        let error = gpu.check().unwrap_err().to_string();
+        assert!(error.contains("COPY_DST"), "{error}");
+        gpu.device.destroy();
+        let error = gpu.check().unwrap_err().to_string();
+        assert_eq!(error, format!("{} failed: it stopped working", gpu.name()));
     }
 
     #[test]
