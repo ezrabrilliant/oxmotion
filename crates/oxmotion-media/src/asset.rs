@@ -12,6 +12,10 @@ pub enum AssetError {
     #[error("data: addresses can't be used; save the file in public/ and use staticFile()")]
     Data,
 
+    /// `<Svg src="<svg …>">`.
+    #[error("this is the text of a drawing, not its path; save it in public/ and use staticFile()")]
+    Markup,
+
     #[error(
         "{path} isn't a path inside the project; write it relative to the project folder, with forward slashes"
     )]
@@ -110,6 +114,9 @@ fn walk(root: &Path, path: &str) -> Result<PathBuf, AssetError> {
     let owned = || path.to_string();
     if path.starts_with("data:") {
         return Err(AssetError::Data);
+    }
+    if path.trim_start().starts_with('<') {
+        return Err(AssetError::Markup);
     }
     if path.contains("://") {
         return Err(AssetError::Url { path: owned() });
@@ -238,6 +245,10 @@ mod tests {
         assert_eq!(
             error("data:image/png;base64,iVBORw0KGgo="),
             "data: addresses can't be used; save the file in public/ and use staticFile()"
+        );
+        assert_eq!(
+            error("<svg xmlns=\"http://www.w3.org/2000/svg\"/>"),
+            "this is the text of a drawing, not its path; save it in public/ and use staticFile()"
         );
     }
 

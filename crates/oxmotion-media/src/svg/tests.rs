@@ -1,6 +1,12 @@
-use oxmotion_core::DisplayList;
+use oxmotion_core::{DisplayItem, DisplayList, Paint};
 
 use super::*;
+
+mod css;
+mod filters;
+mod images;
+mod limits;
+mod masks;
 
 const START: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100\" height=\"100\">";
 
@@ -126,203 +132,13 @@ fn patterns_repeat_from_their_corner() {
         <rect width="20" height="10" fill="url(#a)"/>"##,
         "
         push clip path(M0 0 L20 0 L20 10 L0 10 Z)
-          fill path(M0 0 L5 0 L5 5 L0 5 Z)  #000000  matrix(1 0 0 1 -5 0)
-          fill path(M0 0 L5 0 L5 5 L0 5 Z)  #000000  matrix(1 0 0 1 5 0)
-          fill path(M0 0 L5 0 L5 5 L0 5 Z)  #000000  matrix(1 0 0 1 15 0)
+          fill path(M-5 0 L0 0 L0 5 L-5 5 Z M5 0 L10 0 L10 5 L5 5 Z M15 0 L20 0 L20 5 L15 5 Z)  #000000
         pop",
     );
     check_problems(
-        r##"<pattern id="a" width=".01" height=".01" patternUnits="userSpaceOnUse"><rect width="5" height="5"/></pattern>
+        r##"<pattern id="a" width=".001" height=".001" patternUnits="userSpaceOnUse"><rect width="5" height="5"/></pattern>
         <rect width="20" height="10" fill="url(#a)"/>"##,
         &["contains a pattern with too many repeats, which isn't drawn"],
-    );
-}
-
-#[test]
-fn clips() {
-    check(
-        r##"<clipPath id="a"><path d="M0 0H5V5Z"/></clipPath>
-        <clipPath id="all"><rect width="100" height="100"/></clipPath>
-        <clipPath id="elsewhere"><rect x="50" width="50" height="50"/></clipPath>
-        <rect width="10" height="10" clip-path="url(#a)"/>
-        <rect width="20" height="10" clip-path="url(#all)"/>
-        <rect width="30" height="10" clip-path="url(#elsewhere)"/>"##,
-        "
-        push clip path(M0 0 L5 0 L5 5 Z)
-          fill path(M0 0 L10 0 L10 10 L0 10 Z)  #000000
-        pop
-        fill path(M0 0 L20 0 L20 10 L0 10 Z)  #000000",
-    );
-}
-
-#[test]
-fn a_mask_with_one_white_shape_is_a_clip() {
-    check(
-        r##"<mask id="a"><rect width="5" height="5" fill="#fff"/></mask>
-        <rect width="10" height="10" mask="url(#a)"/>"##,
-        "
-        push clip path(M0 0 L5 0 L5 5 L0 5 Z)
-          fill path(M0 0 L10 0 L10 10 L0 10 Z)  #000000
-        pop",
-    );
-}
-
-#[test]
-fn the_brightness_of_a_mask_counts() {
-    // Black hides, and what is as bright as #808080 lets half through.
-    check(
-        r##"<mask id="a"><path d="M0 0H9V9Z" fill="#fff"/><path d="M0 0H4V4Z"/><path d="M0 0H2V2Z" fill="#808080"/></mask>
-        <rect width="10" height="10" mask="url(#a)"/>"##,
-        "
-        push group
-          fill path(M0 0 L10 0 L10 10 L0 10 Z)  #000000
-          push mask
-            fill path(M0 0 L9 0 L9 9 Z)  #ffffff
-            push erase
-              fill path(M0 0 L4 0 L4 4 Z)  #000000
-            pop
-            push erase
-              fill path(M0 0 L2 0 L2 2 Z)  #808080
-            pop
-            fill path(M0 0 L2 0 L2 2 Z)  #ffffff80
-          pop
-        pop",
-    );
-    check(
-        r##"<linearGradient id="g"><stop stop-color="#fff"/><stop offset="1"/></linearGradient>
-        <mask id="a"><rect width="10" height="10" fill="url(#g)"/></mask>
-        <rect width="10" height="10" mask="url(#a)"/>"##,
-        "
-        push group
-          fill path(M0 0 L10 0 L10 10 L0 10 Z)  #000000
-          push mask
-            fill path(M0 0 L10 0 L10 10 L0 10 Z)  linear(0 0 to 10 0, #ffffff 0, #ffffff00 1)
-          pop
-        pop",
-    );
-    // A black mask hides everything.
-    check(
-        r##"<mask id="a"><rect width="10" height="10"/></mask><rect width="10" height="10" mask="url(#a)"/>"##,
-        "",
-    );
-}
-
-#[test]
-fn the_opacity_of_an_alpha_mask_counts() {
-    check(
-        r##"<mask id="a" style="mask-type:alpha"><rect width="10" height="10" opacity=".5"/></mask>
-        <g mask="url(#a)" opacity=".25"><rect width="10" height="10"/></g>"##,
-        "
-        push group opacity=0.25
-          fill path(M0 0 L10 0 L10 10 L0 10 Z)  #000000
-          push mask
-            fill path(M0 0 L10 0 L10 10 L0 10 Z)  #00000080
-          pop
-        pop",
-    );
-}
-
-#[test]
-fn blurs_and_shadows() {
-    // Outside of its region, which is a bit larger than the element, a filter draws nothing.
-    check(
-        r##"<filter id="a"><feGaussianBlur stdDeviation="2"/></filter>
-        <path d="M20 20H30V30Z" filter="url(#a)"/>"##,
-        "
-        push clip 19 19 12x12
-          push blur 2
-            fill path(M20 20 L30 20 L30 30 Z)  #000000
-          pop
-        pop",
-    );
-    check(
-        r##"<filter id="a" x="-1" y="-1" width="3" height="3"><feDropShadow dx="1" dy="2" stdDeviation="2" flood-color="#f00" flood-opacity=".5"/></filter>
-        <path d="M20 20H30V30Z" filter="url(#a)"/>"##,
-        "
-        push drop-shadow 1 2  blur=2  #ff000080
-          fill path(M20 20 L30 20 L30 30 Z)  #000000
-        pop",
-    );
-}
-
-/// Shadows as Figma writes them. Each is 4 px lower than the one before.
-fn figma(shadows: &[&str], content: &str) -> String {
-    let hard = "<feColorMatrix in=\"SourceAlpha\" values=\"0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 127 0\" result=\"hard\"/>";
-    let mut filter = String::from("<feFlood flood-opacity=\"0\" result=\"below\"/>");
-    for (index, color) in shadows.iter().enumerate() {
-        let y = 4 * (index + 1);
-        filter += &format!(
-            "{hard}<feOffset dy=\"{y}\"/><feGaussianBlur stdDeviation=\"2\"/>
-            <feComposite in2=\"hard\" operator=\"out\"/><feColorMatrix values=\"{color}\"/>
-            <feBlend in2=\"below\" result=\"below\"/>"
-        );
-    }
-    format!(
-        "<filter id=\"a\" x=\"0\" y=\"0\" width=\"100\" height=\"100\" filterUnits=\"userSpaceOnUse\"
-        color-interpolation-filters=\"sRGB\">{filter}<feBlend in=\"SourceGraphic\" in2=\"below\"/></filter>
-        <g filter=\"url(#a)\">{content}</g>"
-    )
-}
-
-const RED: &str = "0 0 0 0 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0.25 0";
-const BLUE: &str = "0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 0.5 0";
-
-#[test]
-fn shadows_from_figma() {
-    check(
-        &figma(&[RED], "<path d=\"M20 20H30V30Z\"/>"),
-        "
-        push drop-shadow 0 4  blur=2  #ff000040
-          fill path(M20 20 L30 20 L30 30 Z)  #000000
-        pop",
-    );
-    check(
-        &figma(&[RED, BLUE], "<path d=\"M20 20H30V30Z\" fill=\"lime\"/>"),
-        "
-        push group opacity=0.25
-          push blur 2
-            fill path(M20 20 L30 20 L30 30 Z)  #ff0000  matrix(1 0 0 1 0 4)
-          pop
-        pop
-        push group opacity=0.5
-          push blur 2
-            fill path(M20 20 L30 20 L30 30 Z)  #0000ff  matrix(1 0 0 1 0 8)
-          pop
-        pop
-        fill path(M20 20 L30 20 L30 30 Z)  #00ff00",
-    );
-    // Glass throws the same shadow, but it can't be seen through the glass.
-    check(
-        &figma(
-            &[RED],
-            "<path d=\"M20 20H30V30Z\" fill=\"#fff\" fill-opacity=\".2\"/>",
-        ),
-        "
-        push group opacity=0.25
-          push blur 2
-            fill path(M20 20 L30 20 L30 30 Z)  #ff0000  matrix(1 0 0 1 0 4)
-          pop
-          push erase
-            fill path(M20 20 L30 20 L30 30 Z)  #ffffff
-          pop
-        pop
-        fill path(M20 20 L30 20 L30 30 Z)  #ffffff33",
-    );
-}
-
-#[test]
-fn images_inside_of_the_file() {
-    let mut png = Vec::new();
-    let image = image::RgbImage::from_pixel(2, 1, image::Rgb([9, 9, 9]));
-    let mut target = std::io::Cursor::new(&mut png);
-    image
-        .write_to(&mut target, image::ImageFormat::Png)
-        .unwrap();
-    let href: String = png.iter().map(|byte| format!("%{byte:02x}")).collect();
-    check(
-        &format!("<image href=\"data:image/png,{href}\" width=\"20\" height=\"20\"/>"),
-        "
-        fill 0 0 2x1  image(\"an image in a.svg\" 2x1 matrix(1 0 0 1 0 0))  matrix(10 0 0 10 0 5)",
     );
 }
 
@@ -335,16 +151,14 @@ fn what_is_missing_is_a_problem() {
             "contains text, which isn't drawn; turn it into paths in the program that made it",
         ),
         (
-            format!("{box_}><animate attributeName=\"x\" to=\"9\" dur=\"1s\"/></rect>"),
+            format!(
+                "{box_}><animate attributeName=\"x\" to=\"9\" dur=\"1s\" fill=\"freeze\"/></rect>"
+            ),
             "contains animations, which aren't played",
         ),
         (
-            "<image href=\"photo.png\" width=\"9\" height=\"9\"/>".into(),
-            "refers to another file (photo.png), which isn't drawn; embed it instead",
-        ),
-        (
             format!("<filter id=\"a\"><feTurbulence/></filter>{box_} filter=\"url(#a)\"/>"),
-            "contains a filter that isn't a blur or shadow, which has no effect",
+            "contains a filter that isn't a usual blur or shadow, which has no effect",
         ),
     ] {
         check_problems(&content, &[expected]);
@@ -366,6 +180,49 @@ fn the_color_replaces_current_color() {
     assert!(Arc::ptr_eq(&black, &red));
 }
 
+/// Drawing with a colour, and exchanging the colour in a drawing.
+#[test]
+fn many_colors_look_like_few() {
+    const COLOR: &str = "currentColor";
+    let shape = "<path d=\"M0 0H9V9Z\"";
+    for (content, is_exchanged) in [
+        (format!("{shape} fill=\"{COLOR}\" stroke=\"{COLOR}\"/>"), true),
+        (format!("{shape} fill=\"{COLOR}\" fill-opacity=\".5\"/>"), true),
+        (
+            format!(
+                "<linearGradient id=\"a\"><stop stop-color=\"{COLOR}\"/><stop offset=\"1\" stop-color=\"red\"/></linearGradient>
+                {shape} fill=\"url(#a)\"/>"
+            ),
+            true,
+        ),
+        (
+            format!("{shape} style=\"filter:drop-shadow(1px 2px 3px {COLOR})\"/>"),
+            true,
+        ),
+        // The shadow of something transparent is another one.
+        (
+            filters::figma(&[filters::RED], &format!("{shape} fill=\"{COLOR}\"/>")),
+            true,
+        ),
+        // Here, the colour becomes a brightness.
+        (
+            format!("<mask id=\"a\">{shape} fill=\"{COLOR}\"/></mask>{shape} mask=\"url(#a)\"/>"),
+            false,
+        ),
+    ] {
+        let svg = read(&format!("{START}{content}</svg>")).unwrap();
+        for color in [[250, 0, 0, 255], [0, 250, 0, 128], [9, 9, 9, 255], [0, 0, 250, 3]] {
+            let [r, g, b, a] = color;
+            for n in 0..3 {
+                let color = Color::rgba(r, g, b.max(n), a);
+                assert_eq!(*svg.colored(color), svg.draw(color).unwrap(), "{content}");
+            }
+        }
+        let template = svg.template.get().expect("there were many colours");
+        assert_eq!(template.is_some(), is_exchanged, "{content}");
+    }
+}
+
 #[test]
 fn only_some_colors_are_kept() {
     let svg = read(&format!(
@@ -375,7 +232,14 @@ fn only_some_colors_are_kept() {
     for n in 0..=255 {
         svg.colored(Color::rgba(n, 0, 0, 255));
     }
-    assert_eq!(svg.drawings.lock().unwrap().len(), COLORS);
+    let first = |n| svg.kept(Color::rgba(n, 0, 0, 255)).0;
+    assert_eq!(svg.kept(Color::BLACK).1, COLORS);
+    assert!(first(100).is_none());
+    // One that is used stays longer.
+    let old = first(224).unwrap();
+    svg.colored(Color::rgba(0, 1, 0, 255));
+    assert!(Arc::ptr_eq(&old, &first(224).unwrap()));
+    assert!(first(225).is_none());
 }
 
 #[test]
@@ -390,6 +254,7 @@ fn sizes() {
     assert_eq!(size("width=\"20\" height=\"10\""), (20.0, 10.0));
     assert_eq!(size("viewBox=\"0 0 24 12\""), (24.0, 12.0));
     assert_eq!(size("width=\"48\" viewBox=\"0 0 24 12\""), (48.0, 24.0));
+    assert_eq!(size("width=\"1em\" height=\"2rem\""), (16.0, 32.0));
     assert_eq!(size(""), (30.0, 40.0));
 }
 
@@ -406,7 +271,8 @@ fn errors_say_what_to_do() {
             "expected 'g' tag, not 'svg' at 2:6",
         ),
         ("<html></html>", "its first element is <html>, not <svg>"),
-        ("", "the document does not have a root node"),
+        ("", "it is empty"),
+        ("GIF89a", "it is a GIF file"),
     ] {
         assert_eq!(error(text), format!("can't decode a.svg: {expected}"));
     }
@@ -425,16 +291,48 @@ fn deep_groups_dont_crash() {
     let drawing = groups(1000).unwrap().colored(Color::BLACK);
     assert_eq!(drawing.items.len(), 2002);
     let error = groups(100_000).err().expect("usvg has a limit");
-    let expected = "it has too many elements, or too many inside of each other";
-    assert_eq!(error, format!("can't decode a.svg: {expected}"));
+    assert_eq!(error, format!("can't decode a.svg: {TOO_DEEP}"));
 }
 
 #[test]
-fn shadows_in_shadows_cannot_fill_the_memory() {
-    let mut content = String::from("<rect width=\"9\" height=\"9\"/>");
-    for _ in 0..20 {
-        content = figma(&[RED, BLUE], &content);
+fn a_shape_under_its_outline() {
+    check(
+        r##"<path d="M10 10H19V19Z" stroke="red" paint-order="stroke"/>"##,
+        "
+        stroke path(M10 10 L19 10 L19 19 Z)  width=1  #ff0000
+        fill path(M10 10 L19 10 L19 19 Z)  #000000",
+    );
+}
+
+#[test]
+fn a_pattern_with_opacity() {
+    // The shapes of a tile can be on top of each other, so each can't have it on its own.
+    let drawing = drawing(
+        "<pattern id=\"a\" width=\"10\" height=\"10\" patternUnits=\"userSpaceOnUse\">
+        <path d=\"M0 0H9V9Z\"/><path d=\"M0 0H5V9Z\" fill=\"red\"/></pattern>
+        <path d=\"M0 0H10V10Z\" fill=\"url(#a)\" fill-opacity=\".5\"/>",
+    );
+    let list = text(&drawing);
+    assert!(list.contains("push group opacity=0.5"), "\n{list}");
+}
+
+#[test]
+fn inner_drawings_blend_with_what_is_below() {
+    let blended = "<path d=\"M0 0H9V9Z\" style=\"mix-blend-mode:multiply\"/>";
+    let groups = |content: &str| {
+        let list = text(&drawing(&format!("<path d=\"M0 0H9V9Z\"/>{content}")));
+        let groups = list.lines().filter(|line| line.trim() == "push group");
+        groups.count()
+    };
+    // The drawing itself is always one.
+    assert_eq!(groups(blended), 1);
+    assert_eq!(groups(&format!("<g>{blended}</g>")), 1);
+    assert_eq!(
+        groups(&format!("<svg width=\"5\" height=\"5\">{blended}</svg>")),
+        1
+    );
+    let clip = "<clipPath id=\"a\"><path d=\"M0 0H5V5Z\"/></clipPath>";
+    for group in ["style=\"isolation:isolate\"", "clip-path=\"url(#a)\""] {
+        assert_eq!(groups(&format!("{clip}<g {group}>{blended}</g>")), 2);
     }
-    let drawing = drawing(&content);
-    assert!(drawing.items.len() < 300_000, "{}", drawing.items.len());
 }

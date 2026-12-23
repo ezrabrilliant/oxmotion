@@ -1,4 +1,4 @@
-use crate::{DisplayItem, Image, Paint};
+use crate::{DisplayItem, Layer};
 
 /// A drawing made of shapes, such as an SVG file. It is sharp at any size.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -13,25 +13,19 @@ pub struct Drawing {
 }
 
 impl Drawing {
-    /// About how much memory it takes.
+    /// About how much memory it takes, without its images. Drawings can share those.
     pub fn bytes(&self) -> usize {
         let items = self.items.iter().map(|item| {
-            let (points, paint) = match item {
-                DisplayItem::Fill { shape, paint, .. } => (shape.elements(), Some(paint)),
-                DisplayItem::Stroke { outline, paint, .. } => {
-                    (outline.elements().len(), Some(paint))
-                }
-                DisplayItem::Push {
-                    layer: crate::Layer::Clip(shape),
+            let points = match item {
+                DisplayItem::Fill { shape, .. }
+                | DisplayItem::Push {
+                    layer: Layer::Clip(shape),
                     ..
-                } => (shape.elements(), None),
-                _ => (0, None),
-            };
-            let image = match paint {
-                Some(Paint::Image(paint)) => Image::bytes(&paint.image),
+                } => shape.elements(),
+                DisplayItem::Stroke { outline, .. } => outline.elements().len(),
                 _ => 0,
             };
-            size_of::<DisplayItem>() + points * size_of::<kurbo::PathEl>() + image
+            size_of::<DisplayItem>() + points * size_of::<kurbo::PathEl>()
         });
         items.sum()
     }

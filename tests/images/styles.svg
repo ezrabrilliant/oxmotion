@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 60">
+  <!-- CSS that usvg doesn't know. Each drawing is 30x30. -->
+  <style>
+    /* <![CDATA[ */
+    :root { --accent: #1d4ed8; --gap: 4px }
+    .a { fill: var(--accent) }
+    .dark { --accent: #0f172a }
+    .new { fill: oklch(0.63 0.26 29 / 80%) }
+    .turned { transform: translate(var(--gap), 4px) rotate(45deg); transform-origin: 75px 15px }
+    rect.first { fill: #16a34a !important }
+    @media screen { .print { fill: #9333ea } }
+    @media print { .print { fill: red } }
+    .sized { width: 20px; height: 1em; rx: 5px }
+    .multiply { mix-blend-mode: multiply }
+    /* ]]> */
+  </style>
+  <g class="a"><path d="M2 2H28V14H2Z"/></g><g class="dark"><path class="a" d="M2 16H28V28H2Z"/></g>
+  <circle class="new" cx="45" cy="15" r="12"/>
+  <path class="a turned" d="M67 7H83V23H67Z"/>
+  <rect class="first" x="93" y="3" width="24" height="24" style="fill:red"/>
+  <circle class="print" cx="15" cy="45" r="12"/>
+  <rect class="a sized" x="35" y="37"/>
+  <path d="M62 32H80V50H62Z" fill="#38bdf8"/><g style="isolation:isolate"><path class="multiply" d="M70 40H88V58H70Z" fill="#facc15"/></g>
+  <path d="M92 32H110V50H92Z" fill="#38bdf8"/><path class="multiply" d="M100 40H118V58H100Z" fill="#facc15"/>
+</svg>

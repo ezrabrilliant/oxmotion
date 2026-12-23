@@ -1,7 +1,6 @@
 //! Turns what an SVG file consists of into drawing commands.
 
-use std::collections::BTreeSet;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 
 use oxmotion_core::kurbo::{self, BezPath};
 use oxmotion_core::{
@@ -10,58 +9,53 @@ use oxmotion_core::{
 };
 use usvg::roxmltree::Document;
 use usvg::tiny_skia_path::PathSegment;
-use usvg::{ImageHrefResolver, ImageKind, Node, Resolvers, Tree};
+use usvg::{ImageKind, Node, Tree};
 
+use super::images::{Embedded, Images};
 use super::paint::{gradient, with_opacity};
-use crate::decode::decode;
 
 /// The largest number in a drawing. The painter can't work with much larger ones.
 pub(super) const MAX_NUMBER: f64 = 1e9;
 
-/// The most items that the repeats of one pattern can consist of.
-const MAX_PATTERN_ITEMS: f64 = 20_000.0;
+/// How much memory the items of a drawing can take together, with those that are only needed
+/// for a while. If each of two shapes in a pattern has another pattern, and so on, a small file
+/// could otherwise fill the memory.
+const MAX_BYTES: usize = 256 << 20;
 
 /// What counts as the same place, in relation to the size of the drawing or pattern.
-const ROUNDING: f64 = 1e-4;
+pub(super) const ROUNDING: f64 = 1e-4;
 
 /// Reads the drawing in an SVG document from the file `path`.
-pub(super) fn read(path: &str, document: &Document<'_>) -> Result<Drawing, String> {
-    let options = usvg::Options::default();
-    let missing = Mutex::new(BTreeSet::new());
-    let resolvers = Resolvers {
-        image_href: ImageHrefResolver {
-            resolve_data: ImageHrefResolver::default_data_resolver(),
-            // As in browsers, an SVG file that is used as a picture is a file on its own.
-            resolve_string: Box::new(|href, _, _| {
-                let mut missing = missing.lock().unwrap_or_else(PoisonError::into_inner);
-                missing.insert(href.to_string());
-                None
-            }),
-        },
+pub(super) fn read(
+    path: &str,
+    document: &Document<'_>,
+    images: &Images,
+) -> Result<Drawing, String> {
+    let options = usvg::Options {
+        // As in browsers. Icons have sizes such as `1em`.
+        font_size: 16.0,
+        ..usvg::Options::default()
     };
-    let tree = Tree::from_xmltree(document, &options, &resolvers);
+    let embedded = Embedded::new(path, images);
+    let tree = Tree::from_xmltree(document, &options, &embedded.resolvers(0));
     let tree = tree.map_err(|error| match error {
         usvg::Error::ParsingFailed(usvg::roxmltree::Error::NodesLimitReached) => {
             "it has too many elements, or too many inside of each other".to_string()
         }
         error => error.to_string(),
     })?;
-    drop(resolvers);
     let mut reader = Reader {
-        path,
+        images,
         items: Vec::new(),
         problems: Vec::new(),
+        bytes: 0,
     };
     reader.viewport(&tree, &Transform::IDENTITY);
-    if reader.blends_since(0) {
-        // It must not blend with what is behind the drawing.
-        reader.wrap(0, group_layer(1.0, BlendMode::Normal), Transform::IDENTITY);
+    if reader.is_full() {
+        return Err("it draws too many shapes; together, they need more than 256 MB".into());
     }
-    let missing = missing.into_inner().unwrap_or_else(PoisonError::into_inner);
-    for file in missing {
-        reader.problem(&format!(
-            "refers to another file ({file}), which isn't drawn; embed it instead"
-        ));
+    for problem in embedded.problems() {
+        reader.problem(&problem);
     }
     Ok(Drawing {
         width: tree.size().width().into(),
@@ -72,10 +66,11 @@ pub(super) fn read(path: &str, document: &Document<'_>) -> Result<Drawing, Strin
 }
 
 pub(super) struct Reader<'a> {
-    /// Of the file, for messages.
-    path: &'a str,
+    images: &'a Images,
     pub(super) items: Vec<DisplayItem>,
     problems: Vec<String>,
+    /// How much memory all items took so far.
+    bytes: usize,
 }
 
 impl Reader<'_> {
@@ -83,6 +78,22 @@ impl Reader<'_> {
         if !self.problems.iter().any(|p| p == problem) {
             self.problems.push(problem.to_string());
         }
+    }
+
+    /// Counts items that were made, and points of new outlines.
+    pub(super) fn count(&mut self, items: usize, points: usize) {
+        let bytes = items * size_of::<DisplayItem>() + points * size_of::<kurbo::PathEl>();
+        self.bytes = self.bytes.saturating_add(bytes);
+    }
+
+    /// How much of `MAX_BYTES` is left.
+    pub(super) fn left(&self) -> usize {
+        MAX_BYTES.saturating_sub(self.bytes)
+    }
+
+    /// Whether there are too many items. Nothing is read any more then.
+    fn is_full(&self) -> bool {
+        self.left() == 0
     }
 
     /// Puts everything from `start` on into a layer.
@@ -102,11 +113,15 @@ impl Reader<'_> {
         (std::mem::replace(&mut self.items, items), bounds)
     }
 
-    fn blends_since(&self, start: usize) -> bool {
-        self.items[start..].iter().any(|item| {
-            matches!(item, DisplayItem::Push { layer: Layer::Group { blend, .. }, .. }
-                if *blend != BlendMode::Normal)
-        })
+    /// Keeps what is from `start` on from blending with what is below it.
+    fn isolate(&mut self, start: usize) {
+        if blends(&self.items[start..]) {
+            self.wrap(
+                start,
+                group_layer(1.0, BlendMode::Normal),
+                Transform::IDENTITY,
+            );
+        }
     }
 
     /// Adds a whole document. All coordinates that `add` functions return are those of the
@@ -120,6 +135,7 @@ impl Reader<'_> {
             tree.size().height().into(),
         );
         let bounds = self.group(tree.root(), outer)?;
+        self.isolate(start);
         let visible = around(outer, &area);
         if contains(&visible, &bounds) && is_straight(outer) {
             return Some(bounds);
@@ -135,6 +151,9 @@ impl Reader<'_> {
         let start = self.items.len();
         let mut bounds = None;
         for child in group.children() {
+            if self.is_full() {
+                return None;
+            }
             let child = match child {
                 Node::Group(group) => self.group(group, &transform),
                 Node::Path(path) => self.path(path, &transform),
@@ -147,18 +166,22 @@ impl Reader<'_> {
         for filter in group.filters() {
             bounds = self.filter(filter, &transform, start, bounds)?;
         }
-        if let Some(clip) = group.clip_path() {
-            bounds = self.clip(clip, &transform, start, bounds)?;
-        }
         let mut is_masked = false;
+        if let Some(clip) = group.clip_path() {
+            (bounds, is_masked) = self.clip(clip, &transform, start, bounds)?;
+        }
         if let Some(mask) = group.mask() {
+            let is_clipped = is_masked;
             (bounds, is_masked) = self.mask(mask, &transform, start, bounds)?;
+            is_masked |= is_clipped;
         }
         let blend = self.blend(group.blend_mode());
         let opacity = group.opacity().get();
         if blend == BlendMode::Normal && opacity == 1.0 {
-            if is_masked || (group.isolate() && self.blends_since(start)) {
+            if is_masked {
                 self.wrap(start, group_layer(1.0, blend), Transform::IDENTITY);
+            } else if group.isolate() {
+                self.isolate(start);
             }
             return Some(bounds);
         }
@@ -213,6 +236,7 @@ impl Reader<'_> {
             return None;
         }
         let outline = Arc::new(outline(path.data()));
+        self.count(2, outline.elements().len());
         let start = self.items.len();
         let fill = |reader: &mut Self| {
             if let Some(fill) = path.fill() {
@@ -241,7 +265,13 @@ impl Reader<'_> {
         (self.items.len() > start).then_some(place)
     }
 
-    fn fill(&mut self, shape: Path, paint: &usvg::Paint, opacity: f32, transform: &Transform) {
+    pub(super) fn fill(
+        &mut self,
+        shape: Path,
+        paint: &usvg::Paint,
+        opacity: f32,
+        transform: &Transform,
+    ) {
         let paint = match paint {
             usvg::Paint::Pattern(pattern) => {
                 self.pattern(pattern, shape, opacity, transform);
@@ -265,12 +295,8 @@ impl Reader<'_> {
         };
         let opacity = stroke.opacity().get();
         if let usvg::Paint::Pattern(_) = stroke.paint() {
-            // The line as a shape of its own.
-            let bounds = kurbo::Shape::bounding_box(&**outline);
-            let error = (bounds.width() + bounds.height() + line.width) * 1e-5;
-            let shape = kurbo::stroke(outline.iter(), &line, &kurbo::StrokeOpts::default(), error);
             let shape = Path {
-                outline: Arc::new(shape),
+                outline: Arc::new(outlined(outline, &line)),
                 rule: FillRule::NonZero,
             };
             self.fill(shape, stroke.paint(), opacity, transform);
@@ -319,67 +345,6 @@ impl Reader<'_> {
         }
     }
 
-    /// Fills a shape with the repeats of a pattern.
-    fn pattern(
-        &mut self,
-        pattern: &usvg::Pattern,
-        shape: Path,
-        opacity: f32,
-        transform: &Transform,
-    ) {
-        let to_shape = self::transform(pattern.transform());
-        let to_pattern = Transform(kurbo::Affine::new(to_shape.0).inverse().as_coeffs());
-        let (mut tile, bounds) = self.part(pattern.root(), &Transform::IDENTITY);
-        let Some(bounds) = bounds else {
-            return;
-        };
-        // Its content starts at the corner of the first repeat.
-        let area = rect(pattern.rect().to_rect());
-        let content = Rect::new(0.0, 0.0, area.width, area.height);
-        if !contains(&content, &bounds) {
-            let layer = Layer::Clip(Shape::Rounded(RoundedRect::sharp(content)));
-            wrap(&mut tile, 0, layer, Transform::IDENTITY);
-        }
-
-        let filled = kurbo::Shape::bounding_box(&*shape.outline);
-        let filled = Rect::new(filled.x0, filled.y0, filled.width(), filled.height());
-        let filled = around(&to_pattern, &filled);
-        // The first and last repeat that touch the shape.
-        let first = |edge: f64, size: f64| (edge / size + ROUNDING).floor();
-        let last = |edge: f64, size: f64| (edge / size - ROUNDING).ceil();
-        let columns = (
-            first(filled.x - area.x, area.width),
-            last(filled.right() - area.x, area.width),
-        );
-        let rows = (
-            first(filled.y - area.y, area.height),
-            last(filled.bottom() - area.y, area.height),
-        );
-        let count = (columns.1 - columns.0) * (rows.1 - rows.0);
-        let items = count * tile.len() as f64;
-        if items.is_nan() || items > MAX_PATTERN_ITEMS {
-            self.problem("contains a pattern with too many repeats, which isn't drawn");
-            return;
-        }
-        let start = self.items.len();
-        let to_drawing = transform.then_inner(&to_shape);
-        let repeats = |range: (f64, f64)| (range.0 as i64..range.1 as i64).map(|n| n as f64);
-        for row in repeats(rows) {
-            for column in repeats(columns) {
-                let offset =
-                    Transform::translate(area.x + column * area.width, area.y + row * area.height);
-                let place = to_drawing.then_inner(&offset);
-                let items = tile.iter().map(|item| item.inside(&place));
-                self.items.extend(items);
-            }
-        }
-        self.wrap(start, Layer::Clip(Shape::Path(shape)), *transform);
-        if opacity < 1.0 {
-            let layer = group_layer(opacity, BlendMode::Normal);
-            self.wrap(start, layer, Transform::IDENTITY);
-        }
-    }
-
     fn image(&mut self, image: &usvg::Image, transform: &Transform) -> Option<Rect> {
         if !image.is_visible() {
             return None;
@@ -391,13 +356,8 @@ impl Reader<'_> {
             | ImageKind::GIF(file)
             | ImageKind::WEBP(file) => file,
         };
-        let decoded = match decode(&format!("an image in {}", self.path), file) {
-            Ok(image) => image,
-            Err(error) => {
-                self.problem(&format!("can't be drawn completely: {error}"));
-                return None;
-            }
-        };
+        let decoded = self.images.get(file)?;
+        self.count(1, 0);
         let (width, height) = (image.size().width().into(), image.size().height().into());
         let area = Rect::new(0.0, 0.0, width, height);
         let place = Transform::scale(
@@ -407,7 +367,7 @@ impl Reader<'_> {
         self.items.push(DisplayItem::Fill {
             shape: Shape::Rounded(RoundedRect::sharp(area)),
             paint: Paint::Image(ImagePaint {
-                image: Arc::new(decoded),
+                image: decoded,
                 place,
             }),
             transform: *transform,
@@ -430,6 +390,21 @@ fn plain(paint: &usvg::Paint, opacity: f32) -> Option<Paint> {
         Paint::Image(_) => true,
     };
     is_visible.then_some(paint)
+}
+
+/// A line as a shape of its own.
+pub(super) fn outlined(outline: &BezPath, line: &kurbo::Stroke) -> BezPath {
+    let bounds = kurbo::Shape::bounding_box(outline);
+    let error = (bounds.width() + bounds.height() + line.width) * 1e-5;
+    kurbo::stroke(outline.iter(), line, &kurbo::StrokeOpts::default(), error)
+}
+
+/// Whether any of these items blends with what is below it.
+pub(super) fn blends(items: &[DisplayItem]) -> bool {
+    items.iter().any(|item| {
+        matches!(item, DisplayItem::Push { layer: Layer::Group { blend, .. }, .. }
+            if *blend != BlendMode::Normal)
+    })
 }
 
 /// Puts everything from `start` on into a layer.
@@ -496,7 +471,7 @@ pub(super) fn is_straight(transform: &Transform) -> bool {
     (b == 0.0 && c == 0.0) || (a == 0.0 && d == 0.0)
 }
 
-fn union(a: Option<Rect>, b: Option<Rect>) -> Option<Rect> {
+pub(super) fn union(a: Option<Rect>, b: Option<Rect>) -> Option<Rect> {
     let (Some(a), Some(b)) = (a, b) else {
         return a.or(b);
     };

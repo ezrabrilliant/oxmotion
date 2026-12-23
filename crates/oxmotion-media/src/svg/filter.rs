@@ -11,12 +11,12 @@ use oxmotion_core::{
 use usvg::filter::Filter;
 use usvg::filtra_types::{
     BlendMode as Mode, Color as FilterColor, ColorInterpolation, ColorMatrix, CompositeOperator,
-    Input, Primitive,
+    Input, Primitive, Subregion, TransferFunction,
 };
 
 use super::mask::linear;
 use super::paint::faded;
-use super::reader::{Reader, around, contains, group_layer, is_straight, rect, wrap};
+use super::reader::{Reader, around, blends, contains, group_layer, is_straight, rect, wrap};
 
 /// How far a blur can be seen, in standard deviations.
 const REACH: f32 = 3.0;
@@ -90,17 +90,24 @@ impl Reader<'_> {
         bounds: Rect,
     ) -> Option<Rect> {
         let Some(stack) = result(filter) else {
-            self.problem("contains a filter that isn't a blur or shadow, which has no effect");
+            self.problem(
+                "contains a filter that isn't a usual blur or shadow, which has no effect",
+            );
             return Some(bounds);
         };
         if stack.is_empty() {
             self.items.truncate(start);
             return None;
         }
-        let Some(items) = applied(&stack, &self.items[start..], outer) else {
+        let region = rect(filter.rect().to_rect());
+        let Some((items, is_exact)) = applied(&stack, &self.items[start..], outer, region) else {
             self.problem("contains a complicated shadow, which isn't drawn");
             return Some(bounds);
         };
+        if !is_exact {
+            self.problem("contains the shadow of something transparent, which may look wrong");
+        }
+        self.count(items.len(), 0);
         self.items.truncate(start);
         self.items.extend(items);
 
@@ -111,9 +118,11 @@ impl Reader<'_> {
             Part::Flood(_) => 0.0,
         });
         let reach = f64::from(reach.fold(0.0, f32::max)) * outer.largest_scale();
-        let grown = bounds.inset([-reach; 4]);
-        let region = rect(filter.rect().to_rect());
+        let mut grown = bounds.inset([-reach; 4]);
         let visible = around(outer, &region);
+        if stack.iter().any(|part| matches!(part, Part::Flood(_))) {
+            grown = visible;
+        }
         if is_straight(outer) && contains(&visible, &grown) {
             return Some(grown);
         }
@@ -123,32 +132,36 @@ impl Reader<'_> {
     }
 }
 
-/// The element with these parts instead of itself, or `None` if that isn't possible.
+/// The element with these parts instead of itself, and whether that is exactly what the filter
+/// does. `None` if it isn't possible at all. `region` is where the filter can draw.
 fn applied(
     stack: &[Part],
     element: &[DisplayItem],
     transform: &Transform,
-) -> Option<Vec<DisplayItem>> {
+    region: Rect,
+) -> Option<(Vec<DisplayItem>, bool)> {
     let filtered = |effect: Effect| {
         let mut items = element.to_vec();
         wrap(&mut items, 0, Layer::Filter(effect), *transform);
         items
     };
     // Most elements are opaque, and nobody sees what is below them.
-    let hard = if is_opaque(element) {
-        None
-    } else {
-        hardened(element)
-    };
+    let is_opaque = is_opaque(element);
+    let hard = if is_opaque { None } else { hardened(element) };
+    let needs_hard = stack
+        .iter()
+        .any(|part| matches!(part, Part::Shadow(s) if s.is_hard || s.is_outside));
+    let is_exact = is_opaque || hard.is_some() || !needs_hard;
     if let [Part::Shadow(shadow), Part::Element { std_dev: 0.0 }] = stack
         && (hard.is_none() || !(shadow.is_hard || shadow.is_outside))
     {
-        return Some(filtered(Effect::DropShadow {
+        let shadow = filtered(Effect::DropShadow {
             x: shadow.x,
             y: shadow.y,
             std_dev: shadow.std_dev,
             color: shadow.color,
-        }));
+        });
+        return Some((shadow, is_exact));
     }
     if stack.len() > 1 && stack.len() * element.len() > MAX_ITEMS {
         return None;
@@ -159,7 +172,15 @@ fn applied(
             Part::Element { std_dev } if *std_dev > 0.0 => {
                 out.extend(filtered(Effect::Blur { std_dev: *std_dev }));
             }
-            Part::Element { .. } => out.extend_from_slice(element),
+            Part::Element { .. } => {
+                let start = out.len();
+                out.extend_from_slice(element);
+                if start > 0 && blends(element) {
+                    // It must not blend with its own shadow.
+                    let layer = group_layer(1.0, BlendMode::Normal);
+                    wrap(&mut out, start, layer, Transform::IDENTITY);
+                }
+            }
             Part::Shadow(shadow) => {
                 // The element in the colour of the shadow.
                 let offset = Transform::translate(shadow.x.into(), shadow.y.into());
@@ -195,10 +216,14 @@ fn applied(
                 }
                 out.append(&mut items);
             }
-            Part::Flood(_) => return None,
+            Part::Flood(color) => out.push(DisplayItem::Fill {
+                shape: Shape::Rounded(RoundedRect::sharp(region)),
+                paint: Paint::Solid(*color),
+                transform: *transform,
+            }),
         }
     }
-    Some(out)
+    Some((out, is_exact))
 }
 
 /// `offset` in the coordinates outside of `transform`.
@@ -264,6 +289,10 @@ fn hardened(element: &[DisplayItem]) -> Option<Vec<DisplayItem>> {
                 Paint::Solid(color) => color.a = 255,
                 Paint::Gradient(gradient) => {
                     for stop in &mut gradient.stops {
+                        // It isn't visible everywhere.
+                        if stop.color.a == 0 {
+                            return None;
+                        }
                         stop.color.a = 255;
                     }
                 }
@@ -298,6 +327,8 @@ fn result(filter: &Filter) -> Option<Stack> {
                 Input::Result(index) => results.get(*index)?.clone(),
             })
             .collect();
+        // Only the filter as a whole can have a region here.
+        let inputs = inputs.filter(|_| node.subregion == Subregion::default());
         let is_linear = node.color_interpolation != ColorInterpolation::Srgb;
         results.push(inputs.and_then(|inputs| step(&node.primitive, &inputs, is_linear)));
     }
@@ -369,13 +400,44 @@ fn step<I>(primitive: &Primitive<I>, inputs: &[Stack], is_linear: bool) -> Optio
         (Primitive::ColorMatrix(ColorMatrix::Matrix(matrix)), [input]) => match &input[..] {
             _ if *matrix == ColorMatrix::IDENTITY => Some(input.clone()),
             [] => Some(Vec::new()),
-            [Part::Shadow(shadow)] => Some(vec![Part::Shadow(Shadow {
-                color: recolored(shadow.color, matrix, is_linear)?,
-                is_hard: shadow.is_hard || matrix[18] >= HARD,
-                ..*shadow
-            })]),
+            [Part::Shadow(shadow)] => {
+                let factor = matrix[18];
+                let color = recolored(shadow.color, matrix, is_linear)?;
+                // More than opaque isn't possible. That changes the shape of a smooth edge.
+                if factor * f32::from(shadow.color.a) > 255.5 {
+                    let is_hard = shadow.is_hard || factor >= HARD;
+                    if !is_hard || shadow.std_dev > 0.0 {
+                        return None;
+                    }
+                }
+                Some(vec![Part::Shadow(Shadow {
+                    color,
+                    is_hard: shadow.is_hard || factor >= HARD,
+                    ..*shadow
+                })])
+            }
             _ => None,
         },
+        // The shadow of most tutorials: `<feFuncA type="linear" slope="0.5"/>`.
+        (Primitive::ComponentTransfer(transfer), [input]) => {
+            let others = [&transfer.red, &transfer.green, &transfer.blue];
+            let is_alpha = others.iter().all(|f| **f == TransferFunction::Identity);
+            let factor = match &transfer.alpha {
+                TransferFunction::Identity => 1.0,
+                TransferFunction::Linear { slope, intercept } if *intercept == 0.0 => *slope,
+                TransferFunction::Table(table) if table.len() == 2 && table[0] == 0.0 => table[1],
+                _ => return None,
+            };
+            let [Part::Shadow(shadow)] = input[..] else {
+                return None;
+            };
+            (is_alpha && (0.0..=1.0).contains(&factor)).then(|| {
+                vec![Part::Shadow(Shadow {
+                    color: faded(shadow.color, factor),
+                    ..shadow
+                })]
+            })
+        }
         (Primitive::DropShadow(shadow), [input]) => {
             let [Part::Element { std_dev }] = input[..] else {
                 return None;

@@ -283,6 +283,9 @@ fn misplaced(applies_to: AppliesTo, kind: ElementKind) -> Option<&'static str> {
         }
         (AppliesTo::Paragraphs | AppliesTo::Characters, Svg) => Some("an <Svg> has no text"),
         (AppliesTo::Pictures, Fill | Box | Text) => Some("only <Img>, <Svg> and <Path> have one"),
+        (AppliesTo::Colored, _) => {
+            Some("set it on the <Text> or <Svg>; it isn't inherited from boxes")
+        }
         _ => Some("set it on the <Text>; text properties aren't inherited from boxes"),
     }
 }

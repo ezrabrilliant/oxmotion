@@ -2,50 +2,100 @@
 
 use std::sync::Arc;
 
-use oxmotion_core::kurbo::{Affine, BezPath, PathEl, Shape as _};
-use oxmotion_core::{FillRule, Layer, Path, Rect, Shape, Transform};
+use oxmotion_core::kurbo::{self, Affine, BezPath, PathEl, Point, Shape as _};
+use oxmotion_core::{
+    BlendMode, Color, DisplayItem, FillRule, Layer, Paint, Path, Rect, Shape, Transform,
+};
 use usvg::{ClipPath, Group, Node};
 
-use super::reader::{Reader, around, contains, is_straight, outline, rule, transform};
+use super::reader::{
+    Reader, around, contains, group_layer, is_straight, outline, rule, transform, union, wrap,
+};
 
 impl Reader<'_> {
     /// Clips what was added from `start` on, which is inside of `bounds`. Returns what is left
-    /// of `bounds`, unless that is nothing.
+    /// of `bounds`, unless that is nothing, and whether that needs a group.
     pub(super) fn clip(
         &mut self,
         clip: &ClipPath,
         outer: &Transform,
         start: usize,
         mut bounds: Rect,
-    ) -> Option<Rect> {
+    ) -> Option<(Rect, bool)> {
+        let mut needs_group = false;
         if let Some(clip) = clip.clip_path() {
-            bounds = self.clip(clip, outer, start, bounds)?;
+            (bounds, needs_group) = self.clip(clip, outer, start, bounds)?;
         }
         let mut shapes = Shapes::default();
         shapes.add(clip.root(), &transform(clip.transform()));
-        let shape = match <[Path; 1]>::try_from(shapes.shapes) {
-            Ok([shape]) => {
-                // Both have to be true: being inside of the shape and of its own clip.
-                for (clip, transform) in shapes.clips {
-                    bounds = self.clip(clip, &outer.then_inner(&transform), start, bounds)?;
-                }
-                shape
+        let points = shapes.shapes.iter().map(|s| s.outline.elements().len());
+        self.count(shapes.shapes.len(), points.sum());
+        if let [shape] = &shapes.shapes[..] {
+            // Both have to be true: being inside of the shape and of its own clip.
+            for (clip, transform) in &shapes.clips {
+                let transform = outer.then_inner(transform);
+                let (inside, is_group) = self.clip(clip, &transform, start, bounds)?;
+                (bounds, needs_group) = (inside, needs_group || is_group);
             }
-            Err(several) => {
-                let is_clipped = !shapes.clips.is_empty();
-                if is_clipped
-                    || several
-                        .iter()
-                        .any(|s| s.rule == FillRule::EvenOdd && has_holes(s))
-                {
-                    self.problem(
-                        "contains a clip path with several complicated shapes, which may look wrong",
-                    );
-                }
-                all(&several)
-            }
+            let bounds = self.clip_to(shape.clone(), outer, start, bounds)?;
+            return Some((bounds, needs_group));
+        }
+        if shapes.clips.is_empty() && can_be_one(&shapes.shapes) {
+            let bounds = self.clip_to(all(&shapes.shapes), outer, start, bounds)?;
+            return Some((bounds, needs_group));
+        }
+
+        // The places inside of any of the shapes, each by its own rule and in its own clip.
+        let items = std::mem::take(&mut self.items);
+        let visible =
+            self.clipped_shapes(clip.root(), &outer.then_inner(&transform(clip.transform())));
+        let mut mask = std::mem::replace(&mut self.items, items);
+        let bounds = visible.map(|visible| bounds.intersection(&visible));
+        let Some(bounds) = bounds.filter(|bounds| !bounds.is_empty()) else {
+            self.items.truncate(start);
+            return None;
         };
-        self.clip_to(shape, outer, start, bounds)
+        wrap(&mut mask, 0, Layer::Mask, Transform::IDENTITY);
+        self.items.append(&mut mask);
+        Some((bounds, true))
+    }
+
+    /// Adds what a clip path leaves visible as white shapes, and returns where they are.
+    fn clipped_shapes(&mut self, group: &Group, outer: &Transform) -> Option<Rect> {
+        let transform = outer.then_inner(&transform(group.transform()));
+        let start = self.items.len();
+        let mut bounds = None;
+        for child in group.children() {
+            let child = match child {
+                Node::Group(group) => self.clipped_shapes(group, &transform),
+                Node::Path(path) if path.is_visible() => {
+                    let outline = outline(path.data());
+                    let area = outline.bounding_box();
+                    self.items.push(DisplayItem::Fill {
+                        shape: Shape::Path(Path {
+                            outline: Arc::new(outline),
+                            rule: path.fill().map(|f| rule(f.rule())).unwrap_or_default(),
+                        }),
+                        paint: Paint::Solid(Color::rgba(255, 255, 255, 255)),
+                        transform,
+                    });
+                    let area = Rect::new(area.x0, area.y0, area.width(), area.height());
+                    Some(around(&transform, &area))
+                }
+                _ => None,
+            };
+            bounds = union(bounds, child);
+        }
+        let mut bounds = bounds?;
+        if let Some(clip) = group.clip_path() {
+            let needs_group;
+            (bounds, needs_group) = self.clip(clip, &transform, start, bounds)?;
+            if needs_group {
+                let layer = group_layer(1.0, BlendMode::Normal);
+                self.wrap(start, layer, Transform::IDENTITY);
+            }
+        }
+        Some(bounds)
     }
 
     /// Like `clip`, with one shape.
@@ -105,6 +155,50 @@ impl<'a> Shapes<'a> {
     }
 }
 
+/// Whether `all` can put these into one shape.
+fn can_be_one(shapes: &[Path]) -> bool {
+    if shapes.iter().any(|shape| shape.rule != FillRule::NonZero) {
+        return false;
+    }
+    if shapes.iter().all(|shape| turns_one_way(&shape.outline)) {
+        return true;
+    }
+    // Then they must not overlap. Few have more shapes than that.
+    let bounds: Vec<_> = shapes.iter().map(|s| s.outline.bounding_box()).collect();
+    let overlaps = |(index, a): (usize, &kurbo::Rect)| {
+        bounds[index + 1..]
+            .iter()
+            .any(|b| a.intersect(*b).area() > 0.0)
+    };
+    bounds.len() <= 100 && !bounds.iter().enumerate().any(overlaps)
+}
+
+/// Whether an outline goes around everything inside of it in the same direction.
+fn turns_one_way(outline: &BezPath) -> bool {
+    let mut points: Vec<Point> = Vec::new();
+    for element in outline {
+        match element {
+            PathEl::MoveTo(to) if points.is_empty() => points.push(to),
+            PathEl::MoveTo(_) => return false,
+            PathEl::LineTo(to) => points.push(to),
+            PathEl::QuadTo(a, to) => points.extend([a, to]),
+            PathEl::CurveTo(a, b, to) => points.extend([a, b, to]),
+            PathEl::ClosePath => {}
+        }
+    }
+    let count = points.len();
+    let sides = (0..count).map(|n| points[(n + 1) % count] - points[n]);
+    let sides: Vec<_> = sides.filter(|side| side.hypot2() > 0.0).collect();
+    let count = sides.len();
+    let turns = (0..count).map(|n| sides[n].cross(sides[(n + 1) % count]));
+    let (mut left, mut right) = (false, false);
+    for turn in turns {
+        left |= turn < 0.0;
+        right |= turn > 0.0;
+    }
+    !(left && right)
+}
+
 /// One shape with everything that is inside of one of these.
 ///
 /// All of them go around in the same direction. Otherwise, places inside of two of them would
@@ -122,11 +216,6 @@ fn all(shapes: &[Path]) -> Path {
         outline: Arc::new(outline),
         rule: FillRule::NonZero,
     }
-}
-
-fn has_holes(shape: &Path) -> bool {
-    let starts = shape.outline.iter();
-    starts.filter(|e| matches!(e, PathEl::MoveTo(_))).count() > 1
 }
 
 /// Whether this is a rectangle with horizontal and vertical sides.

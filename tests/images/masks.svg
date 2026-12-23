@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 60">
+  <!-- What masks and clip paths let through. Each drawing is 30x30. -->
+  <defs>
+    <clipPath id="disc"><circle cx="15" cy="15" r="9"/></clipPath>
+    <linearGradient id="fade" x2="1"><stop stop-color="#fff"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+    <filter id="soft"><feGaussianBlur stdDeviation="2"/></filter>
+    <mask id="clipped"><rect width="30" height="30" fill="#fff"/><g clip-path="url(#disc)"><rect x="8" y="8" width="14" height="14"/></g></mask>
+    <mask id="gray"><rect width="30" height="30" fill="#bbb"/><circle cx="15" cy="15" r="8" fill="#444" fill-opacity=".6"/></mask>
+    <mask id="hole"><rect width="30" height="30" fill="#fff"/><circle cx="15" cy="15" r="7" filter="url(#soft)"/></mask>
+    <mask id="gradient"><rect width="30" height="30" fill="url(#fade)"/></mask>
+    <mask id="group"><rect width="30" height="30" fill="#fff"/><g opacity=".5"><rect x="5" y="5" width="12" height="20"/><rect x="11" y="11" width="14" height="8"/></g></mask>
+    <mask id="linear" color-interpolation="linearRGB"><rect width="30" height="30" fill="#888"/></mask>
+    <clipPath id="star"><path clip-rule="evenodd" d="M15 1L22 21L4 8H26L8 21Z"/><path d="M2 22H28V28H2Z"/></clipPath>
+    <clipPath id="both" clip-path="url(#disc)"><path d="M2 2H14V28H2ZM16 2H28V28H16Z"/></clipPath>
+  </defs>
+  <g fill="#1d4ed8">
+    <path d="M1 1H29V29H1Z" mask="url(#clipped)"/>
+    <path d="M1 1H29V29H1Z" mask="url(#gray)" transform="translate(30)"/>
+    <path d="M1 1H29V29H1Z" mask="url(#hole)" transform="translate(60)"/>
+    <path d="M1 1H29V29H1Z" mask="url(#gradient)" transform="translate(90)"/>
+    <path d="M1 1H29V29H1Z" mask="url(#group)" transform="translate(0 30)"/>
+    <path d="M1 1H29V29H1Z" mask="url(#linear)" transform="translate(30 30)"/>
+    <path d="M1 1H29V29H1Z" clip-path="url(#star)" transform="translate(60 30)"/>
+    <path d="M1 1H29V29H1Z" clip-path="url(#both)" transform="translate(90 30)"/>
+  </g>
+</svg>

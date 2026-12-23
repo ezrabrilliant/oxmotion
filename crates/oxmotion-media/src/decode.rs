@@ -59,8 +59,11 @@ pub(crate) fn decode(path: &str, file: &[u8]) -> Result<Image, PictureError> {
     Ok(Image::new(path, width, height, image.into_raw()))
 }
 
+/// The name of a file that `format` can't recognize.
+pub(crate) const UNKNOWN: &str = "of an unknown kind";
+
 /// The format of a file, by its first bytes. Its name doesn't matter, as in browsers.
-fn format(path: &str, file: &[u8]) -> Result<ImageFormat, PictureError> {
+pub(crate) fn format(path: &str, file: &[u8]) -> Result<ImageFormat, PictureError> {
     let format = image::guess_format(file).ok();
     let name = match format {
         Some(format @ (ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::WebP)) => {
@@ -78,17 +81,12 @@ fn format(path: &str, file: &[u8]) -> Result<ImageFormat, PictureError> {
             });
         }
         _ if file.is_empty() => "empty",
-        _ => "of an unknown kind",
+        _ => UNKNOWN,
     };
     Err(PictureError::Format {
         path: path.to_string(),
         name,
     })
-}
-
-/// Whether the file is one of the kinds that can be decoded.
-pub(crate) fn is_image(file: &[u8]) -> bool {
-    format("", file).is_ok()
 }
 
 /// Photos of iPhones are.
@@ -97,7 +95,7 @@ fn is_heic(file: &[u8]) -> bool {
     file.get(4..8) == Some(b"ftyp") && brands.contains(&file.get(8..12).unwrap_or_default())
 }
 
-fn is_svg(file: &[u8]) -> bool {
+pub(crate) fn is_svg(file: &[u8]) -> bool {
     let start = String::from_utf8_lossy(&file[..file.len().min(4096)]);
     let start = start.trim_start_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
     start.starts_with('<') && start.contains("<svg")

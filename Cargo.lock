@@ -3770,6 +3770,8 @@ dependencies = [
  "moxcms",
  "oxmotion-core",
  "oxmotion-ffmpeg",
+ "simplecss",
+ "svgtypes",
  "tempfile",
  "thiserror 2.0.21",
  "usvg",

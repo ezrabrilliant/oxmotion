@@ -5,12 +5,17 @@ use oxmotion_core::{Color, Gradient, GradientKind, GradientStop, Mixing, Paint, 
 
 use super::reader::transform;
 
-/// A gradient, or `None` if its transform makes it infinitely thin.
+/// A gradient, or `None` if there is nothing to see of it.
 pub(super) fn gradient(paint: &usvg::Paint) -> Option<Paint> {
     let (kind, base): (_, &usvg::BaseGradient) = match paint {
         usvg::Paint::LinearGradient(linear) => {
             let from = Position::new(linear.x1().into(), linear.y1().into());
             let to = Position::new(linear.x2().into(), linear.y2().into());
+            if from == to {
+                // As in browsers, everything is after its end.
+                let last = linear.stops().last()?;
+                return Some(Paint::Solid(color(last)));
+            }
             let place = Affine::new(transform(linear.transform()).0);
             (distorted(from, to, place)?, linear)
         }
@@ -25,15 +30,9 @@ pub(super) fn gradient(paint: &usvg::Paint) -> Option<Paint> {
         }
         _ => return None,
     };
-    let stops = base.stops().iter().map(|stop| {
-        let c = stop.color();
-        GradientStop {
-            offset: stop.offset().get(),
-            color: faded(
-                Color::rgba(c.red, c.green, c.blue, 255),
-                stop.opacity().get(),
-            ),
-        }
+    let stops = base.stops().iter().map(|stop| GradientStop {
+        offset: stop.offset().get(),
+        color: color(stop),
     });
     Some(Paint::Gradient(Gradient {
         kind,
@@ -45,6 +44,12 @@ pub(super) fn gradient(paint: &usvg::Paint) -> Option<Paint> {
         },
         mixing: Mixing::Separate,
     }))
+}
+
+fn color(stop: &usvg::Stop) -> Color {
+    let c = stop.color();
+    let opaque = Color::rgba(c.red, c.green, c.blue, 255);
+    faded(opaque, stop.opacity().get())
 }
 
 /// The linear gradient that looks like the one between these points with a transform.

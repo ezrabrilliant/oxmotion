@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 60">
+  <!-- Blurs and shadows as different programs write them. Each drawing is 30x30. -->
+  <defs>
+    <filter id="figma" x="0" y="0" width="30" height="30" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feFlood flood-opacity="0" result="BackgroundImageFix"/>
+      <feColorMatrix in="SourceAlpha" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 127 0" result="hardAlpha"/>
+      <feOffset dy="2"/><feGaussianBlur stdDeviation="1.5"/><feComposite in2="hardAlpha" operator="out"/>
+      <feColorMatrix values="0 0 0 0 0.8 0 0 0 0 0.1 0 0 0 0 0.1 0 0 0 0.6 0"/>
+      <feBlend in2="BackgroundImageFix" result="shadow"/>
+      <feBlend in="SourceGraphic" in2="shadow" result="shape"/>
+    </filter>
+    <filter id="classic" x="-50%" y="-50%" width="200%" height="200%" color-interpolation-filters="sRGB">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5"/><feOffset dx="2" dy="2" result="shadow"/>
+      <feComponentTransfer><feFuncA type="linear" slope=".5"/></feComponentTransfer>
+      <feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <filter id="turned" x="-50%" y="-50%" width="200%" height="200%"><feDropShadow dx="5" dy="0" stdDeviation="0" flood-color="#0f172a"/></filter>
+    <filter id="cut" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="2"/></filter>
+    <filter id="behind" x="-20%" y="-20%" width="140%" height="140%" color-interpolation-filters="sRGB">
+      <feFlood flood-color="#fde68a"/><feBlend in="SourceGraphic"/>
+    </filter>
+  </defs>
+  <circle cx="15" cy="13" r="9" fill="#38bdf8" fill-opacity=".5" filter="url(#figma)"/>
+  <rect x="38" y="6" width="14" height="14" fill="#38bdf8" filter="url(#classic)"/>
+  <g transform="rotate(90 75 15)"><rect x="66" y="8" width="13" height="13" fill="#38bdf8" filter="url(#turned)"/></g>
+  <path d="M97 7H113V23H97Z" fill="#38bdf8" style="filter:drop-shadow(3px 2px 1px rgb(220 38 38 / 60%)) drop-shadow(-2px -2px 0 #0f172a)"/>
+  <g filter="url(#cut)"><path d="M5 35H15V55H5Z" fill="#dc2626"/><path d="M15 35H25V55H15Z" fill="#1d4ed8"/></g>
+  <circle cx="45" cy="45" r="8" fill="#1d4ed8" filter="url(#behind)"/>
+  <circle cx="75" cy="45" r="8" fill="#1d4ed8" filter="url(#missing)"/>
+  <rect x="96" y="36" width="18" height="18" fill="#1d4ed8" style="filter:blur(1.5px)" opacity=".7"/>
+</svg>
