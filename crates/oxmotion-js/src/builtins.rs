@@ -49,6 +49,11 @@ pub(crate) fn is_builtin(module_id: &str) -> bool {
     source(module_id).is_some()
 }
 
+/// Every built-in module and its TypeScript source.
+pub(crate) fn sources() -> impl Iterator<Item = (&'static str, &'static str)> {
+    BUILTINS.iter().copied()
+}
+
 /// The TypeScript source of a built-in module.
 pub(crate) fn source(module_id: &str) -> Option<&'static str> {
     BUILTINS

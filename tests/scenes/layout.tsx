@@ -1,10 +1,10 @@
-import { Box, Fill } from "oxmotion";
+import { Box, Fill, type BoxStyle, type Node } from "oxmotion";
 import { scene } from "./setup";
 
-const Item = ({ style = {} }: { style?: Record<string, string | number> }) => (
+const Item = ({ style = {} }: { style?: BoxStyle }) => (
   <Box style={{ minWidth: 14, minHeight: 14, background: "#4338ca", ...style }} />
 );
-const Panel = ({ style, children }: { style: Record<string, string | number>; children?: unknown }) => (
+const Panel = ({ style, children }: { style: BoxStyle; children?: Node }) => (
   <Box style={{ width: 92, height: 74, padding: 6, background: "#e0e7ff", gap: 4, ...style }}>{children}</Box>
 );
 

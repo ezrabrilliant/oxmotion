@@ -84,17 +84,24 @@ function settleFrames(fps: number, c: SpringConfig, threshold: number, option: s
 }
 
 export type SpringOptions = {
+  /** Usually `useCurrentFrame()`. */
   frame: number;
+  /** Usually from `useVideoConfig()`. */
   fps: number;
   config?: Partial<SpringConfig>;
+  /** The value at the start [default: 0]. */
   from?: number;
+  /** The value at rest [default: 1]. */
   to?: number;
   reverse?: boolean;
+  /** Frames to wait before the spring starts. */
   delay?: number;
+  /** Stretches the spring so that it comes to rest after this many frames. */
   durationInFrames?: number;
   durationRestThreshold?: number;
 };
 
+/** A number that moves from `from` to `to` like a spring, 0 to 1 by default. */
 export function spring({
   frame,
   fps,

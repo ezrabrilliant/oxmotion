@@ -18,7 +18,7 @@ oxmotion-raster = { path = "crates/oxmotion-raster" }
 oxmotion-render = { path = "crates/oxmotion-render" }
 oxmotion-scene = { path = "crates/oxmotion-scene" }
 # oxc and rquickjs change their APIs between minor versions, so they are pinned exactly.
-oxc = { version = "=0.162.0", features = ["transformer", "semantic", "codegen"] }
+oxc = { version = "=0.162.0", features = ["transformer", "semantic", "codegen", "isolated_declarations"] }
 oxc_sourcemap = "11"
 rquickjs = { version = "=0.15.0", default-features = false, features = ["std", "loader"] }
 # Measures the thread's remaining stack; its unsafe code stays in the dependency.

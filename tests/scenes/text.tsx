@@ -1,7 +1,7 @@
-import { Box, Fill, Span, Text } from "oxmotion";
+import { Box, Fill, Span, Text, type Node, type TextStyle } from "oxmotion";
 import { scene } from "./setup";
 
-const P = ({ style = {}, children }: { style?: Record<string, string | number>; children?: unknown }) => (
+const P = ({ style = {}, children }: { style?: TextStyle; children?: Node }) => (
   <Text style={{ fontFamily: "Quicksand", fontSize: 11, flexShrink: 0, color: "#1e1b4b", background: "#e0e7ff", ...style }}>{children}</Text>
 );
 

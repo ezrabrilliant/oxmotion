@@ -93,7 +93,7 @@ function parseWeight(weight: unknown): number {
   return value;
 }
 
-/** Called once by registry.ts, after every module has loaded. */
+/** @internal Called once by registry.ts, after every module has loaded. */
 export function takeFonts(): RegisteredFont[] {
   open = false;
   return fonts;

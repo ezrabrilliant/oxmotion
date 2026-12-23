@@ -1,3 +1,4 @@
+/** Turns progress from 0 to 1 into another curve. */
 export type EasingFn = (t: number) => number;
 
 const clamp01 = (t: number) => (t < 0 ? 0 : t > 1 ? 1 : t);
@@ -54,7 +55,30 @@ function bezier(x1: number, y1: number, x2: number, y2: number): EasingFn {
 
 // Curve formulas follow React Native's Easing module (MIT). `circle` and `bounce`
 // clamp their input to [0, 1]; the other curves extrapolate.
-export const Easing = {
+export const Easing: {
+  linear: EasingFn;
+  ease: EasingFn;
+  quad: EasingFn;
+  cubic: EasingFn;
+  /** `t` to the power of `n`. */
+  poly: (n: number) => EasingFn;
+  sin: EasingFn;
+  circle: EasingFn;
+  exp: EasingFn;
+  /** Swings around the start like a rubber band; 1 by default. */
+  elastic: (bounciness?: number) => EasingFn;
+  /** Goes back a little before it moves on; 1.70158 by default. */
+  back: (s?: number) => EasingFn;
+  bounce: EasingFn;
+  /** A curve like CSS `cubic-bezier()`. */
+  bezier: (x1: number, y1: number, x2: number, y2: number) => EasingFn;
+  /** Runs a curve forwards. */
+  in: (easing: EasingFn) => EasingFn;
+  /** Runs a curve backwards. */
+  out: (easing: EasingFn) => EasingFn;
+  /** Runs a curve forwards for the first half and backwards for the second. */
+  inOut: (easing: EasingFn) => EasingFn;
+} = {
   linear: (t: number) => t,
   ease: bezier(0.42, 0, 1, 1),
   quad: (t: number) => t * t,

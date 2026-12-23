@@ -13,7 +13,7 @@ function generator(seed: number): () => number {
   };
 }
 
-/** Seeds Math.random for `frame`. `onFirstUse` runs the first time this frame calls it. */
+/** @internal Seeds Math.random for `frame`. `onFirstUse` runs the first time this frame calls it. */
 export function installRandom(frame: number, onFirstUse: () => void): void {
   const next = generator(frame);
   let used = false;

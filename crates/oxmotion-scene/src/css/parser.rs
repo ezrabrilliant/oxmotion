@@ -6,13 +6,20 @@ use oxmotion_core::Color;
 #[error("{message}")]
 pub(crate) struct ValueError {
     message: String,
+    /// Every word that was possible at that place, if nothing but one of them was.
+    keywords: Vec<String>,
 }
 
 impl ValueError {
     pub(crate) fn new(message: impl Into<String>) -> Self {
         ValueError {
             message: message.into(),
+            keywords: Vec::new(),
         }
+    }
+
+    pub(crate) fn keywords(&self) -> &[String] {
+        &self.keywords
     }
 }
 
@@ -161,7 +168,10 @@ impl<'a> Parser<'a> {
             }
         }
         let names: Vec<&str> = keywords.iter().map(|(name, _)| *name).collect();
-        Err(self.expected(&one_of(&names)))
+        Err(ValueError {
+            keywords: names.iter().map(|name| (*name).to_string()).collect(),
+            ..self.expected(&one_of(&names))
+        })
     }
 
     /// Consumes a function's name and `(`. Returns the name as written; CSS ignores its

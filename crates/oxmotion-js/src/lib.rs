@@ -3,6 +3,7 @@
 
 mod builtins;
 mod console;
+mod declarations;
 mod engine;
 mod error;
 mod loader;
@@ -11,6 +12,7 @@ mod stack;
 mod transform;
 
 pub use console::Console;
+pub use declarations::type_declarations;
 pub use engine::{JsEngine, LoadOptions, QuickJsEngine};
 pub use error::{JsError, StackFrame};
 pub use transform::{Transformed, transform};

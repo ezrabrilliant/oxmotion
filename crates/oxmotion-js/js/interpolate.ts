@@ -1,9 +1,13 @@
 import type { EasingFn } from "./easing.ts";
 
+/** What `interpolate` does outside of the input range. */
 export type ExtrapolateType = "extend" | "clamp" | "identity";
 export type InterpolateOptions = {
+  /** Applied between two values of the input range. */
   easing?: EasingFn;
+  /** Below the input range: goes on ("extend", the default), stops ("clamp") or returns the input ("identity"). */
   extrapolateLeft?: ExtrapolateType;
+  /** Above the input range. */
   extrapolateRight?: ExtrapolateType;
 };
 
@@ -18,6 +22,10 @@ function checkRange(name: string, range: readonly number[]): void {
   }
 }
 
+/**
+ * Maps `input` from one range of numbers to another:
+ * `interpolate(frame, [0, 20], [0, 1])` goes from 0 to 1 in the first 20 frames.
+ */
 export function interpolate(
   input: number,
   inputRange: readonly number[],

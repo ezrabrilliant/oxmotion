@@ -12,6 +12,7 @@ import {
   unknownProps,
   warning,
   type Location,
+  type Node,
   type OxElement,
   type Source,
   type Warning,
@@ -19,7 +20,7 @@ import {
 import { Composition, getComposition, type Registered } from "./registry.ts";
 import { installRandom } from "./random.ts";
 
-type Node = {
+type FlatNode = {
   kind: string;
   parent: number | null;
   style?: Record<string, string | number>;
@@ -31,7 +32,7 @@ type ParentKind = "root" | "Fill" | "Box" | "Text" | "Span";
 type FrameState = {
   frames: number[];
   composition: Registered;
-  nodes: Node[];
+  nodes: FlatNode[];
   warnings: Warning[];
   path: string[];
 };
@@ -59,18 +60,22 @@ export function useCurrentFrame(): number {
   return s.frames[s.frames.length - 1];
 }
 
+export type VideoConfig = { id: string; width: number; height: number; fps: number; durationInFrames: number };
+
 /** The composition's settings. */
-export function useVideoConfig() {
+export function useVideoConfig(): VideoConfig {
   const { id, width, height, fps, durationInFrames } = state("useVideoConfig()").composition;
   return { id, width, height, fps, durationInFrames };
 }
 
 export type SequenceProps = {
+  /** The first frame that shows the children [default: 0]. */
   from?: number;
+  /** How many frames show the children [default: all that follow]. */
   durationInFrames?: number;
   /** A label for the sequence. oxmotion accepts it and doesn't use it yet. */
   name?: string;
-  children?: unknown;
+  children?: Node;
 };
 const SEQUENCE_PROPS = ["from", "durationInFrames", "name", "children"];
 const NATIVE_PROPS = ["style", "children"];
@@ -83,7 +88,7 @@ export function Sequence(_props: SequenceProps): null {
   throw new Error("<Sequence> must be used as a JSX element, not called as a function");
 }
 
-/** Called by Rust for every frame. Returns { nodes, warnings } as JSON. */
+/** @internal Called by Rust for every frame. Returns { nodes, warnings } as JSON. */
 export function renderFrame(compositionIndex: number, frame: number): string {
   const composition = getComposition(compositionIndex);
   const s: FrameState = { frames: [frame], composition, nodes: [], warnings: [], path: [] };
@@ -109,6 +114,7 @@ export function renderFrame(compositionIndex: number, frame: number): string {
  * Called by Rust after renderFrame threw `error`. Returns, as JSON, the component path
  * and the location of the innermost component the error passed through, or an empty
  * path when it passed through none.
+ * @internal
  */
 export function failureSite(error: unknown): string {
   const site = failure !== null && Object.is(failure.error, error) ? failure : null;
@@ -216,7 +222,7 @@ function emitNative(element: OxElement, parent: number | null, parentKind: Paren
     throw new Error(`<Span> must be inside <Text>${at(source)}`);
   }
   const index = s.nodes.length;
-  const node: Node = { kind, parent };
+  const node: FlatNode = { kind, parent };
   const style = normalizeStyle(props.style, kind, source);
   if (Object.keys(style).length > 0) node.style = style;
   if (source) node.source = location(source);

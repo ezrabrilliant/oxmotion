@@ -12,7 +12,7 @@ const MAX_VALUES = 1000;
 /** The most characters of a message. */
 const MAX_TEXT = 10_000;
 
-/** Called by Rust before any project module runs. */
+/** @internal Called by Rust before any project module runs. */
 export function installConsole(print: (level: string, text: string, stack: string) => void): void {
   const method = (level: string) => {
     return (...values: unknown[]): void => {

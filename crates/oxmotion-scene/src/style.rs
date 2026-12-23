@@ -1,5 +1,6 @@
 //! The typed style of one element, resolved from the raw values JS produced.
 
+mod declarations;
 mod properties;
 
 use std::collections::HashMap;
@@ -14,6 +15,7 @@ use crate::css::{
     Background, BoxShadow, Length, MAX_NUMBER, Parser, Position, TransformList, ValueError, parse,
 };
 use crate::fonts::DEFAULT_FAMILY;
+pub use declarations::style_declarations;
 use properties::{AppliesTo, PROPERTIES};
 
 /// Everything layout and painting need to know about one element.

@@ -7,22 +7,36 @@ import {
   unknownProps,
   wellFormedJson,
   type Component,
+  type Node,
   type OxElement,
   type Source,
   type Warning,
 } from "./element.ts";
 import { takeFonts } from "./fonts.ts";
 
-export type CompositionProps = {
+export type CompositionProps<Props extends object = {}> = {
+  /** The video's name in commands, such as `oxmotion render <id>`: letters, digits, "-" and "_". */
   id: string;
-  component: Component;
+  /** The component that draws the video. */
+  component: (props: Props) => Node;
+  /** In pixels. */
   width: number;
+  /** In pixels. */
   height: number;
+  /** Frames per second. */
   fps: number;
   durationInFrames: number;
-  defaultProps?: Record<string, unknown>;
-};
+} & ({} extends Props
+  ? {
+      /** The props of `component`. `--props` on the command line overrides them. */
+      defaultProps?: NoInfer<Props>;
+    }
+  : {
+      /** The props of `component`. `--props` on the command line overrides them. */
+      defaultProps: NoInfer<Props>;
+    });
 
+/** @internal */
 export type Registered = {
   id: string;
   component: Component;
@@ -40,7 +54,7 @@ export type Registered = {
 };
 
 /** Registers a video in the entry file. It is read by the runtime, never rendered. */
-export function Composition(_props: CompositionProps): null {
+export function Composition<Props extends object = {}>(_props: CompositionProps<Props>): null {
   throw new Error("<Composition> can only be used in the default export of the entry file");
 }
 
@@ -54,6 +68,7 @@ let entryFile = "the entry file";
 /** Problems found while registering that don't stop the load. */
 let warnings: Warning[] = [];
 
+/** @internal */
 export function getComposition(index: number): Registered {
   const composition = registered[index];
   if (!composition) throw new Error(`internal: no composition at index ${index}`);
@@ -63,6 +78,7 @@ export function getComposition(index: number): Registered {
 /**
  * Called by Rust once per load. Returns `{ compositions, fonts, warnings }` as JSON.
  * `inputPropsJson` arrives as `undefined` when Rust passes `None`.
+ * @internal
  */
 export function registerCompositions(root: unknown, inputPropsJson: string | undefined, entry: string): string {
   registered.length = 0;
