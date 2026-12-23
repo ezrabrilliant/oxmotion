@@ -366,6 +366,18 @@ impl Bench {
         )
     }
 
+    /// The commit that is measured, with `-dirty` if a file was changed since. Earlier results
+    /// don't count.
+    fn commit(&self) -> Result<String> {
+        let git = |arguments: &[&str]| {
+            output(Command::new("git").args(arguments).current_dir(&self.root))
+        };
+        let commit = git(&["rev-parse", "--short", "HEAD"])?;
+        let changes = git(&["status", "--porcelain", "--", ".", ":!bench/results"])?;
+        let dirty = if changes.is_empty() { "" } else { "-dirty" };
+        Ok(format!("{}{dirty}", commit.trim()))
+    }
+
     fn versions(&self) -> Result<Value> {
         let first_line = |text: String| text.lines().next().unwrap_or_default().to_string();
         // Its own copy, which is not the one on the PATH.
@@ -381,9 +393,7 @@ impl Bench {
             .and_then(|mut folders| folders.next()?.ok())
             .map(|folder| folder.file_name().to_string_lossy().into_owned());
         Ok(json!({
-            "oxmotion": first_line(output(
-                Command::new("git").args(["describe", "--always", "--dirty"]).current_dir(&self.root),
-            )?),
+            "oxmotion": self.commit()?,
             "ffmpeg": first_line(output(Command::new("ffmpeg").arg("-version"))?),
             "remotion": installed(&self.root.join("bench/remotion"))?,
             "remotion_ffmpeg": ffmpeg,
