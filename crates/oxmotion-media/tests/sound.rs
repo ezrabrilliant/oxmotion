@@ -251,7 +251,12 @@ fn make_video(folder: &Path, name: &str, seconds: u32) {
     let color = format!("color=red:s=64x64:r=30:d={seconds}");
     let beep = beep("stereo");
     let inputs = ["-f", "lavfi", "-i", &color, "-f", "lavfi", "-i", &beep];
-    make(folder, name, &inputs);
+    // Some versions of FFmpeg make AAC a bit longer than it was.
+    let sound: &[&str] = match name.ends_with(".mov") {
+        true => &["-c:a", "pcm_s16le"],
+        false => &[],
+    };
+    make(folder, name, &[&inputs, sound].concat());
 }
 
 #[test]
@@ -259,7 +264,7 @@ fn make_video(folder: &Path, name: &str, seconds: u32) {
 fn the_loop_of_a_video_is_as_long_as_its_pictures() {
     let dir = tempfile::tempdir().unwrap();
     make_video(dir.path(), "short.mp4", 2);
-    make_video(dir.path(), "long.mp4", 4);
+    make_video(dir.path(), "long.mov", 4);
     let sounds = Sounds::default();
     let looped = |src: &str, start: f64, end: Option<f64>| {
         let video = Sound {
@@ -273,16 +278,16 @@ fn the_loop_of_a_video_is_as_long_as_its_pictures() {
     };
     let all = looped("short.mp4", 0.0, None);
     assert_beeps(&all, &[1000.0, 3000.0, 5000.0, 7000.0], 1.0, "short");
-    let all = looped("long.mp4", 0.0, None);
+    let all = looped("long.mov", 0.0, None);
     assert_beeps(&all, &[1000.0, 5000.0], 1.0, "long");
-    let part = looped("long.mp4", 0.5, Some(3.5));
+    let part = looped("long.mov", 0.5, Some(3.5));
     assert_beeps(&part, &[500.0, 3500.0, 6500.0], 1.0, "a part");
-    let part = looped("long.mp4", 0.5, Some(9.0));
+    let part = looped("long.mov", 0.5, Some(9.0));
     assert_beeps(&part, &[500.0, 4000.0, 7500.0], 1.0, "to the end");
     // The sound alone has its own length.
     let sound = Sound {
         is_loop: true,
-        ..sound("long.mp4")
+        ..sound("long.mov")
     };
     let samples = play(dir.path(), &sounds, &sound, 9).unwrap();
     assert_beeps(&samples, &[1000.0, 4000.0, 7000.0], 1.0, "a sound");

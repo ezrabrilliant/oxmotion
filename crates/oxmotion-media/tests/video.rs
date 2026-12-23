@@ -81,16 +81,8 @@ fn each_time_has_its_picture_in_every_format() {
             30,
             &["-c:v", "libx265", "-x265-params", "log-level=error"],
         ),
-        (
-            "av1.mp4",
-            24,
-            &[
-                "-c:v",
-                "libsvtav1",
-                "-svtav1-params",
-                "enable-stat-report=0",
-            ],
-        ),
+        // Not every FFmpeg has the faster libsvtav1.
+        ("av1.mp4", 24, &["-c:v", "libaom-av1", "-cpu-used", "8"]),
         ("a.mkv", 24, &["-g", "10"]),
         ("a.webm", 60, &["-c:v", "libvpx-vp9", "-g", "50"]),
         ("vp8.webm", 30, &["-c:v", "libvpx"]),
