@@ -142,6 +142,13 @@ fn the_gpu_draws_every_frame_once_and_in_order() {
     assert_eq!(output.code, 0);
     let video = dir.path().join("out/Barcode.mp4");
     assert_eq!(barcodes(&video), (0..90).collect::<Vec<usize>>());
+
+    // The processor can draw this one and GPUs can't, so the GPU is really used.
+    let dir = write_project(&BARCODE.replace("width={320}", "width={50000}"));
+    let output = oxmotion(dir.path(), &["render", "Barcode", "--gpu"]);
+    let expected = "a frame of 50000x48 pixels is too large for ";
+    assert!(output.stderr.contains(expected), "{}", output.stderr);
+    assert_eq!(output.code, 2);
 }
 
 #[test]

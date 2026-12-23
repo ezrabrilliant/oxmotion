@@ -60,6 +60,8 @@ jobs:
   # The same drawing on the GPU, with drivers that draw on the processor: lavapipe on Linux
   # and WARP on Windows. They are slow, but run the code for GPUs.
   gpu-soft:
+    # Waiting for a GPU has no limit of its own.
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:

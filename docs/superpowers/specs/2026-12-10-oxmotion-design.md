@@ -57,7 +57,7 @@ and encodes it with FFmpeg. There is no browser, no Chrome and no Node.js.
                ┌──────────────┴──────────────┐
                ▼                             ▼
         vello_gpu (wgpu)               vello_cpu (SIMD)
-        preview, --gpu export          default export, still, CI
+        preview, --gpu, GPU tests      default for render and still
                └──────────────┬──────────────┘
                               ▼
                preview window   or   FFmpeg (raw RGBA on stdin) → MP4
@@ -371,20 +371,27 @@ FFmpeg                                       frame 0   frame 1 …
 - The export is the same as in 7.1. Only the rasterizer of each worker is another one, so
   the window, the frame order, cancelling and the `.part` file work the same.
 - **All workers share one GPU** (one wgpu device and queue). Each has its own vello renderer,
-  texture and copy buffer, because vello's glyph resources belong to one renderer. While one
-  worker waits for its frame, the others keep the GPU busy.
-- **`--concurrency`** is by default the same as in 7.1, but at most 6. On a Ryzen 7 8700F
-  with an RTX 4070 SUPER, 150 heavy frames took 2.6 s with 6 workers and 3.3 s with 15.
+  texture and copy buffer, which is simpler than handing scenes to a few renderers. While one
+  worker waits for its frame, the others keep the GPU busy. The price is GPU memory: every
+  renderer has its own bitmaps for blurs, and vello_gpu 0.5 never makes them smaller again.
+- **`--concurrency`** is by default the same as in 7.1, but at most 6 for frames up to
+  1920x1080, 4 for 2560x1440 and 2 for 3840x2160. On a Ryzen 7 8700F with an RTX 4070 SUPER,
+  150 heavy frames in 1080p took 2.6 s with 6 workers and 3.3 s with 15. In 4K, 2 workers
+  were as fast as 6. Zoomed blurs took 2.5 GB with 6 workers in 1080p, and in 4K up to 1.9 GB
+  with 2 and 6.8 GB with 6.
 - **Readback padding:** wgpu copies rows in multiples of 256 bytes. A 1080-wide frame is
   4320 bytes per row, so each row is padded to 4352 bytes and the padding is removed on the
   CPU. A 1920-wide frame (7680 bytes) needs no padding, so tests must cover widths that do.
 - **Frame size:** each side can be up to the GPU's texture limit minus 408 pixels, which
   leaves room for blurs. That is 15976 with DirectX 12, and 32360 with Vulkan on an RTX 4070.
-- **Choosing the GPU:** wgpu picks the fastest one. The command prints its name.
+- **Choosing the GPU:** wgpu prefers a graphics card to the GPU inside the processor. Of
+  several cards it takes the first. The command prints its name.
   `WGPU_BACKEND` can name another interface. With `OXMOTION_GPU=software`, a driver that
   draws on the processor is used, for tests.
-- **A GPU that fails** during the render (its driver restarts, or its memory is full) ends the
-  render with exit code 2. vello_gpu 0.5 panics when that happens, which is caught.
+- **A GPU that fails** during the render (its driver restarts, its memory is full, or a frame
+  takes longer than a minute) ends the render with exit code 2. vello_gpu 0.5 can panic when
+  that happens. The panic is caught, but every worker's message is still printed before the
+  error.
 
 ### 7.3 Output and cancellation
 
@@ -399,6 +406,9 @@ FFmpeg                                       frame 0   frame 1 …
 - On any error, on Ctrl+C, and on Unix on SIGTERM, oxmotion stops the workers and FFmpeg,
   deletes the `.part` file and exits with a non-zero code, also while FFmpeg is finishing
   the video. Each worker finishes its current frame first.
+- On Windows, FFmpeg and everything it starts belong to a job. So all of it stops, also when
+  `ffmpeg.exe` is only a small program that starts the real one (Chocolatey installs it that
+  way), and when oxmotion itself is killed.
 - SIGHUP isn't caught: `nohup` keeps a render going, and closing the terminal ends it, which
   can leave the `.part` file behind.
 
@@ -558,7 +568,7 @@ oxmotion preview [entry]                   open the preview (default entry: src/
 oxmotion render <composition> [options]    export a video
     -o, --output <file>       default: out/<composition>.mp4
     --gpu                     draw on the GPU (error if no usable GPU)
-    --concurrency <n>         number of workers (default: cores − 1, with --gpu at most 6)
+    --concurrency <n>         number of workers (default: cores − 1, with --gpu 6 or fewer)
     --props <json|file>       override defaultProps
     --frames <a-b>            render frames a to b, inclusive
     --crf <n>                 H.264 quality (default 18)
@@ -666,7 +676,10 @@ pixel blob.
 - **GPU:** the same scenes are rendered with vello_gpu and compared with what vello_cpu
   draws. A channel may differ by up to 4/255, and by more than 2/255 on at most 0.5% of the
   pixels: blurs and shadows do. The unit tests of `oxmotion-raster` also draw each frame on
-  both, and allow 4/255.
+  both, and allow 4/255. These limits hold for the test scenes. Blend modes such as
+  `color-dodge` and `hue`, and many layers above each other, enlarge a difference of one
+  step, so the CPU and the GPU can differ more there: up to 113/255 at single pixels, seen
+  with `color-dodge` above gradients.
 - The GPU parts of all tests run only if `OXMOTION_GPU` is `hardware` or `software`. A plain
   `cargo test` needs no GPU.
 
@@ -839,7 +852,8 @@ Each milestone gets its own implementation plan. The first plan covers milestone
 | Crate / tool | Version | Note |
 |---|---|---|
 | `vello_cpu` | 0.5.0 | `multithreading` feature is optional (rayon) |
-| `vello_gpu` | 0.5.0 | depends on wgpu ^30; `webgl` is an optional feature, left off; its glyph resources belong to one renderer |
+| `vello_gpu` | 0.5.0 | depends on wgpu ^30; `webgl` is an optional feature, left off; its cache for glyphs belongs to one renderer, and oxmotion doesn't use it |
+| `vello_common`, `glifo` | 0.5.0, 0.6.0 | what both vello backends build on; the versions follow theirs |
 | `wgpu` | 30.x | 31.0.1 exists, but vello_gpu 0.5 and egui-wgpu 0.38 both require 30 |
 | `egui`, `eframe`, `egui-wgpu` | 0.38.0 | egui-wgpu depends on wgpu ^30 |
 | `rquickjs` | 0.15.0 | `Runtime` is `Send` only with `parallel`; memory limit doesn't work with custom allocators |
@@ -854,6 +868,8 @@ Each milestone gets its own implementation plan. The first plan covers milestone
 | `notify`, `notify-debouncer-full` | 9.0.0, 0.8.0 | file watching |
 | `cpal` | 0.18.2 | audio playback in the preview |
 | `clap` | 4.6.10 | CLI |
+| `pollster` | 0.4 | waits for wgpu's futures |
+| `process-wrap` | 11.1 | stops FFmpeg together with the programs it started, on Windows |
 | `insta` | 1.49.0 | stage snapshots |
 | FFmpeg | ≥ 6.0 required | developed against 9.0.1 |
 
@@ -864,11 +880,12 @@ preview shares one wgpu device between them.
 
 ## 18. Values calibrated in milestone 1
 
-These start with the values below. Milestone 1 measures them and updates this spec.
+Milestone 1 measures these values. The ones that aren't marked as measured are still the
+first guess.
 
-| Value | Starting point |
+| Value | Now |
 |---|---|
-| Default `--concurrency` | logical cores − 1; with `--gpu` at most 6 (measured) |
+| Default `--concurrency` | logical cores − 1; with `--gpu` at most 6, and fewer above 1920x1080 (measured) |
 | Reorder window | 2 × workers, max 512 MB |
 | GPU vs CPU snapshot tolerance | ≤ 4/255 per channel, and > 2/255 on ≤ 0.5% of pixels (measured) |
 | CPU snapshot tolerance off the reference platform | ±1 per channel |

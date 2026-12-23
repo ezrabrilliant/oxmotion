@@ -1,6 +1,6 @@
 # oxmotion
 
-**Write motion graphics in TSX. Render them natively on your GPU.**
+**Write motion graphics in TSX. Render them natively, on your CPU or GPU.**
 
 oxmotion isn't fast because your code becomes Rust.
 It's fast because there's no browser in the way.
@@ -71,7 +71,7 @@ Both commands take `--props`, so one composition makes many videos: `--props '{ 
 
 `<Text>` uses the built-in font Inter unless you name another, so it looks the same on every machine. Fonts of your own go in `public/`: `loadFont({ family: "Brand", src: staticFile("Brand.ttf") })`, then `fontFamily: "Brand"`. Installed fonts work by their name too (on Linux, they're found through fontconfig). oxmotion warns when a character comes from a font you didn't name.
 
-With `--gpu`, both commands draw on the GPU: `oxmotion render Intro --gpu`. That pays off for heavy frames with large blurs and shadows. Simple videos are as fast or faster without it, because there FFmpeg or your own code takes most of the time. Without a usable GPU, `--gpu` is an error.
+With `--gpu`, both commands draw on the GPU: `oxmotion render Intro --gpu`. That can pay off for heavy frames with many blurs and shadows. Simple videos are as fast or faster without it, because there FFmpeg or your own code takes most of the time. `--gpu` needs a graphics card or a built-in GPU, with a driver for DirectX 12 or Vulkan on Windows, for Vulkan on Linux, or for Metal on macOS. Virtual machines, containers and servers often have none; there, leave `--gpu` out.
 
 `console.log` prints to the terminal, with the frame and the line in your code: `[log] src/index.tsx:4:11: frame 12: 0.8`. To look at one frame only, use `oxmotion still Intro --frame 12`.
 

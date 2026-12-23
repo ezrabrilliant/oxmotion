@@ -2,7 +2,7 @@ use std::ops::RangeInclusive;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use oxmotion_core::LogMessage;
+use oxmotion_core::{CompositionInfo, LogMessage};
 use oxmotion_encode::{EncodeError, Ffmpeg, VideoEncoder, VideoSettings};
 
 use crate::{Project, RenderError, WarningLog};
@@ -38,9 +38,12 @@ impl Video {
     }
 }
 
-/// The most threads that render on one GPU by default. More of them wait for each other, and
-/// each takes GPU memory.
-const MAX_GPU_THREADS: usize = 6;
+/// The most threads that render on one GPU by default. More of them wait for each other.
+const MAX_GPU_THREADS: u64 = 6;
+
+/// The pixels of a frame of 1920x1080. Each thread takes GPU memory for every pixel, so if a
+/// frame has more, fewer threads render by default.
+const FULL_HD: u64 = 1920 * 1080;
 
 /// What `render_video` reports while it works.
 #[derive(Debug, Clone, PartialEq)]
@@ -60,11 +63,13 @@ pub struct Progress {
 }
 
 impl Project {
-    /// How many threads `render_video` uses by default: one for each processor core but one,
-    /// which is left to FFmpeg and the system. With a GPU, there are at most 6.
-    pub fn default_concurrency(&self) -> usize {
+    /// How many threads `render_video` uses for this composition by default: one for each
+    /// processor core but one, which is left to FFmpeg and the system. With a GPU, there are
+    /// at most 6, and fewer if frames have more pixels than 1920x1080.
+    pub fn default_concurrency(&self, composition: &CompositionInfo) -> usize {
         let cores = std::thread::available_parallelism().map_or(1, usize::from);
-        threads(cores, self.uses_gpu())
+        let size = (composition.width, composition.height);
+        threads(cores, self.uses_gpu().then_some(size))
     }
 
     /// Renders a video and encodes it as H.264. `report` is called for every message and
@@ -110,7 +115,7 @@ impl Project {
             frames,
             video
                 .concurrency
-                .unwrap_or_else(|| self.default_concurrency()),
+                .unwrap_or_else(|| self.default_concurrency(info)),
             cancelled,
             |frame| {
                 for message in frame.logs {
@@ -138,8 +143,12 @@ impl Project {
     }
 }
 
-fn threads(cores: usize, gpu: bool) -> usize {
-    let most = if gpu { MAX_GPU_THREADS } else { usize::MAX };
+/// `on_gpu` is the size of the frames if a GPU draws them.
+fn threads(cores: usize, on_gpu: Option<(u32, u32)>) -> usize {
+    let most = on_gpu.map_or(usize::MAX, |(width, height)| {
+        let pixels = u64::from(width) * u64::from(height);
+        (MAX_GPU_THREADS * FULL_HD).div_ceil(pixels.max(FULL_HD)) as usize
+    });
     (cores - 1).clamp(1, most)
 }
 
@@ -149,10 +158,28 @@ mod tests {
 
     #[test]
     fn a_gpu_gets_fewer_threads() {
-        assert_eq!([1, 2, 16].map(|cores| threads(cores, false)), [1, 1, 15]);
+        let full_hd = Some((1920, 1080));
+        assert_eq!([1, 2, 16].map(|cores| threads(cores, None)), [1, 1, 15]);
         assert_eq!(
-            [1, 2, 4, 16].map(|cores| threads(cores, true)),
+            [1, 2, 4, 16].map(|cores| threads(cores, full_hd)),
             [1, 1, 3, 6]
         );
+    }
+
+    #[test]
+    fn a_gpu_gets_fewer_threads_for_large_frames() {
+        let sizes = [
+            (1, 1),
+            (1080, 1920),
+            (2560, 1440),
+            (3840, 2160),
+            (7680, 4320),
+            (u32::MAX, u32::MAX),
+        ];
+        assert_eq!(
+            sizes.map(|size| threads(16, Some(size))),
+            [6, 6, 4, 2, 1, 1]
+        );
+        assert_eq!(threads(2, Some((3840, 2160))), 1);
     }
 }

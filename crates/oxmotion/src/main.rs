@@ -12,7 +12,7 @@ use std::io::Write;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
-use oxmotion_render::{Console, EncodeError, JsError, RasterError, RenderError};
+use oxmotion_render::{Console, EncodeError, JsError, RenderError};
 
 /// Programmatic video in TSX, rendered natively.
 #[derive(Parser)]
@@ -52,17 +52,17 @@ impl From<RenderError> for CliError {
                 | JsError::FrameOutOfRange { .. }
                 | JsError::InvalidInputProps { .. },
             )
-            // The output, FFmpeg, the GPU and the threads are on this machine, so the user
+            // The output, FFmpeg and the threads are on this machine, so the user
             // changes them and not the project.
             | RenderError::Encode(
                 EncodeError::Output { .. } | EncodeError::Replace { .. } | EncodeError::Start(_),
             )
-            | RenderError::Raster {
-                error: RasterError::Gpu { .. } | RasterError::GpuFrameSize { .. },
-                ..
-            }
             | RenderError::Threads(_) => CliError::Usage(message),
             RenderError::Cancelled => CliError::Cancelled,
+            RenderError::Raster { error, .. } => match gpu::advice(&error) {
+                Some(advice) => CliError::Usage(format!("{message}. {advice}")),
+                None => CliError::Render(message),
+            },
             _ => CliError::Render(message),
         }
     }
@@ -105,25 +105,38 @@ fn print_error(text: impl Display) {
 mod tests {
     use std::io;
 
+    use oxmotion_render::RasterError;
+
     use super::*;
 
     #[test]
     fn problems_of_the_machine_are_environment_errors() {
         let start = RenderError::Encode(EncodeError::Start(io::Error::other("no such file")));
         let threads = RenderError::Threads(io::Error::other("out of threads"));
-        let gpu = RenderError::Raster {
-            frame: 12,
-            error: RasterError::Gpu {
-                gpu: "GeForce".into(),
-                reason: "it stopped working".into(),
-            },
-        };
-        assert_eq!(
-            gpu.to_string(),
-            "frame 12: GeForce failed: it stopped working"
-        );
-        for error in [start, threads, gpu] {
-            assert!(matches!(CliError::from(error), CliError::Usage(_)));
+        let raster = |error| RenderError::Raster { frame: 12, error };
+        let lost = raster(RasterError::Gpu {
+            gpu: "GeForce".into(),
+            reason: "it stopped working".into(),
+        });
+        let memory = raster(RasterError::GpuMemory {
+            gpu: "GeForce".into(),
+        });
+        for (error, expected) in [
+            (start, "can't run ffmpeg: no such file"),
+            (threads, "can't start the render threads: out of threads"),
+            (
+                lost,
+                "frame 12: GeForce failed: it stopped working. Try again. Without --gpu, oxmotion draws on the processor",
+            ),
+            (
+                memory,
+                "frame 12: GeForce ran out of memory. Fewer frames at once need less: `oxmotion render` has --concurrency for that. Without --gpu, oxmotion draws on the processor",
+            ),
+        ] {
+            let CliError::Usage(message) = CliError::from(error) else {
+                panic!("{expected:?} is no usage error");
+            };
+            assert_eq!(message, expected);
         }
     }
 }

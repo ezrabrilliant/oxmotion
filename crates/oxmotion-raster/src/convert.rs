@@ -156,7 +156,7 @@ pub(crate) fn filter(filter: Filter, transform: Affine) -> filter_effects::Filte
             // Sharp shadows that move right or down are fine without. They don't get it,
             // because it makes the filter reach three times as far as the shadow moves, and
             // `push_filter` limits that.
-            let offset = transform.with_translation(Vec2::ZERO) * Point::new(x.into(), y.into());
+            let (x, y, offset) = whole_pixels(x, y, transform);
             if std_dev > 0.0 || offset.x < 0.0 || offset.y < 0.0 {
                 graph.add(FilterPrimitive::Offset { dx: -x, dy: -y }, None);
                 graph.add(FilterPrimitive::Offset { dx: x, dy: y }, None);
@@ -173,6 +173,25 @@ pub(crate) fn filter(filter: Filter, transform: Affine) -> filter_effects::Filte
     }
     filter_effects::Filter {
         graph: Arc::new(graph),
+    }
+}
+
+/// An offset that moves by whole pixels under this transform, and what it is in pixels.
+///
+/// vello moves by whole pixels anyway, but halves go up on the GPU and away from zero on the
+/// CPU. An offset and its opposite would then not cancel out on the GPU. This rounds like the
+/// CPU for both.
+fn whole_pixels(x: f32, y: f32, transform: Affine) -> (f32, f32, Point) {
+    let transform = transform.with_translation(Vec2::ZERO);
+    let round = |pixels: f64| f64::from((pixels as f32).round());
+    let offset = transform * Point::new(x.into(), y.into());
+    let offset = Point::new(round(offset.x), round(offset.y));
+    let back = transform.inverse() * offset;
+    if back.is_finite() {
+        (back.x as f32, back.y as f32, offset)
+    } else {
+        // The transform makes everything flat, so nothing is drawn.
+        (x, y, offset)
     }
 }
 

@@ -145,15 +145,10 @@ fn without_a_gpu_nothing_is_drawn() {
     let dir = project();
     let mut still = command(dir.path(), &["still", "Main", "--gpu"]);
     let output = run(still.env("WGPU_BACKEND", missing));
-    let (start, end) = (
-        "error: oxmotion found no GPU that it can use (",
-        "). Without --gpu, oxmotion draws on the processor\n",
+    let expected = format!(
+        "error: found no GPU with a driver for Vulkan, DirectX 12 or Metal (WGPU_BACKEND is set to \"{missing}\"). Without --gpu, oxmotion draws on the processor\n"
     );
-    let stderr = &output.stderr;
-    assert!(
-        stderr.starts_with(start) && stderr.ends_with(end),
-        "{stderr}"
-    );
+    assert_eq!(output.stderr, expected);
     assert_eq!((output.code, output.stdout.as_str()), (2, ""));
     assert!(!dir.path().join("out").exists());
 }
@@ -168,6 +163,12 @@ fn the_gpu_must_have_a_known_kind() {
         "error: OXMOTION_GPU must be hardware or software (got \"fast\")\n"
     );
     assert_eq!(output.code, 2);
+
+    // An empty one is like none. This stops at the next problem, which needs no GPU.
+    let mut still = command(dir.path(), &["still", "Main", "--gpu"]);
+    let missing = if cfg!(windows) { "metal" } else { "dx12" };
+    let output = run(still.env("OXMOTION_GPU", "").env("WGPU_BACKEND", missing));
+    assert!(output.stderr.contains("found no GPU"), "{}", output.stderr);
 }
 
 /// Runs only if `OXMOTION_GPU` is set, as `cargo xtask test-gpu` does.
@@ -183,6 +184,22 @@ fn a_still_can_be_drawn_on_the_gpu() {
     let image = dir.path().join("out/Main.png");
     assert_eq!(pixel(&image, 7, 2), [0, 0, 255, 255]);
     assert_eq!(pixel(&image, 8, 2), [255, 0, 0, 255]);
+
+    // The processor can draw this one and GPUs can't, so the GPU is really used.
+    let index = INDEX.replace("width={20}", "width={50000}");
+    std::fs::write(dir.path().join("src/index.tsx"), index).unwrap();
+    let output = oxmotion(dir.path(), &["still", "Main", "--gpu"]);
+    assert!(
+        output
+            .stderr
+            .contains("error: frame 0: a frame of 50000x10 pixels is too large for ")
+            && output
+                .stderr
+                .ends_with(". Without --gpu, oxmotion draws on the processor\n"),
+        "{}",
+        output.stderr
+    );
+    assert_eq!(output.code, 2);
 }
 
 #[test]

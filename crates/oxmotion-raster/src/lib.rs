@@ -52,7 +52,11 @@ pub enum RasterError {
         gpu: String,
     },
 
-    /// The GPU can't be used any more.
+    /// This `Gpu` can't be used any more. Rendering fewer frames at once needs less memory.
+    #[error("{gpu} ran out of memory")]
+    GpuMemory { gpu: String },
+
+    /// The GPU couldn't draw the frame. If it was lost, this `Gpu` can't be used any more.
     #[error("{gpu} failed: {reason}")]
     Gpu { gpu: String, reason: String },
 }

@@ -22,8 +22,8 @@ pub struct RenderArgs {
     #[arg(short, long)]
     output: Option<PathBuf>,
 
-    /// How many frames to render at once [default: the number of processor cores - 1, with
-    /// --gpu at most 6]
+    /// How many frames to render at once [default: the number of processor cores - 1; with
+    /// --gpu at most 6, and fewer if they are larger than 1920x1080]
     #[arg(long, value_name = "N", value_parser = clap::value_parser!(u16).range(1..))]
     concurrency: Option<u16>,
 

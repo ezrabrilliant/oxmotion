@@ -10,7 +10,7 @@ use vello_gpu::{
 };
 use wgpu::{BufferUsages, Extent3d, TextureUsages};
 
-use super::{Gpu, Pictures};
+use super::{Gpu, PATIENCE, Pictures};
 use crate::RasterError;
 use crate::canvas::GpuCanvas;
 use crate::painter::paint;
@@ -96,6 +96,11 @@ impl Target {
 
         let mut textures = TextureBindings::new();
         for (id, picture) in pictures.iter() {
+            let (width, height) = (picture.width(), picture.height());
+            if u32::from(width.max(height)) > gpu.max_texture_side() {
+                let reason = format!("a font's picture of {width}x{height} pixels is too large");
+                return Err(gpu.failed(reason));
+            }
             textures.insert(id, upload(gpu, picture));
         }
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
@@ -142,9 +147,12 @@ impl Target {
         gpu.device
             .poll(wgpu::PollType::Wait {
                 submission_index: Some(submitted),
-                timeout: None,
+                timeout: Some(PATIENCE),
             })
-            .map_err(|error| gpu.failed(error.to_string()))?;
+            .map_err(|error| match error {
+                wgpu::PollError::Timeout => gpu.give_up(),
+                _ => gpu.failed(error.to_string()),
+            })?;
         mapped
             .recv()
             .map_err(|error| gpu.failed(error.to_string()))?

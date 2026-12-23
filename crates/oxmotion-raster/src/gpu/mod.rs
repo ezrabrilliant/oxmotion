@@ -5,6 +5,7 @@ mod glyphs;
 mod target;
 
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
+use std::time::Duration;
 
 use oxmotion_core::{DisplayList, FrameBuffer};
 
@@ -13,6 +14,9 @@ pub(crate) use glyphs::{Pictures, PicturesBackend};
 use target::Target;
 
 use crate::{RasterError, Rasterizer, frame_size};
+
+/// How long to wait for a frame. Systems usually restart a GPU that hangs much sooner.
+const PATIENCE: Duration = Duration::from_secs(60);
 
 /// Draws on a GPU. Several rasterizers can share one GPU, each on its own thread.
 pub struct GpuRasterizer {
@@ -51,9 +55,8 @@ impl Rasterizer for GpuRasterizer {
             let frame = target.draw(&self.gpu, list)?;
             Ok((target, frame))
         }));
-        if !matches!(drawn, Ok(Ok(_))) {
-            // wgpu may only say that the GPU is gone when it is asked.
-            let _ = self.gpu.device.poll(wgpu::PollType::Poll);
+        if matches!(drawn, Err(_) | Ok(Err(RasterError::Gpu { .. }))) {
+            self.gpu.wait_for_failure();
         }
         // What went wrong first says more than the errors that came from it.
         self.gpu.check()?;
@@ -157,8 +160,36 @@ mod tests {
         for rasterizer in [&mut busy, &mut GpuRasterizer::new(gpu)] {
             for _ in 0..2 {
                 let error = rasterizer.render(&list).unwrap_err().to_string();
-                assert!(error.starts_with(&expected), "{error}");
+                assert_eq!(error, expected);
             }
+        }
+    }
+
+    #[test]
+    fn a_gpu_that_is_lost_while_several_threads_draw_is_an_error_for_all() {
+        let Some(driver) = Driver::from_env().unwrap() else {
+            return;
+        };
+        for round in 0..5 {
+            let gpu = Gpu::open(driver).unwrap();
+            let expected = format!("{} failed: it stopped working", gpu.name());
+            std::thread::scope(|scope| {
+                for _ in 0..4 {
+                    let mut rasterizer = GpuRasterizer::new(gpu.clone());
+                    let expected = &expected;
+                    scope.spawn(move || {
+                        let list = columns(600, |x| Color::rgba(x as u8, 0, 0, 255));
+                        let error = loop {
+                            if let Err(error) = rasterizer.render(&list) {
+                                break error;
+                            }
+                        };
+                        assert_eq!(error.to_string(), *expected);
+                    });
+                }
+                std::thread::sleep(Duration::from_millis(100 + 20 * round));
+                gpu.device.destroy();
+            });
         }
     }
 

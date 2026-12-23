@@ -1,6 +1,9 @@
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::str::FromStr;
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
+use super::PATIENCE;
 use crate::RasterError;
 
 /// The widest texture vello_gpu 0.5 can use, whatever the GPU allows.
@@ -22,12 +25,12 @@ pub enum Driver {
 }
 
 impl Driver {
-    /// The driver that the environment variable `OXMOTION_GPU` names, if it is set. Tests
-    /// use it to run on machines without a GPU.
+    /// The driver that the environment variable `OXMOTION_GPU` names, if it is set and not
+    /// empty. Tests use it to run on machines without a GPU.
     pub fn from_env() -> Result<Option<Self>, GpuError> {
         match std::env::var_os("OXMOTION_GPU") {
-            Some(name) => name.to_string_lossy().parse().map(Some),
-            None => Ok(None),
+            Some(name) if !name.is_empty() => name.to_string_lossy().parse().map(Some),
+            _ => Ok(None),
         }
     }
 }
@@ -50,8 +53,12 @@ pub enum GpuError {
     #[error("OXMOTION_GPU must be hardware or software (got {0:?})")]
     Driver(String),
 
-    #[error("oxmotion found no GPU that it can use ({0})")]
-    Missing(String),
+    /// With the interface that `WGPU_BACKEND` asks for, if it is set.
+    #[error(
+        "found no GPU with a driver for Vulkan, DirectX 12 or Metal{}",
+        .0.as_ref().map(|name| format!(" (WGPU_BACKEND is set to {name:?})")).unwrap_or_default()
+    )]
+    Missing(Option<String>),
 
     /// `Driver::Hardware` was asked for.
     #[error("the only graphics driver on this machine is {0}, which draws on the processor")]
@@ -68,12 +75,38 @@ pub struct Gpu {
     pub(super) queue: wgpu::Queue,
     name: Arc<str>,
     /// What went wrong first outside of a call. Nothing works after that.
-    failure: Arc<OnceLock<String>>,
+    failure: Arc<OnceLock<Failure>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Failure {
+    Memory,
+    Other(String),
+}
+
+impl From<wgpu::Error> for Failure {
+    fn from(error: wgpu::Error) -> Self {
+        match error {
+            wgpu::Error::OutOfMemory { .. } => Failure::Memory,
+            _ => Failure::Other(reason(&error.to_string())),
+        }
+    }
+}
+
+/// What went wrong, in one line. wgpu's messages have several.
+fn reason(message: &str) -> String {
+    // A GPU that goes away while something is made for it gives a message about that thing.
+    if message.contains("is lost") {
+        return "it stopped working".to_string();
+    }
+    let lines = message.lines().map(str::trim);
+    let lines: Vec<&str> = lines.filter(|line| !line.is_empty()).collect();
+    lines.join(" ")
 }
 
 impl Gpu {
-    /// Opens the fastest GPU. `WGPU_BACKEND` can name the interface to use, for example
-    /// `vulkan` or `dx12`.
+    /// Opens a graphics card if there is one, or else the GPU inside the processor.
+    /// `WGPU_BACKEND` can name the interface to use, for example `vulkan` or `dx12`.
     pub fn open(driver: Driver) -> Result<Self, GpuError> {
         let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
         descriptor.backends = wgpu::Backends::PRIMARY.with_env();
@@ -83,8 +116,11 @@ impl Gpu {
             ..Default::default()
         };
         let instance = wgpu::Instance::new(descriptor);
-        let adapter = pollster::block_on(instance.request_adapter(&options))
-            .map_err(|error| GpuError::Missing(error.to_string()))?;
+        // wgpu's error only lists what it was built with.
+        let adapter = pollster::block_on(instance.request_adapter(&options)).map_err(|_| {
+            let backend = std::env::var_os("WGPU_BACKEND");
+            GpuError::Missing(backend.map(|name| name.to_string_lossy().into_owned()))
+        })?;
         let info = adapter.get_info();
         if driver == Driver::Hardware && info.device_type == wgpu::DeviceType::Cpu {
             return Err(GpuError::OnlySoftware(info.name));
@@ -100,26 +136,18 @@ impl Gpu {
             pollster::block_on(adapter.request_device(&descriptor)).map_err(|error| {
                 GpuError::Device {
                     gpu: name.clone(),
-                    reason: error.to_string(),
+                    reason: reason(&error.to_string()),
                 }
             })?;
 
         let failure = Arc::new(OnceLock::new());
         let first = failure.clone();
         device.on_uncaptured_error(Arc::new(move |error: wgpu::Error| {
-            let _ = first.set(match error {
-                wgpu::Error::OutOfMemory { .. } => {
-                    "it ran out of memory; rendering fewer frames at once needs less".to_string()
-                }
-                _ => error.to_string(),
-            });
+            let _ = first.set(error.into());
         }));
         let first = failure.clone();
-        device.set_device_lost_callback(move |_, message| {
-            let _ = first.set(match message.as_str() {
-                "" => "it stopped working".to_string(),
-                message => format!("it stopped working: {message}"),
-            });
+        device.set_device_lost_callback(move |_, _| {
+            let _ = first.set(Failure::Other("it stopped working".to_string()));
         });
         Ok(Gpu {
             device,
@@ -149,15 +177,75 @@ impl Gpu {
     /// An error if something went wrong on any thread that uses this GPU.
     pub(super) fn check(&self) -> Result<(), RasterError> {
         match self.failure.get() {
-            Some(reason) => Err(self.failed(reason.clone())),
+            Some(Failure::Memory) => Err(RasterError::GpuMemory {
+                gpu: self.name.to_string(),
+            }),
+            Some(Failure::Other(reason)) => Err(self.failed(reason.clone())),
             None => Ok(()),
         }
+    }
+
+    /// Waits up to a second until `check` knows why drawing went wrong.
+    ///
+    /// wgpu only says that a GPU is gone once it draws nothing any more, also for other
+    /// threads. It may say so on one of those, a moment after this one failed.
+    pub(super) fn wait_for_failure(&self) {
+        for _ in 0..50 {
+            if self.failure.get().is_some() {
+                return;
+            }
+            // wgpu panics if the GPU is gone.
+            let _ = catch_unwind(AssertUnwindSafe(|| self.device.poll(wgpu::PollType::Poll)));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// The error for a GPU that takes too long. Nobody waits for it again.
+    pub(super) fn give_up(&self) -> RasterError {
+        let reason = format!(
+            "it didn't draw a frame within {} seconds",
+            PATIENCE.as_secs()
+        );
+        let _ = self.failure.set(Failure::Other(reason.clone()));
+        self.failed(reason)
     }
 
     pub(super) fn failed(&self, reason: String) -> RasterError {
         RasterError::Gpu {
             gpu: self.name.to_string(),
             reason,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn errors_are_one_line() {
+        let source = || Box::<dyn std::error::Error + Send + Sync>::from("source");
+        let validation = |description: &str| wgpu::Error::Validation {
+            source: source(),
+            description: description.to_string(),
+        };
+        let lost = "Validation Error\n\nCaused by:\n  In Device::create_buffer\n    Parent device is lost\n";
+        let other = "Validation Error\n\nCaused by:\n  Buffer is too large\n";
+        for (error, expected) in [
+            (
+                wgpu::Error::OutOfMemory { source: source() },
+                Failure::Memory,
+            ),
+            (
+                validation(lost),
+                Failure::Other("it stopped working".into()),
+            ),
+            (
+                validation(other),
+                Failure::Other("Validation Error Caused by: Buffer is too large".into()),
+            ),
+        ] {
+            assert_eq!(Failure::from(error), expected);
         }
     }
 }

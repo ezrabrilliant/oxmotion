@@ -250,13 +250,12 @@ impl<'list, C: Canvas> Painter<'_, 'list, C> {
     /// offset of a shadow still fits its blur.
     fn push_filter(&mut self, f: Filter, transform: &Transform) -> Size {
         let transform = affine(transform);
-        let filter = filter(f, transform);
-        let reach = filter.source_expansion(&transform).size();
+        let reach = filter(f, transform).source_expansion(&transform).size();
         let size = self.size;
         let (scale_x, scale_y) = kept_reach(size, reach, self.max_side);
-        self.canvas
-            .set_transform(transform.then_scale_non_uniform(scale_x, scale_y));
-        self.canvas.push_filter_layer(filter);
+        let kept = transform.then_scale_non_uniform(scale_x, scale_y);
+        self.canvas.set_transform(kept);
+        self.canvas.push_filter_layer(filter(f, kept));
         self.canvas.set_transform(transform);
         self.size += Size::new(reach.width * scale_x + 8.0, reach.height * scale_y + 8.0);
         size

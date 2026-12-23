@@ -195,3 +195,15 @@ export const Main = () => {
     assert_eq!(logged, expected);
     assert!(console.take().is_empty());
 }
+
+#[test]
+fn a_gpu_gets_at_most_6_threads() {
+    let Some(gpu) = gpu() else { return };
+    let dir = project(BARS);
+    let default = |project: Project| {
+        let composition = project.composition("Main").unwrap();
+        project.default_concurrency(composition)
+    };
+    let on_gpu = default(load_with(dir.path(), Some(gpu)));
+    assert_eq!(on_gpu, default(load(dir.path())).min(6));
+}

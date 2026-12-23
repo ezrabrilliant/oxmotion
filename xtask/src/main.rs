@@ -46,7 +46,7 @@ fn bless() -> ExitCode {
 fn test_gpu() -> ExitCode {
     let driver = std::env::var_os("OXMOTION_GPU").unwrap_or_else(|| "hardware".into());
     run(cargo()
-        .args(["test", "--package", "oxmotion-raster"])
+        .args(["test", "--locked", "--package", "oxmotion-raster"])
         .args(["--package", "oxmotion-render", "--package", "oxmotion"])
         .args(["--", "--include-ignored"])
         .env("OXMOTION_GPU", driver))

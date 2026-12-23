@@ -169,6 +169,10 @@ fn compare(name: &str, actual: &FrameBuffer) -> Option<String> {
 
 /// Compares a frame from the GPU with the CPU's. Returns what is wrong, if anything.
 fn compare_gpu(name: &str, actual: &FrameBuffer, expected: &FrameBuffer) -> Option<String> {
+    let size = |frame: &FrameBuffer| (frame.width, frame.height, frame.pixels.len());
+    if size(actual) != size(expected) {
+        return Some(format!("{name}: {actual:?} isn't as large as the CPU's"));
+    }
     let difference = Difference::new(actual, expected, GPU_TOLERANCE);
     let allowed = expected.pixels.len() / 4 / 200;
     let wrong = difference.largest > GPU_MAX || difference.pixels > allowed;

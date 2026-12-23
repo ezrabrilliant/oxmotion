@@ -290,9 +290,11 @@ impl Drop for VideoEncoder {
     }
 }
 
-/// Starts FFmpeg in a way that `kill` stops all of it. On Windows, `ffmpeg.exe` may be a small
-/// program that only starts the real one, for example when Chocolatey installed it. Killing
-/// just that one would leave the real FFmpeg running, with the unfinished video open.
+/// Starts FFmpeg. On Windows, `ffmpeg.exe` may be a small program that only starts the real
+/// one, for example when Chocolatey installed it. Killing just that one would leave the real
+/// FFmpeg running, with the unfinished video open. So there, all programs that it starts
+/// belong to a job, and `kill` stops the whole job. If oxmotion itself is killed, so is the
+/// job.
 fn spawn(command: Command) -> io::Result<Box<dyn ChildWrapper>> {
     let mut command = CommandWrap::from(command);
     #[cfg(windows)]
@@ -420,7 +422,8 @@ mod tests {
     }
 
     /// Chocolatey's `ffmpeg.exe` only starts the real one and waits for it, as this batch
-    /// file does.
+    /// file does. Here, the real one doesn't end with the frames, because it also reads 30
+    /// seconds of silence as fast as they last. So it must be stopped.
     #[cfg(windows)]
     #[test]
     #[ignore = "needs FFmpeg"]
@@ -429,7 +432,7 @@ mod tests {
 
         let dir = tempfile::tempdir().unwrap();
         let shim = dir.path().join("shim.cmd");
-        fs::write(&shim, "@ffmpeg.exe %*\r\n").unwrap();
+        fs::write(&shim, "@ffmpeg.exe -re -t 30 -f lavfi -i anullsrc %*\r\n").unwrap();
         let ffmpeg = Ffmpeg::check(shim.clone().into()).unwrap();
         let settings = VideoSettings {
             width: 64,

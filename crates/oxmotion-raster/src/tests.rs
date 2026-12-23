@@ -568,6 +568,44 @@ fn filters_blur_and_cast_shadows() {
 }
 
 #[test]
+fn a_drop_shadow_leaves_its_element_where_it_is() {
+    // vello moves by whole pixels, and its two backends round halves differently.
+    for (x, y) in [
+        (7.5, 0.0),
+        (-7.5, 0.0),
+        (0.5, 0.5),
+        (-2.5, 3.5),
+        (5.0, -1.0),
+    ] {
+        for std_dev in [0.0, 3.0] {
+            for scale in [1.0, 1.5, 0.5] {
+                let transform =
+                    Transform::translate(10.0, 10.0).then_inner(&Transform::scale(scale, scale));
+                let shadow = Layer::Filter(Filter::DropShadow {
+                    x,
+                    y,
+                    std_dev,
+                    color: BLUE,
+                });
+                let frame = draw(vec![
+                    DisplayItem::Push {
+                        layer: shadow,
+                        transform,
+                    },
+                    solid(sharp(10.0, 10.0, 15.0, 15.0), RED),
+                    DisplayItem::Pop,
+                ]);
+                let red = |x, y| frame.pixel(x, y) == [255, 0, 0, 255];
+                let case = format!("offset {x} {y}, deviation {std_dev}, scale {scale}");
+                assert!(red(10, 10) && red(24, 24), "{case}");
+                assert!(!red(9, 10) && !red(10, 9), "{case}");
+                assert!(!red(25, 24) && !red(24, 25), "{case}");
+            }
+        }
+    }
+}
+
+#[test]
 fn drop_shadows_do_not_change_at_the_frame_edge() {
     // Half transparent, to see what is below.
     let half = Color::rgba(255, 0, 0, 128);
@@ -930,9 +968,29 @@ fn pictures_can_be_turned_and_scaled() {
 }
 
 #[test]
+fn every_picture_is_drawn_in_its_own_place() {
+    let picture = |color: [u8; 4], x| {
+        glyphs_from_pictures(&[PICTURE], color.to_vec(), 1, Transform::translate(x, 0.0))
+    };
+    let (red, green, blue) = ([255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255]);
+    for (mut rasterizer, _) in rasterizers() {
+        // The second frame has other pictures than the first.
+        for [left, right] in [[red, green], [blue, red]] {
+            let items = vec![picture(left, 0.0), picture(right, 20.0)];
+            let frame = rasterizer.render(&list(items)).unwrap();
+            assert_eq!(frame.pixel(5, 5), left);
+            assert_eq!(frame.pixel(25, 5), right);
+        }
+    }
+}
+
+#[test]
 fn a_damaged_picture_is_an_error_even_after_a_blank_glyph() {
-    for glyphs in [&[BROKEN][..], &[BLANK, PICTURE, BROKEN]] {
-        let mut rasterizer = CpuRasterizer::new(0);
+    let glyphs = [&[BROKEN][..], &[BLANK, PICTURE, BROKEN]];
+    for (glyphs, (mut rasterizer, _)) in glyphs
+        .iter()
+        .flat_map(|glyphs| rasterizers().into_iter().map(move |r| (*glyphs, r)))
+    {
         let error = rasterizer.render(&list(vec![pictures(glyphs)]));
         let Err(RasterError::Glyphs { text, reason }) = error else {
             panic!("{glyphs:?} gives {error:?}");
