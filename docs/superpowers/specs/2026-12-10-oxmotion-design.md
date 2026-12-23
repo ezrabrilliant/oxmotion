@@ -101,6 +101,9 @@ caching.
   prints while it loads is shown once, not once per worker. A frame keeps its first 1,000
   messages, and a message its first 10,000 characters. `console.warn` and `console.error`
   aren't oxmotion warnings, so `--strict` ignores them.
+- **Numbers as text:** QuickJS has no `Intl`, so oxmotion adds `toLocaleString()` for numbers.
+  It formats like `en-US` (`1,234,567.5`) and gives the same as Node.js. Another language is an
+  error.
 
 ### 3.3 Modules
 
@@ -121,7 +124,8 @@ caching.
   - `<Sequence from={45} durationInFrames={60}>` pushes an offset of 45. Its children see
     frame 0 when the global frame is 45. Outside frames 45–104 the children are not
     rendered.
-  - `<Series>` gives its `<Series.Sequence>` children consecutive offsets.
+  - `<Series>` gives its `<Series.Sequence>` children consecutive offsets. `offset` moves one
+    and all that follow.
   - `<Loop durationInFrames={30}>` gives its children `local = (frame − start) mod 30`, and
     accepts an optional `times`.
   - `useCurrentFrame()` reads the top of the stack, and `useVideoConfig()` reads the
@@ -236,11 +240,11 @@ These are native elements, not HTML.
 | `useCurrentFrame()` | The frame number relative to the enclosing `<Sequence>` |
 | `useVideoConfig()` | `{ width, height, fps, durationInFrames, id }` |
 | `interpolate(v, input, output, opts)` | Maps ranges; `extrapolateLeft`/`extrapolateRight`: `"extend"`, `"clamp"`, `"identity"`; `easing` |
-| `interpolateColors(v, input, colors)` | Interpolates between CSS colour strings |
+| `interpolateColors(v, input, colors)` | Interpolates between CSS colour strings, premultiplied and in sRGB, as CSS gradients do |
 | `spring({ frame, fps, config })` | Damped spring (`mass`, `damping`, `stiffness`, `overshootClamping`), plus `from`, `to`, `delay`, `durationInFrames` |
 | `Easing` | `linear`, `ease`, `in`/`out`/`inOut`, `bezier(x1,y1,x2,y2)`, `quad`, `cubic`, `sin`, `exp`, `circle`, `back`, `elastic`, `bounce` |
-| `random(seed)` | Deterministic number in [0, 1) |
-| `noise2D(seed, x, y)` | Deterministic 2D noise in [−1, 1] |
+| `random(seed)` | Deterministic number in [0, 1). The values never change, not even in a new version |
+| `noise2D(seed, x, y)` | Deterministic 2D noise in [−1, 1], with values that never change |
 | `staticFile(path)` | Resolves a file in `public/` |
 | `loadFont({ family, src, weight?, style? })` | Registers a font file for `fontFamily` |
 | `measureText(text, style)`, `fitText(text, style, { width })` | Text metrics computed by Rust (parley), returned synchronously |

@@ -98,9 +98,8 @@ The preview draws on the GPU if there is one. With `--gpu`, the other two comman
 
 ## Planned for v0.1
 
-Today: `useCurrentFrame`, `interpolate`, `spring` and `<Sequence>`; `<Fill>`, `<Box>` and `<Text>`; flexbox, gradients, shadows, transforms, blur and blend modes; the preview; and MP4 export on the CPU or the GPU.
+Today: `useCurrentFrame`, `interpolate`, `interpolateColors`, `spring`, `random` and `noise2D`; `<Sequence>`, `<Series>` and `<Loop>`; `<Fill>`, `<Box>` and `<Text>`; flexbox, gradients, shadows, transforms, blur and blend modes; the preview; and MP4 export on the CPU or the GPU.
 
-- `<Series>`
 - `<Img>`, `<Svg>`, `<Path>`, `<Audio>`, `<Video>`
 - Clip paths
 
