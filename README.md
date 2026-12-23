@@ -5,7 +5,11 @@
 oxmotion isn't fast because your code becomes Rust.
 It's fast because there's no browser in the way.
 
-> **Status: early development.** Videos made of shapes, text, images, SVG files and sound work today, with a live preview and export on the CPU or the GPU. Video files come next. Star or watch the repo to follow along.
+[![The chart, the captions and the logo of the examples next to each other, and the words "Made of code"](docs/examples.webp)](examples/)
+
+These are the [example videos](examples/) of this repo: a chart from a JSON file, captions for a vertical video, and a logo that draws itself.
+
+> **Status: early development.** Everything on this page works. Version 0.1 is being prepared, and until 1.0, the API can still change.
 
 ## The idea
 
@@ -45,10 +49,10 @@ Remotion ran with the fastest of six settings that we tried for each video, and 
 
 ## Try it
 
-You need [Rust](https://rustup.rs), a C compiler, which builds the JavaScript engine, and [FFmpeg](https://ffmpeg.org) 6 or newer. On Linux, you also need the headers of ALSA, the sound system: `sudo apt install libasound2-dev pkg-config` on Debian and Ubuntu. In a clone of this repo:
+You need [Rust](https://rustup.rs), a C compiler, which builds the JavaScript engine, and [FFmpeg](https://ffmpeg.org) 6 or newer. On Linux, you also need the headers of ALSA, the sound system: `sudo apt install libasound2-dev pkg-config` on Debian and Ubuntu.
 
 ```sh
-cargo install --locked --path crates/oxmotion
+cargo install --locked --git https://github.com/ezrabrilliant/oxmotion oxmotion
 ```
 
 Then make a project and open the preview:
@@ -63,57 +67,30 @@ oxmotion preview
 
 Change `src/Intro.tsx` and save it: the window shows the new version right away, at the same frame. If there is a mistake in the code, it says where, and the last good picture stays. Space plays and stops, the arrow keys go frame by frame, and M switches the sound off.
 
-To make the video:
+To make the video, as `out/Intro.mp4`:
 
 ```sh
 oxmotion render Intro
 ```
 
-It is `out/Intro.mp4`. For a single frame as a PNG image, use `oxmotion still Intro --frame 12`.
+One composition makes many videos: `--props props.json` gives it other props. For a single frame as a PNG image, there is `oxmotion still Intro --frame 12`.
 
 Editors such as VS Code know every element, style and function of oxmotion, without `npm install`: each command writes the program's own types into `.oxmotion/`, which git ignores.
 
-All three commands take `--props`, so one composition makes many videos: `--props '{ "title": "Hi" }'`. Windows shells treat the quotes in inline JSON differently, so there, put the props in a file and pass its name: `--props props.json`.
+## What it can do
 
-`<Text>` uses the built-in font Inter unless you name another, so it looks the same on every machine. Fonts of your own go in `public/`: `loadFont({ family: "Brand", src: staticFile("Brand.ttf") })`, then `fontFamily: "Brand"`. Installed fonts work by their name too (on Linux, they're found through fontconfig). oxmotion warns when a character comes from a font you didn't name.
+The [reference](docs/reference.md) has all of it, with examples.
 
-For titles of any length, `fitText(title, style, { width: 1600 })` returns the largest `fontSize` with which the text fits in one line, and `measureText(text, style)` how wide and high a text is.
+- **Timing**: `useCurrentFrame()`, `<Sequence>`, `<Series>` and `<Loop>`.
+- **Animation**: `interpolate` and `spring`, which return the same numbers as Remotion's, `interpolateColors`, easing curves, and `random` and `noise2D`, which are the same in every render.
+- **Layout and style**: flexbox, gradients, borders, shadows, transforms, clip paths, blur and blend modes, all with the names of CSS.
+- **Text**: your own fonts, installed ones or the built-in Inter. `fitText` finds the size with which a title fits.
+- **Pictures**: PNG, JPEG, WebP and SVG files, and `<Path>` for shapes and lines that draw themselves.
+- **Video and sound**: any file that FFmpeg can read, also faster or slower at the same pitch. Transparent WebM and MOV files stay transparent, and HDR videos, as phones record them, become normal ones.
+- **Packages from npm**: those that are ES modules and don't need a browser, Node.js or React, such as D3.
+- **Export**: MP4 with H.264 and AAC, on all cores of the processor, or on the GPU with `--gpu`.
 
-Images and SVG files go in `public/` as well: `<Img src={staticFile("photo.jpg")} />` and `<Svg src={staticFile("logo.svg")} style={{ width: 200 }} />`. SVG files stay sharp at any size, and `color` in their style sets what they draw in `currentColor`. oxmotion draws their shapes, gradients, patterns, clips, masks, blurs and shadows. For what it can't draw, such as text that wasn't turned into paths, it prints a warning.
-
-Music and other sounds are elements too. They play while they are there, so a `<Sequence>` starts and ends them:
-
-```tsx
-<Audio src={staticFile("music.mp3")} volume={(frame) => interpolate(frame, [0, 30], [0, 0.6], { extrapolateRight: "clamp" })} />
-<Sequence from={45}>
-  <Audio src={staticFile("whoosh.wav")} />
-</Sequence>
-```
-
-`trimBefore` and `trimAfter` play only a part of a file, `playbackRate` changes the speed but not the pitch, and `loop` starts it again. Any file works that FFmpeg can read, also the sound of a video.
-
-Videos work the same way, and take a style like images do:
-
-```tsx
-<Video src={staticFile("clip.mp4")} style={{ width: 960, borderRadius: 24 }} />
-<Video src={staticFile("background.webm")} loop muted style={{ width: "100%", height: "100%", objectFit: "cover" }} />
-```
-
-They play their sound too, unless they are `muted`. After its end, a video keeps showing its last picture. A video can have any frame rate, WebM and MOV files can be transparent, and HDR videos, as phones record them, become normal ones. GIFs are videos as well.
-
-Packages from npm work if they are ES modules and don't need a browser, Node.js or React. D3 does, for example, so `npm install d3-scale @types/d3-scale` in the project's folder is all it takes for this:
-
-```tsx
-import { scaleLinear } from "d3-scale";
-
-const x = scaleLinear().domain([0, 40]).range([0, 1600]);
-```
-
-Each frame is drawn at once, so timers never end. Animation libraries work if they can jump to a time, such as GSAP with a paused timeline: `timeline.seek(frame / fps)`. If a package is CommonJS, which is the older format, oxmotion says so. Most of them can be converted: `npx esbuild svgpath --bundle --format=esm --outfile=src/svgpath.js`, and then `import svgpath from "./svgpath"`.
-
-The preview draws on the GPU if there is one. With `--gpu`, the other two commands do too: `oxmotion render Intro --gpu`. That can pay off for heavy frames with many blurs and shadows. Simple videos are as fast or faster without it, because there FFmpeg or your own code takes most of the time. `--gpu` needs a graphics card or a built-in GPU, with a driver for DirectX 12 or Vulkan on Windows, for Vulkan on Linux, or for Metal on macOS. Virtual machines, containers and servers often have none; there, leave `--gpu` out.
-
-`console.log` prints to the messages of the preview, and to the terminal when you render, with the frame and the line in your code: `[log] src/Intro.tsx:8:3: frame 12: 0.8`.
+When you use a style that oxmotion can't draw, a warning names it and the line in your code. Some things are still missing: other formats for the export, such as transparent videos, CSS masks and colour filters, line breaks in Thai, Lao, Khmer and Burmese, and npm packages in the older format CommonJS, unless you [convert them](docs/reference.md#files-and-packages).
 
 ## How it works
 
@@ -130,12 +107,6 @@ The preview draws on the GPU if there is one. With `--gpu`, the other two comman
 - On the GPU, oxmotion uses DirectX 12, Vulkan or Metal through wgpu. No WebGL and no browser are involved.
 - You need one binary plus FFmpeg: no Chrome, and no Node.js.
 
-## Planned for v0.1
-
-Today: `useCurrentFrame`, `interpolate`, `interpolateColors`, `spring`, `random`, `noise2D`, `measureText` and `fitText`; `<Sequence>`, `<Series>` and `<Loop>`; `<Fill>`, `<Box>`, `<Text>`, `<Img>`, `<Svg>`, `<Path>`, `<Audio>` and `<Video>`; flexbox, gradients, shadows, transforms, clip paths, blur and blend modes; packages from npm; the preview; and MP4 export on the CPU or the GPU.
-
-What is left is the release itself.
-
 ## License
 
 Licensed under either of
@@ -145,6 +116,6 @@ Licensed under either of
 
 at your option.
 
-The built-in font Inter (`crates/oxmotion-scene/assets/Inter.ttf`) is licensed under the [SIL Open Font License 1.1](crates/oxmotion-scene/assets/Inter-OFL.txt). The preview shows code in the font Hack, which has [its own licence](crates/oxmotion-preview/assets/Hack-LICENSE.txt). `oxmotion licenses` prints both.
+The built-in font Inter (`crates/oxmotion-scene/assets/Inter.ttf`) is licensed under the [SIL Open Font License 1.1](crates/oxmotion-scene/assets/Inter-OFL.txt). The preview shows code in the font Hack, which has [its own licence](crates/oxmotion-preview/assets/Hack-LICENSE.txt). `oxmotion licenses` prints both. The font and the data of the examples are listed [with them](examples/README.md).
 
 Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in oxmotion by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.

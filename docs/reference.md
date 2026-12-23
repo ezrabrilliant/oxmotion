@@ -42,6 +42,8 @@ export default (
 
 oxmotion calls the component once for each frame, and draws what it returns. Frames are drawn in no fixed order and on several threads, so a component can only depend on the frame number and its props. There is no state, there are no effects, and timers never end.
 
+`console.log` prints to the messages of the preview, and to the terminal when you render, with the frame and the line in your code: `[log] src/Intro.tsx:8:3: frame 12: 0.8`.
+
 A component returns elements, texts, numbers, arrays of them, or `null`. It can be made of other components, and `<>…</>` (`Fragment`) groups elements without adding one. That is as in React, but it isn't React.
 
 ## Timing
@@ -140,7 +142,7 @@ An image: PNG, JPEG or WebP. Without a `width` or `height`, it is as large as th
 
 ### `<Svg>`
 
-A drawing from an SVG file. It stays sharp at any size. `color` in the style is the colour of all that the file draws in `currentColor`. Text in it has to be turned into paths.
+A drawing from an SVG file. It stays sharp at any size. `color` in the style is the colour of all that the file draws in `currentColor`. oxmotion draws shapes, gradients, patterns, clips, masks, blurs and shadows. For the rest, such as text that wasn't turned into paths, it prints a warning.
 
 ```tsx
 <Svg src={staticFile("logo.svg")} style={{ width: 200, color: "white" }} />
@@ -168,7 +170,7 @@ A shape or a line, in the notation of SVG paths.
 
 ### `<Video>`
 
-A video with its sound: any file that FFmpeg can read, also a GIF. After its end, its last picture stays.
+A video with its sound: any file that FFmpeg can read, also a GIF. It can have any frame rate. After its end, its last picture stays. WebM and MOV files can be transparent, and HDR videos become normal ones.
 
 ```tsx
 <Sequence from={15}>
@@ -267,7 +269,7 @@ const shake = noise2D("shake", frame / 30, 0) * 10;
 
 ## Text
 
-`<Text>` uses the built-in font Inter unless its style names another one.
+`<Text>` uses the built-in font Inter unless its style names another one, so it looks the same on every machine. Installed fonts work by their name too (on Linux, they're found through fontconfig). oxmotion warns when a character comes from a font that you didn't name.
 
 ### `loadFont(options)`
 
@@ -329,7 +331,7 @@ export const x = scaleLinear().domain([0, 40]).range([0, 1600]);
 
 ## Styles
 
-`style` takes CSS values. A number is in pixels where CSS takes a length, and lengths can also be strings, such as `"50%"` or `"12px 24px"`. What oxmotion can't draw is a warning, and never left out silently.
+`style` takes CSS values. A number is in pixels where CSS takes a length, and lengths can also be strings, such as `"50%"` or `"12px 24px"`. A property or a value that oxmotion can't draw gives a warning, with its line in your code.
 
 Some things differ from a web page:
 
@@ -397,8 +399,8 @@ export function Card({ title, children }: { title: string; children?: Node }) {
 | Option | Command | |
 |---|---|---|
 | `-o`, `--output` | `render`, `still` | The file to write [default: `out/<id>.mp4` or `out/<id>.png`] |
-| `--props` | `preview`, `render`, `still` | Props that override `defaultProps`: a JSON object, or a file with one |
-| `--gpu` | `render`, `still` | Draws on the GPU |
+| `--props` | `preview`, `render`, `still` | Props that override `defaultProps`: a JSON object, such as `'{ "title": "Hi" }'`, or a file with one. Windows shells treat the quotes in JSON differently, so there, use a file |
+| `--gpu` | `render`, `still` | Draws on the GPU, [see below](#the-gpu) |
 | `--frames A-B` | `render` | Only the frames from A to B, both included |
 | `--crf` | `render` | The quality, from 0 (lossless) to 51 [default: 18] |
 | `--concurrency` | `render` | How many frames to draw at once |
@@ -406,3 +408,9 @@ export function Card({ title, children }: { title: string; children?: Node }) {
 | `--frame` | `still` | Which frame [default: 0] |
 
 All commands but `new` run in the folder of the project, and FFmpeg has to be in the `PATH`. A command ends with exit code 1 if something in the project is wrong, with 2 if it can't start, for example without FFmpeg, and with 130 after Ctrl+C.
+
+### The GPU
+
+The preview draws on the GPU if there is one. `render` and `still` do so with `--gpu`. That can pay off for heavy frames with many blurs and shadows. Simple videos are as fast or faster without it, because there FFmpeg or your own code takes most of the time.
+
+It needs a graphics card or a built-in GPU, with a driver for DirectX 12 or Vulkan on Windows, for Vulkan on Linux, or for Metal on macOS. Virtual machines, containers and servers often have none.
