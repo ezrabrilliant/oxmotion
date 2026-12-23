@@ -13,7 +13,9 @@ const Part = ({ name = "" }) => <Text>{`${name}${useCurrentFrame()}`}</Text>;
 
 fn engine(content: &str) -> (tempfile::TempDir, QuickJsEngine) {
     let main = format!("{PART}export const Main = () => {content};\n");
-    let dir = project(&[("src/index.tsx", ENTRY), ("src/Main.tsx", &main)]);
+    let entry = ENTRY.replace("durationInFrames={30}", "durationInFrames={900}");
+    assert_ne!(entry, ENTRY);
+    let dir = project(&[("src/index.tsx", &entry), ("src/Main.tsx", &main)]);
     let engine = load(dir.path()).unwrap();
     (dir, engine)
 }
@@ -49,6 +51,10 @@ fn a_loop_starts_again_and_ends_after_its_last_round() {
     // The children of a sequence start at 0, so the loop does too.
     let content = "<Sequence from={2}><Loop durationInFrames={2}><Part /></Loop></Sequence>";
     assert_eq!(texts(content, 0..5), ["", "", "0", "1", "0"]);
+    // A long one doesn't end too early.
+    let content =
+        "<Sequence from={-3999998}><Loop durationInFrames={4e6}><Part /></Loop></Sequence>";
+    assert_eq!(texts(content, 0..3), ["3999998", "3999999", "0"]);
     // One round without an end is a loop too.
     let content = "<Loop durationInFrames={Infinity}><Part /></Loop>";
     assert_eq!(texts(content, 0..2), ["0", "1"]);
@@ -76,6 +82,46 @@ fn offsets_move_everything_that_follows() {
       </Series>"#;
     let expected = ["a0", "a1 b0", "b1", "b2", "", "", "c0", "d0", ""];
     assert_eq!(texts(content, 0..9), expected);
+}
+
+#[test]
+fn lengths_in_seconds_are_whole_frames_in_spite_of_rounding_errors() {
+    // 0.28 * 25 is 7.000000000000001, and 1.16 * 25 is 28.999999999999996.
+    let content = r#"
+      <Series>
+        <Series.Sequence durationInFrames={0.28 * 25}><Part name="a" /></Series.Sequence>
+        <Series.Sequence durationInFrames={3}><Part name="b" /></Series.Sequence>
+        <Series.Sequence><Part name="c" /></Series.Sequence>
+      </Series>"#;
+    let expected = ["a5", "a6", "b0", "b1", "b2", "c0", "c1"];
+    assert_eq!(texts(content, 5..12), expected);
+    let content = "<Loop durationInFrames={0.28 * 25}><Part /></Loop>";
+    assert_eq!(texts(content, 5..9), ["5", "6", "0", "1"]);
+    assert_eq!(texts(content, 20..22), ["6", "0"]);
+    let content = "<Sequence from={1.16 * 25} durationInFrames={0.28 * 25}><Part /></Sequence>";
+    assert_eq!(texts(content, 28..31), ["", "0", "1"]);
+    assert_eq!(texts(content, 35..37), ["6", ""]);
+}
+
+#[test]
+fn a_loop_can_follow_a_beat_that_is_not_a_whole_number_of_frames() {
+    // At 76 beats a minute, beat 19 starts exactly at frame 450. The sequence inside is a
+    // flash at the start of each beat.
+    let content = r#"
+      <Loop durationInFrames={60 / 76 * 30}>
+        <Sequence durationInFrames={1}><Part /></Sequence>
+      </Loop>"#;
+    assert_eq!(texts(content, 449..452), ["", "0", ""]);
+    // The first frame of a beat is less than one frame after the beat itself.
+    let flashes = texts(content, 0..900);
+    assert_eq!(flashes.iter().filter(|text| !text.is_empty()).count(), 38);
+}
+
+#[test]
+fn a_loop_can_end_in_the_middle_of_a_round() {
+    let content = "<Loop durationInFrames={4} times={1.5}><Part /></Loop>";
+    let expected = ["0", "1", "2", "3", "0", "1", "", ""];
+    assert_eq!(texts(content, 0..8), expected);
 }
 
 #[test]

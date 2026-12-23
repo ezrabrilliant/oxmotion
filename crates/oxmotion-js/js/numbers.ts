@@ -4,24 +4,43 @@
 
 export {};
 
-type Options = { minimumFractionDigits?: number; maximumFractionDigits?: number; useGrouping?: boolean };
+type Options = {
+  minimumFractionDigits?: number;
+  maximumFractionDigits?: number;
+  useGrouping?: boolean | "auto" | "always" | "min2";
+};
 const OPTIONS = ["minimumFractionDigits", "maximumFractionDigits", "useGrouping"];
+/** From how many digits on a number gets separators. "min2" wants two digits before the first one. */
+const GROUPING = new Map<unknown, number>([
+  [undefined, 4],
+  [true, 4],
+  ["auto", 4],
+  ["always", 4],
+  ["min2", 5],
+  [false, Infinity],
+]);
 
-function format(value: number, options: Options): string {
+function format(value: number | bigint, options: Options): string {
   const least = digits("minimumFractionDigits", options.minimumFractionDigits) ?? 0;
   const most = digits("maximumFractionDigits", options.maximumFractionDigits) ?? Math.max(least, 3);
   if (least > most) {
     throw new RangeError("toLocaleString(): minimumFractionDigits must not be larger than maximumFractionDigits");
   }
+  const grouped = GROUPING.get(options.useGrouping);
+  if (grouped === undefined) {
+    throw new RangeError(
+      `toLocaleString(): useGrouping must be true, false, "auto", "always" or "min2", got ${JSON.stringify(options.useGrouping)}`,
+    );
+  }
   if (Number.isNaN(value)) return "NaN";
   const sign = value < 0 || Object.is(value, -0) ? "-" : "";
-  const size = Math.abs(value);
+  const size = value < 0 ? -value : value;
   if (size === Infinity) return `${sign}∞`;
   const text = rounded(size, most).toString().padStart(most + 1, "0");
   let whole = text.slice(0, text.length - most);
   let fraction = text.slice(text.length - most);
   while (fraction.length > least && fraction.endsWith("0")) fraction = fraction.slice(0, -1);
-  if (options.useGrouping !== false) whole = whole.replace(/\B(?=(\d{3})+$)/g, ",");
+  if (whole.length >= grouped) whole = whole.replace(/\B(?=(\d{3})+$)/g, ",");
   return sign + whole + (fraction === "" ? "" : `.${fraction}`);
 }
 
@@ -30,7 +49,8 @@ function format(value: number, options: Options): string {
  * String() shows, as browsers do. toFixed() rounds the exact value, which is a bit less than
  * 1.005, so it would be 100.
  */
-function rounded(size: number, digits: number): bigint {
+function rounded(size: number | bigint, digits: number): bigint {
+  if (typeof size === "bigint") return size * 10n ** BigInt(digits);
   const [mantissa, exponent] = size.toExponential().split("e");
   const shown = mantissa.replace(".", "");
   const shift = Number(exponent) - (shown.length - 1) + digits;
@@ -44,19 +64,19 @@ function digits(name: string, value: number | undefined): number | undefined {
   throw new RangeError(`toLocaleString(): ${name} must be a whole number from 0 to 100, got ${String(value)}`);
 }
 
-Object.defineProperty(Number.prototype, "toLocaleString", {
-  value: function toLocaleString(this: number, locale?: unknown, options?: object): string {
-    if (locale !== undefined && locale !== "en-US" && locale !== "en") {
-      throw new RangeError(
-        `toLocaleString(): oxmotion only formats numbers like "en-US", such as 1,234.5 (got ${JSON.stringify(locale)}); to change the separators, use replaceAll()`,
-      );
-    }
-    for (const name of Object.keys(options ?? {})) {
-      if (OPTIONS.includes(name)) continue;
-      throw new RangeError(`toLocaleString(): oxmotion doesn't support the option ${name}, only ${OPTIONS.join(", ")}`);
-    }
-    return format(Number(this), (options ?? {}) as Options);
-  },
-  writable: true,
-  configurable: true,
-});
+function toLocaleString(this: number | bigint, locale?: unknown, options?: object): string {
+  if (locale !== undefined && locale !== "en-US" && locale !== "en") {
+    throw new RangeError(
+      `toLocaleString(): oxmotion only formats numbers like "en-US", such as 1,234.5 (got ${JSON.stringify(locale)}); to change the separators, use replaceAll()`,
+    );
+  }
+  for (const name of Object.keys(options ?? {})) {
+    if (OPTIONS.includes(name)) continue;
+    throw new RangeError(`toLocaleString(): oxmotion doesn't support the option ${name}, only ${OPTIONS.join(", ")}`);
+  }
+  // `this` can also be an object: `new Number(3)`.
+  return format(this.valueOf(), (options ?? {}) as Options);
+}
+for (const prototype of [Number.prototype, BigInt.prototype]) {
+  Object.defineProperty(prototype, "toLocaleString", { value: toLocaleString, writable: true, configurable: true });
+}

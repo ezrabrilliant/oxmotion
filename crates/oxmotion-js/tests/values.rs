@@ -9,7 +9,7 @@ use serde_json::Value;
 /// The value of a JS expression in a project's module.
 fn evaluate(expression: &str) -> Result<Value, JsError> {
     let code = format!(
-        "import {{ Easing, interpolateColors, noise2D, random }} from \"oxmotion\";\n\
+        "import {{ Easing, interpolate, interpolateColors, noise2D, random }} from \"oxmotion\";\n\
          export default {expression};\n"
     );
     let dir = project(&[
@@ -18,6 +18,12 @@ fn evaluate(expression: &str) -> Result<Value, JsError> {
         ("src/check.ts", &code),
     ]);
     load(dir.path())?.evaluate_module("src/check.ts")
+}
+
+/// The number exactly as JS writes it. `evaluate` reads JSON, which can change the last bit.
+fn exact(expression: &str) -> String {
+    let value = evaluate(&format!("String({expression})")).unwrap();
+    value.as_str().unwrap().to_string()
 }
 
 fn numbers(expression: &str) -> Vec<f64> {
@@ -29,10 +35,15 @@ fn numbers(expression: &str) -> Vec<f64> {
 #[test]
 fn random_numbers_only_depend_on_the_seed() {
     // These values must never change: they would move things in videos that exist.
-    let values = numbers(r#"[random("star"), random("star"), random(1), random("1"), random("")]"#);
-    let star = 0.704125817399472;
-    let one = 0.33251127949915826;
-    assert_eq!(values, [star, star, one, one, 0.6689221884589642]);
+    for (expression, expected) in [
+        (r#"random("star")"#, "0.704125817399472"),
+        (r#"random("star")"#, "0.704125817399472"),
+        ("random(1)", "0.33251127949915826"),
+        (r#"random("1")"#, "0.33251127949915826"),
+        (r#"random("")"#, "0.6689221884589642"),
+    ] {
+        assert_eq!(exact(expression), expected, "{expression}");
+    }
 }
 
 #[test]
@@ -55,17 +66,15 @@ fn random_numbers_are_spread_evenly_also_for_similar_seeds() {
 #[test]
 fn noise_is_the_same_everywhere_and_differs_by_seed() {
     // As with `random`, these values must never change.
-    let values = numbers(
-        r#"[noise2D("a", 0.3, 0.4), noise2D("b", 0.3, 0.4), noise2D(7, -12.25, 1e6), noise2D("a", 0, 0)]"#,
-    );
-    // It is 0 at (0, 0), so a movement that starts there starts without a jump.
-    let expected = [
-        -0.512038148836468,
-        0.1857223126320877,
-        0.3703652702995645,
-        0.0,
-    ];
-    assert_eq!(values, expected);
+    for (expression, expected) in [
+        (r#"noise2D("a", 0.3, 0.4)"#, "-0.512038148836468"),
+        (r#"noise2D("b", 0.3, 0.4)"#, "0.18572231263208766"),
+        ("noise2D(7, -12.25, 1e6)", "0.3703652702995645"),
+        // A movement that starts there starts without a jump.
+        (r#"noise2D("a", 0, 0)"#, "0"),
+    ] {
+        assert_eq!(exact(expression), expected, "{expression}");
+    }
 }
 
 #[test]
@@ -169,7 +178,19 @@ fn wrong_arguments_are_errors() {
         ),
         (
             r#"interpolateColors(0, [0, 1, 2], ["red", "blue"])"#,
-            "must have the same length",
+            "interpolateColors: inputRange (3 values) and colors (2 values) must have the same length",
+        ),
+        (
+            r#"interpolateColors(NaN, [0, 1], ["red", "blue"])"#,
+            "interpolateColors: input must be a number, got NaN",
+        ),
+        (
+            r#"interpolateColors(0.5, [0, 1], ["red", "blue"], { easing: () => NaN })"#,
+            "interpolateColors: the easing returned NaN",
+        ),
+        (
+            "interpolate(0, [1, 0], [0, 1])",
+            "interpolate: inputRange must be strictly increasing, got [1, 0]",
         ),
     ] {
         let error = evaluate(expression).unwrap_err().to_string();
@@ -210,6 +231,21 @@ fn numbers_have_separators() {
             r#"(1234.5).toLocaleString("en-US", { useGrouping: false, minimumFractionDigits: 4 })"#,
             "1234.5000",
         ),
+        (
+            r#"(1234).toLocaleString("en-US", { useGrouping: "min2" })"#,
+            "1234",
+        ),
+        (
+            r#"(12345).toLocaleString("en-US", { useGrouping: "min2" })"#,
+            "12,345",
+        ),
+        ("(-1234567n).toLocaleString()", "-1,234,567"),
+        (
+            r#"(1234n).toLocaleString("en-US", { minimumFractionDigits: 2 })"#,
+            "1,234.00",
+        ),
+        ("(0n).toLocaleString()", "0"),
+        ("new Number(1234).toLocaleString()", "1,234"),
     ];
     for (expression, expected) in cases {
         assert_eq!(evaluate(expression).unwrap(), expected, "{expression}");
@@ -234,6 +270,10 @@ fn number_formats_that_do_not_exist_are_errors() {
         (
             r#"(1).toLocaleString("en-US", { minimumFractionDigits: 3, maximumFractionDigits: 1 })"#,
             "minimumFractionDigits must not be larger",
+        ),
+        (
+            r#"(1).toLocaleString("en-US", { useGrouping: "foo" as any })"#,
+            r#"useGrouping must be true, false, "auto", "always" or "min2", got "foo""#,
         ),
     ];
     for (expression, message) in cases {

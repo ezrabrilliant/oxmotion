@@ -178,17 +178,31 @@ function expandComponent(element: OxElement, parent: number | null, parentKind: 
   }
 }
 
+/**
+ * The whole number next to `value`, if only rounding errors lie between them: 0.28 * 25 is
+ * 7.000000000000001 in JS. Without this, a part of that length would show one frame too many,
+ * and the next one would start with frame 0.999.
+ */
+function snap(value: number): number {
+  const whole = Math.round(value);
+  // The sum turns -0 into 0.
+  return Math.abs(value - whole) < ROUNDING ? whole + 0 : value;
+}
+/** More than all rounding errors together, and less than anyone can see. */
+const ROUNDING = 1e-6;
+
 /** The prop `name` of a timing element: a finite number, or `initial` if it isn't set. */
 function finite(element: OxElement, name: string, initial: number): number {
   const value = element.props[name] ?? initial;
-  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "number" && Number.isFinite(value)) return snap(value);
   throw new Error(`${describe(element)} ${name} must be a finite number, got ${describe(value)}${at(element.source)}`);
 }
 
 /** Like `finite`, for a number of frames or rounds. Infinity is one, and stands for no end. */
 function positive(element: OxElement, name: string, initial?: number): number {
   const value = element.props[name] ?? initial;
-  if (typeof value === "number" && value > 0) return value;
+  // Snapping can leave nothing of a tiny number.
+  if (typeof value === "number" && value > 0) return snap(value) || value;
   throw new Error(`${describe(element)} ${name} must be a positive number, got ${describe(value)}${at(element.source)}`);
 }
 
@@ -217,7 +231,7 @@ function expandSequence(element: OxElement, parent: number | null, parentKind: P
   s.warnings.push(...unknownProps("<Sequence>", props, SEQUENCE_PROPS, element.source));
   const from = finite(element, "from", 0);
   const duration = positive(element, "durationInFrames", Infinity);
-  const local = useCurrentFrame() - from;
+  const local = snap(useCurrentFrame() - from);
   if (local < 0 || local >= duration) return;
   expandAt(element, local, `<Sequence from={${from}}>`, parent, parentKind);
 }
@@ -229,10 +243,10 @@ function expandLoop(element: OxElement, parent: number | null, parentKind: Paren
   const duration = positive(element, "durationInFrames");
   const times = positive(element, "times", Infinity);
   const frame = useCurrentFrame();
-  const round = Math.floor(frame / duration);
-  if (round >= times) return;
-  // An endless round is over never, and 0 * Infinity isn't a number.
-  const local = round === 0 ? frame : frame - round * duration;
+  // Half a round at the end is possible: a loop with `times={1.5}`.
+  if (frame >= snap(times * duration)) return;
+  const past = frame % duration;
+  const local = duration - past < ROUNDING ? 0 : snap(past);
   expandAt(element, local, `<Loop durationInFrames={${duration}}>`, parent, parentKind);
 }
 
@@ -246,13 +260,13 @@ function expandSeries(element: OxElement, parent: number | null, parentKind: Par
   parts.forEach((part, i) => {
     const props = part.props as SeriesSequenceProps;
     s.warnings.push(...unknownProps("<Series.Sequence>", props, SERIES_SEQUENCE_PROPS, part.source));
-    start += finite(part, "offset", 0);
+    start = snap(start + finite(part, "offset", 0));
     const duration = positive(part, "durationInFrames", Infinity);
     if (duration === Infinity && i < parts.length - 1) {
       throw new Error(`<Series.Sequence> needs durationInFrames, because another one follows it${at(part.source)}`);
     }
-    const local = useCurrentFrame() - start;
-    start += duration;
+    const local = snap(useCurrentFrame() - start);
+    start = snap(start + duration);
     if (local < 0 || local >= duration) return;
     expandAt(part, local, `<Series.Sequence> ${i + 1}`, parent, parentKind);
   });

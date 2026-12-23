@@ -11,13 +11,13 @@ export type InterpolateOptions = {
   extrapolateRight?: ExtrapolateType;
 };
 
-function checkRange(name: string, range: readonly number[]): void {
+function checkRange(caller: string, name: string, range: readonly number[]): void {
   if (!Array.isArray(range) || range.length < 2) {
-    throw new Error(`interpolate: ${name} must have at least 2 values`);
+    throw new Error(`${caller}: ${name} must have at least 2 values`);
   }
   for (const v of range) {
     if (typeof v !== "number" || !Number.isFinite(v)) {
-      throw new Error(`interpolate: ${name} must contain only finite numbers, got ${String(v)}`);
+      throw new Error(`${caller}: ${name} must contain only finite numbers, got ${String(v)}`);
     }
   }
 }
@@ -32,15 +32,31 @@ export function interpolate(
   outputRange: readonly number[],
   options: InterpolateOptions = {},
 ): number {
-  if (typeof input !== "number") throw new Error(`interpolate: input must be a number, got ${typeof input}`);
-  checkRange("inputRange", inputRange);
-  checkRange("outputRange", outputRange);
+  return interpolateFor("interpolate", "outputRange", input, inputRange, outputRange, options);
+}
+
+/**
+ * `interpolate` for another function: `caller` is its name, and `output` that of its values,
+ * for messages.
+ * @internal
+ */
+export function interpolateFor(
+  caller: string,
+  output: string,
+  input: number,
+  inputRange: readonly number[],
+  outputRange: readonly number[],
+  options: InterpolateOptions,
+): number {
+  if (typeof input !== "number") throw new Error(`${caller}: input must be a number, got ${typeof input}`);
+  checkRange(caller, "inputRange", inputRange);
+  checkRange(caller, output, outputRange);
   if (inputRange.length !== outputRange.length) {
-    throw new Error(`interpolate: inputRange (${inputRange.length} values) and outputRange (${outputRange.length} values) must have the same length`);
+    throw new Error(`${caller}: inputRange (${inputRange.length} values) and ${output} (${outputRange.length} values) must have the same length`);
   }
   for (let i = 1; i < inputRange.length; i++) {
     if (!(inputRange[i] > inputRange[i - 1])) {
-      throw new Error(`interpolate: inputRange must be strictly increasing, got [${inputRange.join(", ")}]`);
+      throw new Error(`${caller}: inputRange must be strictly increasing, got [${inputRange.join(", ")}]`);
     }
   }
   const easing = options.easing ?? ((t: number) => t);

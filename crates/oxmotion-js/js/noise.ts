@@ -33,7 +33,7 @@ const Y: readonly number[] = [0, C, B, A, 1, A, B, C, 0, -C, -B, -A, -1, -A, -B,
 
 /** From square cells to triangles, and back. */
 const SKEW = 0.3660254037844386, UNSKEW = 0.21132486540518713;
-/** The largest sum of three corners is 1/99.207. */
+/** The largest sum of three corners is 1/99.204. */
 const SCALE = 99.2;
 
 /**

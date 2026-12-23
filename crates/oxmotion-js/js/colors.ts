@@ -1,6 +1,6 @@
 import type { EasingFn } from "./easing.ts";
 import { describe } from "./element.ts";
-import { interpolate } from "./interpolate.ts";
+import { interpolateFor } from "./interpolate.ts";
 import { native } from "./native.ts";
 
 export type InterpolateColorsOptions = {
@@ -25,12 +25,16 @@ export function interpolateColors(
     if (!rgba) throw new Error(`interpolateColors: ${describe(color)} isn't a colour`);
     return rgba;
   });
-  const mix = (channel: (rgba: number[]) => number) =>
-    interpolate(input, inputRange, parsed.map(channel), {
+  if (Number.isNaN(input)) throw new Error("interpolateColors: input must be a number, got NaN");
+  const mix = (channel: (rgba: number[]) => number) => {
+    const value = interpolateFor("interpolateColors", "colors", input, inputRange, parsed.map(channel), {
       ...options,
       extrapolateLeft: "clamp",
       extrapolateRight: "clamp",
     });
+    if (Number.isNaN(value)) throw new Error("interpolateColors: the easing returned NaN");
+    return value;
+  };
   // As in CSS, a colour counts as much as it can be seen. So red fades to "transparent",
   // which is a transparent black, without getting darker.
   const alpha = Math.min(1, Math.max(0, mix((rgba) => rgba[3] / 255)));

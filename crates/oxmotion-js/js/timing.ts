@@ -27,7 +27,7 @@ export function Sequence(_props: SequenceProps): null {
 export type LoopProps = {
   /** How many frames one round takes. */
   durationInFrames: number;
-  /** How many rounds there are; after them, the children are gone [default: no end]. */
+  /** How many rounds there are; after them, the children are gone. 1.5 ends in the middle of the second one [default: no end]. */
   times?: number;
   /** A label for the loop. oxmotion accepts it and doesn't use it yet. */
   name?: string;
