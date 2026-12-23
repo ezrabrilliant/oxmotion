@@ -315,13 +315,16 @@ Remotion's source code, which isn't OSI-licensed.
     core. vello_cpu 0.5 can't filter on several threads, so frames with a blur or a blurred
     shadow use one.
   - **GPU: `vello_gpu` 0.5** on native wgpu 30: DirectX 12 or Vulkan on Windows, Metal on
-    macOS, Vulkan on Linux. **The `webgl` feature stays off.**
+    macOS, Vulkan on Linux. **The `webgl` feature stays off.** It can't draw glyphs that are
+    pictures, as in Apple's emoji font, so oxmotion turns each one into a texture.
+- One painter turns display lists into vello's calls. It is written against a small `Canvas`
+  trait, which both backends implement, so they can't drift apart.
 - Layers that vello provides: clip, blend modes, opacity, Gaussian blur, drop shadow.
 - Post-v0.1, implemented by oxmotion itself in this crate: mask layers and colour filters
   (`brightness`, `grayscale`, `hue-rotate`, …).
 - Output is premultiplied RGBA8. Before encoding to H.264, frames are composited over opaque
   black.
-- **Limits of vello_cpu 0.5:** blurs are capped at a standard deviation of 600 frame pixels, and drop shadows thousands of pixels away aren't drawn in the right place. Plan 1b lists the details.
+- **Limits of vello_cpu 0.5:** blurs are capped at a standard deviation of 600 frame pixels, and drop shadows thousands of pixels away aren't drawn in the right place. Plan 1b lists the details. On the GPU, extreme blurs are capped earlier if its textures can't be as large.
 
 ---
 
@@ -358,21 +361,30 @@ Remotion's source code, which isn't OSI-licensed.
 ### 7.2 GPU export (`--gpu`)
 
 ```
-time ─▶          t1            t2            t3
-CPU workers   build N+2     build N+3     build N+4   (JS → layout → vello Scene)
-GPU thread    render N+1    render N+2    render N+3
-copy-back     read N        read N+1      read N+2
-FFmpeg        encode N−1    encode N      encode N+1
+time ─▶
+worker 1   JS → layout → scene ─▶ wait ─▶ copy   JS → layout → scene ─▶ wait …
+worker 2       JS → layout → scene ─▶ wait ─▶ copy   JS → layout → scene …
+GPU                              ▇ frame 0  ▇ frame 1            ▇ frame 2 …
+FFmpeg                                       frame 0   frame 1 …
 ```
 
-- Workers build the `vello_gpu::Scene` themselves (the type is `Send`) and pass it to a
-  single GPU thread.
-- The GPU thread renders into a **ring of 3 slots**. Each slot has a texture and a staging
-  buffer, so the GPU keeps working while earlier frames are copied back (`map_async`).
+- The export is the same as in 7.1. Only the rasterizer of each worker is another one, so
+  the window, the frame order, cancelling and the `.part` file work the same.
+- **All workers share one GPU** (one wgpu device and queue). Each has its own vello renderer,
+  texture and copy buffer, because vello's glyph resources belong to one renderer. While one
+  worker waits for its frame, the others keep the GPU busy.
+- **`--concurrency`** is by default the same as in 7.1, but at most 6. On a Ryzen 7 8700F
+  with an RTX 4070 SUPER, 150 heavy frames took 2.6 s with 6 workers and 3.3 s with 15.
 - **Readback padding:** wgpu copies rows in multiples of 256 bytes. A 1080-wide frame is
   4320 bytes per row, so each row is padded to 4352 bytes and the padding is removed on the
   CPU. A 1920-wide frame (7680 bytes) needs no padding, so tests must cover widths that do.
-- Frames then go through the same reorder buffer and FFmpeg stage as in 7.1.
+- **Frame size:** each side can be up to the GPU's texture limit minus 408 pixels, which
+  leaves room for blurs. That is 15976 with DirectX 12, and 32360 with Vulkan on an RTX 4070.
+- **Choosing the GPU:** wgpu picks the fastest one. The command prints its name.
+  `WGPU_BACKEND` can name another interface. With `OXMOTION_GPU=software`, a driver that
+  draws on the processor is used, for tests.
+- **A GPU that fails** during the render (its driver restarts, or its memory is full) ends the
+  render with exit code 2. vello_gpu 0.5 panics when that happens, which is caught.
 
 ### 7.3 Output and cancellation
 
@@ -546,7 +558,7 @@ oxmotion preview [entry]                   open the preview (default entry: src/
 oxmotion render <composition> [options]    export a video
     -o, --output <file>       default: out/<composition>.mp4
     --gpu                     draw on the GPU (error if no usable GPU)
-    --concurrency <n>         number of workers
+    --concurrency <n>         number of workers (default: cores − 1, with --gpu at most 6)
     --props <json|file>       override defaultProps
     --frames <a-b>            render frames a to b, inclusive
     --crf <n>                 H.264 quality (default 18)
@@ -556,7 +568,7 @@ oxmotion licenses                          print the licences of oxmotion and it
 ```
 
 Exit codes: `0` success, `1` render error, `2` usage or environment error (bad flag, FFmpeg
-missing, no GPU for `--gpu`, output that can't be written, unknown composition or frame,
+missing, no GPU for `--gpu` or one that fails, output that can't be written, unknown composition or frame,
 invalid props, missing `src/index.tsx`), `130` a `render` cancelled with Ctrl+C or, on
 Unix, SIGTERM.
 
@@ -581,7 +593,9 @@ Unix, SIGTERM.
 | CommonJS or Node built-in import | Names the package or module and says v0.1 supports ESM only |
 | FFmpeg missing or too old | Checked before frame 0, with an install hint for the user's OS |
 | FFmpeg crashes | Its exit code and the last 20 lines of its stderr |
-| `--gpu` with no usable GPU | Error (exit code 2), not a silent fallback, because a hidden 5× slowdown is worse than an error. The preview falls back to the CPU and shows a banner |
+| `--gpu` with no usable GPU | Error (exit code 2), not a silent fallback, because a hidden slowdown is worse than an error. A driver that draws on the processor doesn't count as a GPU. The preview falls back to the CPU and shows a banner |
+| The GPU fails during a render | Its name and what went wrong first (exit code 2) |
+| A frame too large for the GPU | The size, the GPU's name and its limit (exit code 2) |
 | A character from a font that wasn't named | A warning with the character, the named fonts and the font that draws it |
 | A character that no tried font has | A warning that names it |
 | Output that can't be replaced | Refused before the first frame (exit code 2). If it only shows after the render, the finished video stays in the `.part` file, and the error says so |
@@ -591,7 +605,7 @@ Unix, SIGTERM.
 The known exceptions to "Nothing fails or degrades silently":
 - Warnings about characters are lost when the same frame fails before it is painted.
 - A frame's JS warnings are lost if its JS threw.
-- The limits of the CPU rasterizer (section 6) are silent.
+- The limits of the rasterizers (section 6) are silent.
 - An emoji that is also a plain character, such as ❤️, is drawn by Inter in the text's
   colour, without a warning.
 - Thai, Lao, Khmer and Burmese text, which has no spaces between words, doesn't wrap inside
@@ -649,15 +663,19 @@ pixel blob.
   snapshots would depend on which fonts the machine has.
 - When a test fails, it writes `actual.png` and `diff.png` (changed pixels in magenta) to
   `target/snapshots/`. `cargo xtask bless` accepts the new output.
-- **GPU:** the same scenes are rendered with vello_gpu and compared with the CPU PNGs. The
-  starting tolerance is ≤ 2/255 per channel on ≤ 0.1% of pixels, calibrated in milestone 1.
+- **GPU:** the same scenes are rendered with vello_gpu and compared with what vello_cpu
+  draws. A channel may differ by up to 4/255, and by more than 2/255 on at most 0.5% of the
+  pixels: blurs and shadows do. The unit tests of `oxmotion-raster` also draw each frame on
+  both, and allow 4/255.
+- The GPU parts of all tests run only if `OXMOTION_GPU` is `hardware` or `software`. A plain
+  `cargo test` needs no GPU.
 
 ### 13.4 GPU tests without a GPU, and end-to-end tests
 
 - **Software GPU drivers in CI.** GitHub Actions has no GPU, so the GPU snapshot tests run
-  on lavapipe (Vulkan, Linux) and WARP (DX12, Windows), selected with wgpu's
-  `force_fallback_adapter`. These drivers are slow but run the same vello_gpu code, so CI
-  catches readback padding bugs, ring-slot ordering bugs and shader validation errors.
+  on lavapipe (Vulkan, Linux) and WARP (DX12, Windows), selected with
+  `OXMOTION_GPU=software`. These drivers are slow but run the same vello_gpu code, so CI
+  catches readback padding bugs, mixed-up frames and shader validation errors.
   `cargo xtask test-gpu` runs the same tests on a real GPU before each release.
 - **Frame barcode.** A test scene draws its own frame number as 16 black-and-white blocks.
   CI renders 90 frames with `--concurrency 8` (and `--gpu` on the software drivers), decodes
@@ -730,11 +748,11 @@ oxmotion/
 │  ├─ oxmotion-js/        oxc transform, module loader (oxc_resolver), JsEngine trait + QuickJS,
 │  │  └─ js/              JSX runtime and expand pass; js/ holds the built-in "oxmotion" module in TS
 │  ├─ oxmotion-scene/     CSS parsing + cache, styles, taffy layout, parley text → DisplayList
-│  ├─ oxmotion-raster/    Rasterizer trait: cpu (vello_cpu), gpu (vello_gpu, feature "gpu"), readback ring
+│  ├─ oxmotion-raster/    Rasterizer trait: cpu (vello_cpu), gpu (vello_gpu); the painter both share
 │  ├─ oxmotion-media/     shared assets: images, SVG, fonts, video decoder per source, audio decode + mixer
 │  ├─ oxmotion-encode/    FFmpeg discovery and version check, raw-video sink, final mux
 │  ├─ oxmotion-render/    orchestrator and embeddable Rust API: worker pool, reorder window,
-│  │                      GPU pipeline, timeline pass, clip stitcher
+│  │                      timeline pass, clip stitcher
 │  ├─ oxmotion-preview/   egui app, reload controller, cpal playback
 │  └─ oxmotion/           the CLI binary: new · preview · render · still   (cargo install oxmotion)
 ├─ packages/oxmotion/     npm package: TypeScript types only (JSX, components, helpers, style props)
@@ -784,7 +802,7 @@ Each milestone gets its own implementation plan. The first plan covers milestone
   (colour and gradients), border, radius, boxShadow, opacity, 2D transform, `filter: blur()`
   and `drop-shadow()`, mixBlendMode, `overflow: hidden`; the text properties; `loadFont`.
 - `oxmotion-raster`: the CPU and GPU backends.
-- `oxmotion-encode` (H.264) and `oxmotion-render` (workers, reorder window, GPU ring).
+- `oxmotion-encode` (H.264) and `oxmotion-render` (workers, reorder window).
 - The CLI's `render` and `still` commands.
 - The unit, stage, pixel and barcode tests.
 - **The benchmark (section 14), with results committed.**
@@ -821,7 +839,7 @@ Each milestone gets its own implementation plan. The first plan covers milestone
 | Crate / tool | Version | Note |
 |---|---|---|
 | `vello_cpu` | 0.5.0 | `multithreading` feature is optional (rayon) |
-| `vello_gpu` | 0.5.0 | depends on wgpu ^30; `webgl` is an optional feature, left off; `Scene` is `Send` |
+| `vello_gpu` | 0.5.0 | depends on wgpu ^30; `webgl` is an optional feature, left off; its glyph resources belong to one renderer |
 | `wgpu` | 30.x | 31.0.1 exists, but vello_gpu 0.5 and egui-wgpu 0.38 both require 30 |
 | `egui`, `eframe`, `egui-wgpu` | 0.38.0 | egui-wgpu depends on wgpu ^30 |
 | `rquickjs` | 0.15.0 | `Runtime` is `Send` only with `parallel`; memory limit doesn't work with custom allocators |
@@ -850,9 +868,9 @@ These start with the values below. Milestone 1 measures them and updates this sp
 
 | Value | Starting point |
 |---|---|
-| Default `--concurrency` | logical cores − 1 |
+| Default `--concurrency` | logical cores − 1; with `--gpu` at most 6 (measured) |
 | Reorder window | 2 × workers, max 512 MB |
-| GPU vs CPU snapshot tolerance | ≤ 2/255 per channel on ≤ 0.1% of pixels |
+| GPU vs CPU snapshot tolerance | ≤ 4/255 per channel, and > 2/255 on ≤ 0.5% of pixels (measured) |
 | CPU snapshot tolerance off the reference platform | ±1 per channel |
 | JS time budget per frame | 10 s render, 2 s preview |
 | JS memory limit per runtime | 512 MB |

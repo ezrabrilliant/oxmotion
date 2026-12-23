@@ -5,7 +5,7 @@
 oxmotion isn't fast because your code becomes Rust.
 It's fast because there's no browser in the way.
 
-> **Status: early development.** Silent videos made of shapes and text render today, on the CPU. The GPU path, the preview window, images and audio come next. Star or watch the repo to follow along.
+> **Status: early development.** Silent videos made of shapes and text render today, on the CPU or the GPU. The preview window, images and audio come next. Star or watch the repo to follow along.
 
 ## The idea
 
@@ -71,6 +71,8 @@ Both commands take `--props`, so one composition makes many videos: `--props '{ 
 
 `<Text>` uses the built-in font Inter unless you name another, so it looks the same on every machine. Fonts of your own go in `public/`: `loadFont({ family: "Brand", src: staticFile("Brand.ttf") })`, then `fontFamily: "Brand"`. Installed fonts work by their name too (on Linux, they're found through fontconfig). oxmotion warns when a character comes from a font you didn't name.
 
+With `--gpu`, both commands draw on the GPU: `oxmotion render Intro --gpu`. That pays off for heavy frames with large blurs and shadows. Simple videos are as fast or faster without it, because there FFmpeg or your own code takes most of the time. Without a usable GPU, `--gpu` is an error.
+
 `console.log` prints to the terminal, with the frame and the line in your code: `[log] src/index.tsx:4:11: frame 12: 0.8`. To look at one frame only, use `oxmotion still Intro --frame 12`.
 
 ## How it works
@@ -84,19 +86,18 @@ Both commands take `--props`, so one composition makes many videos: `--props '{ 
 ```
 
 - Your TSX runs as JavaScript inside oxmotion. It only *describes* each frame and is never compiled to Rust.
-- Layout, text shaping and drawing happen in Rust, on the CPU today; drawing will also run on the GPU. FFmpeg encodes the video.
-- On the GPU, oxmotion will use DirectX 12, Vulkan or Metal through wgpu. No WebGL and no browser are involved.
+- Layout, text shaping and drawing happen in Rust, on the CPU. With `--gpu`, the GPU does the drawing. FFmpeg encodes the video.
+- On the GPU, oxmotion uses DirectX 12, Vulkan or Metal through wgpu. No WebGL and no browser are involved.
 - Rendering needs one binary plus FFmpeg: no Chrome, and no Node.js.
 
 ## Planned for v0.1
 
-Today: `useCurrentFrame`, `interpolate`, `spring` and `<Sequence>`; `<Fill>`, `<Box>` and `<Text>`; flexbox, gradients, shadows, transforms, blur and blend modes; and MP4 export on the CPU.
+Today: `useCurrentFrame`, `interpolate`, `spring` and `<Sequence>`; `<Fill>`, `<Box>` and `<Text>`; flexbox, gradients, shadows, transforms, blur and blend modes; and MP4 export on the CPU or the GPU.
 
 - `<Series>`
 - `<Img>`, `<Svg>`, `<Path>`, `<Audio>`, `<Video>`
 - Clip paths
 - A preview window that reloads instantly on save, drawn on the GPU
-- MP4 export on the GPU (`--gpu`)
 - A published benchmark, so the speed claim can be checked rather than taken on trust
 
 ## License
