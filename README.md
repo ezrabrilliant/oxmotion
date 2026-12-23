@@ -31,6 +31,18 @@ export function Intro() {
 }
 ```
 
+## How fast is it?
+
+Three videos of 300 frames in 1920×1080, written once for oxmotion and once for [Remotion](https://www.remotion.dev), which draws with a browser. The times go from the start of the command to the finished MP4, on an 8-core Ryzen 7 8700F with an RTX 4070 SUPER:
+
+| | Remotion | oxmotion | oxmotion `--gpu` |
+|---|---|---|---|
+| A title card | 5.7 s | **1.3 s** (4.5×) | 1.6 s (3.5×) |
+| 200 turning boxes with shadows and blurs | 12.2 s | 6.3 s (1.9×) | **3.9 s** (3.1×) |
+| Sentences that spring in word by word | 5.7 s | **1.4 s** (4.1×) | 1.8 s (3.2×) |
+
+Remotion ran at the fastest settings we found for each video, and the time it needs to bundle a project isn't counted. Encoding is part of every time: x264 alone takes 1.1 s of the first video. These are three videos on one machine, so yours may give other numbers. [How it was measured](bench/README.md), [all results](bench/results/2026-12-23-ryzen-8700f-rtx-4070s.md), and `cargo xtask bench` runs it on your machine.
+
 ## Try it
 
 You need [Rust](https://rustup.rs), a C compiler, which builds the JavaScript engine, and [FFmpeg](https://ffmpeg.org) 6 or newer. In a clone of this repo:
@@ -98,7 +110,6 @@ Today: `useCurrentFrame`, `interpolate`, `spring` and `<Sequence>`; `<Fill>`, `<
 - `<Img>`, `<Svg>`, `<Path>`, `<Audio>`, `<Video>`
 - Clip paths
 - A preview window that reloads instantly on save, drawn on the GPU
-- A published benchmark, so the speed claim can be checked rather than taken on trust
 
 ## License
 

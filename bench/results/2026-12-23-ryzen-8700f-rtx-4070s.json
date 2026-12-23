@@ -1,0 +1,253 @@
+{
+  "bundling": {
+    "again": 2.706156,
+    "first": 9.4262711
+  },
+  "date": "2026-12-23",
+  "machine": {
+    "cpu": "AMD Ryzen 7 8700F 8-Core Processor",
+    "gpu": "NVIDIA GeForce RTX 4070 SUPER (Vulkan)",
+    "memory_gb": 32.0,
+    "os": "Windows 11 Pro",
+    "threads": 16
+  },
+  "runs": 5,
+  "scenes": [
+    {
+      "encoding": 1.138,
+      "oxmotion": {
+        "drawing": 0.235,
+        "export": 1.2543263,
+        "exports": [
+          1.2473759,
+          1.2547933,
+          1.2514425,
+          1.2543263,
+          1.2563214999999999
+        ],
+        "memory_mb": 1552,
+        "still": 0.0522255
+      },
+      "oxmotion_gpu": {
+        "drawing": 0.556,
+        "export": 1.6410776999999999,
+        "exports": [
+          1.6410776999999999,
+          1.6753616999999998,
+          1.6343363,
+          1.6473343,
+          1.6404763999999998
+        ],
+        "memory_mb": 1700,
+        "still": 0.405323
+      },
+      "remotion": {
+        "concurrency": 15,
+        "export": 5.706097,
+        "exports": [
+          5.706097,
+          5.532224,
+          5.6019964,
+          5.7732472,
+          5.7891352000000005
+        ],
+        "gl": "angle",
+        "memory_mb": 3261,
+        "still": 1.4710718,
+        "tried": [
+          {
+            "concurrency": 4,
+            "gl": null,
+            "seconds": 7.7143985
+          },
+          {
+            "concurrency": 8,
+            "gl": null,
+            "seconds": 6.4718638
+          },
+          {
+            "concurrency": 15,
+            "gl": null,
+            "seconds": 6.1191756999999996
+          },
+          {
+            "concurrency": 4,
+            "gl": "angle",
+            "seconds": 7.2887147
+          },
+          {
+            "concurrency": 8,
+            "gl": "angle",
+            "seconds": 5.9971846
+          },
+          {
+            "concurrency": 15,
+            "gl": "angle",
+            "seconds": 5.6919176
+          }
+        ]
+      },
+      "scene": "simple-spring"
+    },
+    {
+      "encoding": 2.968,
+      "oxmotion": {
+        "drawing": 3.794,
+        "export": 6.3352704,
+        "exports": [
+          6.3119422,
+          6.3031957,
+          6.3541551,
+          6.3352704,
+          6.4428444
+        ],
+        "memory_mb": 1497,
+        "still": 0.4002933
+      },
+      "oxmotion_gpu": {
+        "drawing": 1.435,
+        "export": 3.8828575,
+        "exports": [
+          3.8828575,
+          3.8833039,
+          3.880242,
+          3.9126066,
+          3.86432
+        ],
+        "memory_mb": 2428,
+        "still": 0.5620309
+      },
+      "remotion": {
+        "concurrency": 8,
+        "export": 12.1739176,
+        "exports": [
+          12.1096976,
+          12.2704216,
+          12.2067943,
+          12.1739176,
+          12.0122429
+        ],
+        "gl": null,
+        "memory_mb": 2143,
+        "still": 1.3922997,
+        "tried": [
+          {
+            "concurrency": 4,
+            "gl": null,
+            "seconds": 13.110481
+          },
+          {
+            "concurrency": 8,
+            "gl": null,
+            "seconds": 11.8193801
+          },
+          {
+            "concurrency": 15,
+            "gl": null,
+            "seconds": 12.0225892
+          },
+          {
+            "concurrency": 4,
+            "gl": "angle",
+            "seconds": 18.7342652
+          },
+          {
+            "concurrency": 8,
+            "gl": "angle",
+            "seconds": 17.6917419
+          },
+          {
+            "concurrency": 15,
+            "gl": "angle",
+            "seconds": 17.6320662
+          }
+        ]
+      },
+      "scene": "layer-heavy"
+    },
+    {
+      "encoding": 1.289,
+      "oxmotion": {
+        "drawing": 0.244,
+        "export": 1.3733813000000001,
+        "exports": [
+          1.3731366999999999,
+          1.3755112,
+          1.3857472,
+          1.371588,
+          1.3733813000000001
+        ],
+        "memory_mb": 1549,
+        "still": 0.0385937
+      },
+      "oxmotion_gpu": {
+        "drawing": 0.559,
+        "export": 1.7937827,
+        "exports": [
+          1.7937827,
+          1.7752837000000001,
+          1.8250313,
+          1.8224580000000001,
+          1.7799323
+        ],
+        "memory_mb": 1748,
+        "still": 0.3887954
+      },
+      "remotion": {
+        "concurrency": 15,
+        "export": 5.6695088,
+        "exports": [
+          5.6695088,
+          5.6749382,
+          5.7741322,
+          5.6502151000000005,
+          5.5942693
+        ],
+        "gl": "angle",
+        "memory_mb": 3180,
+        "still": 1.3146739,
+        "tried": [
+          {
+            "concurrency": 4,
+            "gl": null,
+            "seconds": 8.0667668
+          },
+          {
+            "concurrency": 8,
+            "gl": null,
+            "seconds": 6.2044528
+          },
+          {
+            "concurrency": 15,
+            "gl": null,
+            "seconds": 5.7629152
+          },
+          {
+            "concurrency": 4,
+            "gl": "angle",
+            "seconds": 8.284267
+          },
+          {
+            "concurrency": 8,
+            "gl": "angle",
+            "seconds": 6.5144453
+          },
+          {
+            "concurrency": 15,
+            "gl": "angle",
+            "seconds": 5.6990519
+          }
+        ]
+      },
+      "scene": "kinetic-text"
+    }
+  ],
+  "versions": {
+    "ffmpeg": "ffmpeg version 9.0.1-full_build-www.gyan.dev Copyright (c) 2000-2026 the FFmpeg developers",
+    "node": "v24.19.0",
+    "oxmotion": "1594689",
+    "remotion": "4.0.551",
+    "remotion_chrome": "158.0.8127.2-remotion-v3",
+    "remotion_ffmpeg": "ffmpeg version n7.1 Copyright (c) 2000-2024 the FFmpeg developers"
+  }
+}

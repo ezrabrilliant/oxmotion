@@ -8,7 +8,7 @@ How long does oxmotion take to export a video, compared with [Remotion](https://
 cargo xtask bench --name my-machine
 ```
 
-It needs Rust, FFmpeg 6 or later on your `PATH`, Node.js with npm, a GPU, and about 20 minutes. The first run downloads Remotion and the browser it renders with (Chrome Headless Shell). Close other programs first. `--runs 1` is a quick try.
+It needs Rust, FFmpeg 6 or later on your `PATH`, Node.js with npm, a GPU, and about 20 minutes. The first run downloads Remotion and the browser it renders with (Chrome Headless Shell). Close other programs first, and don't run it in a folder that a cloud service synchronises: uploading Remotion's packages would slow everything down. `--runs 1` is a quick try.
 
 The results are written to `results/<date>-<name>`: a page (`.md`), every measured time (`.json`), and pictures of both videos side by side (`.jpg`). They contain the model of your processor and GPU, the amount of memory, the system and the versions, and nothing else about you.
 
