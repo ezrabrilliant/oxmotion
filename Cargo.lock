@@ -1456,6 +1456,7 @@ dependencies = [
  "glifo",
  "oxmotion-core",
  "thiserror",
+ "vello_common",
  "vello_cpu",
 ]
 

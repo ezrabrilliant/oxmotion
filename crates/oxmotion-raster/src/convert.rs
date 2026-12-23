@@ -5,10 +5,10 @@ use std::sync::Arc;
 use oxmotion_core::{
     BlendMode, Color, Filter, FontData, Gradient, GradientKind, RoundedRect, Shape, Transform,
 };
-use vello_cpu::color::{AlphaColor, Srgb};
-use vello_cpu::filter_effects::{self, EdgeMode, FilterGraph, FilterPrimitive};
-use vello_cpu::kurbo::{Affine, BezPath, Point, Rect, Vec2};
-use vello_cpu::peniko::{self, Blob, ColorStop, Mix};
+use vello_common::color::{AlphaColor, Srgb};
+use vello_common::filter_effects::{self, EdgeMode, FilterGraph, FilterPrimitive};
+use vello_common::kurbo::{Affine, BezPath, Point, Rect, Vec2};
+use vello_common::peniko::{self, Blob, ColorStop, Mix};
 
 /// How far a Bézier curve's control points lie along the tangents when it stands in for
 /// a quarter of an ellipse: 4/3 · (√2 − 1).

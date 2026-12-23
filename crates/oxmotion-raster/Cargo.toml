@@ -11,6 +11,7 @@ repository.workspace = true
 oxmotion-core.workspace = true
 glifo.workspace = true
 thiserror.workspace = true
+vello_common.workspace = true
 vello_cpu.workspace = true
 
 [lints]

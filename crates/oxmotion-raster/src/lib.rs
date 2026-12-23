@@ -1,7 +1,11 @@
 //! Turns display lists into pixels. It reads no files and knows nothing about layout.
 
+mod canvas;
 mod convert;
 mod cpu;
+mod painter;
+#[cfg(test)]
+mod tests;
 
 use oxmotion_core::{DisplayList, FrameBuffer};
 
@@ -35,4 +39,17 @@ pub enum RasterError {
 
     #[error("can't draw the text {text:?}: {reason}")]
     Glyphs { text: String, reason: String },
+}
+
+/// The sides of a frame as vello takes them, if a frame of this size can be drawn.
+fn frame_size(width: u32, height: u32) -> Result<(u16, u16), RasterError> {
+    let side = |pixels: u32| {
+        let pixels = u16::try_from(pixels).ok()?;
+        (1..=MAX_SIDE).contains(&pixels).then_some(pixels)
+    };
+    let fits = u64::from(width) * u64::from(height) <= MAX_AREA;
+    match (side(width), side(height)) {
+        (Some(width), Some(height)) if fits => Ok((width, height)),
+        _ => Err(RasterError::FrameSize { width, height }),
+    }
 }

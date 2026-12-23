@@ -35,7 +35,9 @@ fontique = { version = "=0.14.0", default-features = false, features = ["fontcon
 # Reads the names of fonts. parley and vello use the same version.
 skrifa = "0.50"
 vello_cpu = { version = "=0.5.0", default-features = false, features = ["std", "text", "png", "u8_pipeline", "multithreading"] }
-# vello_cpu's glyph renderer, for the one type vello_cpu doesn't re-export (FontEmbolden).
+# The types that vello's two backends share.
+vello_common = { version = "=0.5.0", default-features = false, features = ["std"] }
+# vello's glyph renderer.
 glifo = { version = "=0.6.0", default-features = false }
 # Stops FFmpeg together with the programs it has started; its unsafe code stays in the
 # dependency.
