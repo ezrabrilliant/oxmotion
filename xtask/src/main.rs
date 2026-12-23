@@ -2,6 +2,8 @@
 
 mod bench;
 mod command;
+#[allow(dead_code, reason = "the test that shares it needs more of it")]
+mod docs;
 mod types;
 
 use std::process::{Command, ExitCode};

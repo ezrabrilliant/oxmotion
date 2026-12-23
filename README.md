@@ -84,7 +84,7 @@ Images and SVG files go in `public/` as well: `<Img src={staticFile("photo.jpg")
 Music and other sounds are elements too. They play while they are there, so a `<Sequence>` starts and ends them:
 
 ```tsx
-<Audio src={staticFile("music.mp3")} volume={(frame) => interpolate(frame, [0, 30], [0, 0.6])} />
+<Audio src={staticFile("music.mp3")} volume={(frame) => interpolate(frame, [0, 30], [0, 0.6], { extrapolateRight: "clamp" })} />
 <Sequence from={45}>
   <Audio src={staticFile("whoosh.wav")} />
 </Sequence>

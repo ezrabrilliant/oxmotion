@@ -1,6 +1,6 @@
 //! `cargo xtask types`: runs the TypeScript compiler over a new project, over the videos in this
-//! repo, with the types that the program writes, and over the source of the "oxmotion" module,
-//! which those types are made from.
+//! repo and in its documentation, with the types that the program writes, and over the source of
+//! the "oxmotion" module, which those types are made from.
 
 use std::fs;
 use std::path::Path;
@@ -9,6 +9,7 @@ use std::process::Command;
 use serde_json::json;
 
 use crate::command::{Result, check, program, target_folder};
+use crate::docs;
 
 /// The version that checks the types. npx downloads it.
 const TYPESCRIPT: &str = "typescript@7.1.2";
@@ -41,7 +42,10 @@ pub fn run() -> Result<()> {
 
     // The settings of the new project, for the files of this repo.
     let config = folder.join("tsconfig.json");
-    let include = FOLDERS.map(|name| root.join(name));
+    let examples = folder.join("docs");
+    docs::write(root, &examples)?;
+    let mut include = FOLDERS.map(|name| root.join(name)).to_vec();
+    include.push(examples.join("src"));
     let settings = json!({ "extends": "./project/tsconfig.json", "include": include });
     fs::write(&config, settings.to_string())?;
     compile(&config)?;
