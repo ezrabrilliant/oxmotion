@@ -102,6 +102,15 @@ pub enum EncodeError {
     #[error("can't write {}: {error}", path.display())]
     Output { path: PathBuf, error: io::Error },
 
+    /// The video is complete, but it can't take its name, for example because another
+    /// program opened the old video during the render. Nothing is lost: it is in `part`.
+    #[error("the video is complete, but it can't replace {}: {error}. It is in {}: rename that file to use it", output.display(), part.display())]
+    Replace {
+        output: PathBuf,
+        part: PathBuf,
+        error: io::Error,
+    },
+
     /// FFmpeg couldn't be started.
     #[error("can't run ffmpeg: {0}")]
     Start(io::Error),
@@ -125,7 +134,8 @@ pub enum EncodeError {
 /// The video goes to `<output>.<process id>.part`, with a counter after the id if that file
 /// is there already, and gets its real name in `finish`. Dropping an encoder without
 /// finishing it stops FFmpeg and deletes that file, so a failed render leaves nothing behind
-/// and never damages an older video.
+/// and never damages an older video. Only a complete video that can't get its name stays
+/// there: see `EncodeError::Replace`.
 pub struct VideoEncoder {
     child: Child,
     /// `None` once all frames are written.
@@ -134,6 +144,7 @@ pub struct VideoEncoder {
     messages: Option<JoinHandle<VecDeque<String>>>,
     output: PathBuf,
     part: PathBuf,
+    /// Whether `part` is a complete video, which must not be deleted.
     finished: bool,
 }
 
@@ -223,12 +234,13 @@ impl VideoEncoder {
         if cancelled.load(Ordering::Relaxed) {
             return Err(EncodeError::Cancelled);
         }
-        fs::rename(&self.part, &self.output).map_err(|error| EncodeError::Output {
-            path: self.output.clone(),
-            error,
-        })?;
+        // Whatever becomes of the name, the video is worth keeping now.
         self.finished = true;
-        Ok(())
+        fs::rename(&self.part, &self.output).map_err(|error| EncodeError::Replace {
+            output: self.output.clone(),
+            part: self.part.clone(),
+            error,
+        })
     }
 
     /// Ends the video and waits for FFmpeg. With `cancelled`, it stops waiting as soon as

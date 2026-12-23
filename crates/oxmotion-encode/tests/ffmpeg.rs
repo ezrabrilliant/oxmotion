@@ -212,6 +212,29 @@ fn an_output_that_cannot_be_replaced_fails_before_anything_is_written() {
 
 #[test]
 #[ignore = "needs FFmpeg"]
+fn a_finished_video_that_cannot_get_its_name_is_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = dir.path().join("video.mp4");
+    let mut encoder = start(&output).unwrap();
+    encoder.write(&frame([255; 4])).unwrap();
+    // A folder that appears during the render can't be replaced on any system.
+    std::fs::create_dir(&output).unwrap();
+    std::fs::write(output.join("file"), "").unwrap();
+    let error = encoder.finish(&CONTINUE).unwrap_err();
+    let EncodeError::Replace { part, .. } = &error else {
+        panic!("{error}");
+    };
+    assert!(
+        error.to_string().contains(&part.display().to_string()),
+        "{error}"
+    );
+    assert_eq!(colors(part).len(), 1);
+    let name = part.file_name().unwrap().to_str().unwrap();
+    assert_eq!(files(dir.path()), ["video.mp4", name]);
+}
+
+#[test]
+#[ignore = "needs FFmpeg"]
 fn a_cancelled_finish_leaves_the_old_video_alone() {
     let dir = tempfile::tempdir().unwrap();
     let output = dir.path().join("video.mp4");
