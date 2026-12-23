@@ -42,10 +42,17 @@ jobs:
 
   # The tests that need FFmpeg: they render videos, decode them and check every frame.
   e2e:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
       - run: sudo apt-get update && sudo apt-get install --yes ffmpeg
+        if: runner.os == 'Linux'
+      - run: choco install ffmpeg --yes --no-progress
+        if: runner.os == 'Windows'
       - run: cargo test --workspace --locked -- --ignored

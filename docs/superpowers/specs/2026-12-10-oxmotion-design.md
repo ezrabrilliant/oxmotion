@@ -677,7 +677,7 @@ pixel blob.
 lint      cargo fmt --check · clippy -D warnings · tsc --noEmit (types package + examples)
 test      ubuntu · windows · macos (ARM): unit, stage snapshots, CPU pixel snapshots
 gpu-soft  ubuntu (lavapipe) · windows (WARP): GPU pixel snapshots, barcode test with --gpu
-e2e       ubuntu + FFmpeg: barcode, ffprobe, audio onset, error messages, hot reload
+e2e       ubuntu · windows, with FFmpeg: barcode, ffprobe, audio onset, error messages, hot reload
 codegen   generated style types match the Rust property table
 ```
 
