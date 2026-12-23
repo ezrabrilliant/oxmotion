@@ -6,6 +6,10 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+exclude.workspace = true
+readme = "README.md"
+keywords = ["video", "animation", "motion-graphics", "tsx", "rendering"]
+categories = ["multimedia::video", "command-line-utilities"]
 
 [dependencies]
 clap.workspace = true

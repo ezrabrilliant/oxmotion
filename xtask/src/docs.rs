@@ -5,7 +5,11 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
-const PAGES: [(&str, &str); 2] = [("README.md", "readme"), ("docs/reference.md", "reference")];
+const PAGES: [(&str, &str); 3] = [
+    ("README.md", "readme"),
+    ("crates/oxmotion/README.md", "crate"),
+    ("docs/reference.md", "reference"),
+];
 
 /// What stands in for the files that the examples import.
 const FILES: [(&str, &str); 5] = [

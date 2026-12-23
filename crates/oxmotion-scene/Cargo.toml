@@ -7,6 +7,8 @@ rust-version.workspace = true
 # The code is MIT OR Apache-2.0; the font in assets/ is OFL-1.1.
 license = "(MIT OR Apache-2.0) AND OFL-1.1"
 repository.workspace = true
+exclude.workspace = true
+readme.workspace = true
 
 [dependencies]
 oxmotion-core.workspace = true
