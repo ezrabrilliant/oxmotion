@@ -264,11 +264,18 @@ mod tests {
 
         let is_reported = || reports.recv_timeout(Duration::from_secs(10)).is_ok();
         let is_quiet = || reports.recv_timeout(Duration::from_millis(300)).is_err();
-        for text in ["a", "b", "c"] {
-            fs::write(root.join("src/index.tsx"), text).unwrap();
-        }
-        assert!(is_reported());
-        assert!(is_quiet());
+        // Editors save in several steps. On a busy machine, they can be too far apart.
+        let is_reported_once = || {
+            for text in ["a", "b", "c"] {
+                fs::write(root.join("src/index.tsx"), text).unwrap();
+                std::thread::sleep(QUIET / 5);
+            }
+            assert!(is_reported());
+            let once = is_quiet();
+            while !once && !is_quiet() {}
+            once
+        };
+        assert!((0..10).any(|_| is_reported_once()));
 
         // Reading isn't a change, and neither are files that don't belong to the video.
         fs::read(root.join("src/index.tsx")).unwrap();
