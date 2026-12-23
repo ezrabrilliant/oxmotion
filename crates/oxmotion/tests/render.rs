@@ -315,7 +315,7 @@ export default <Composition id="Main" component={Main} width={64} height={64} fp
 }
 
 const WARNING: &str = "warning: src/index.tsx:7:10: <Box> style.width: expected a length such as 12px or 50%, found \"0vw\" (character 1)";
-const HINT: &str = "hint: Math.random() is seeded from the frame number, so it returns the same values for the same frame on every render";
+const HINT: &str = "hint: Math.random() returns other values in each frame, but the same ones in each render. For values that stay, use random(seed)";
 
 #[test]
 #[ignore = "needs FFmpeg"]

@@ -109,7 +109,7 @@ import { scaleLinear } from "d3-scale";
 const x = scaleLinear().domain([0, 40]).range([0, 1600]);
 ```
 
-Each frame is drawn at once, so timers never end. Animation libraries work if they can jump to a time, such as GSAP with a paused timeline: `timeline.seek(frame / fps)`. If a package is CommonJS, which is the older format, oxmotion says so. Most of them can be converted: `npx esbuild svgpath --bundle --format=esm --outfile=src/svgpath.js`, and then `import svgpath from "./svgpath"`.
+Each frame is drawn at once, so timers never end. Animation libraries work if they can jump to a time, such as GSAP with a paused timeline: `timeline.seek(frame / fps)`. Make the timeline within the component, because frames are drawn in no fixed order, and what one frame changes outside of it would show up in others. If a package is CommonJS, which is the older format, oxmotion says so. Most of them can be converted: `npx esbuild svgpath --bundle --format=esm --outfile=src/svgpath.js`, and then `import svgpath from "./svgpath"`.
 
 The preview draws on the GPU if there is one. With `--gpu`, the other two commands do too: `oxmotion render Intro --gpu`. That can pay off for heavy frames with many blurs and shadows. Simple videos are as fast or faster without it, because there FFmpeg or your own code takes most of the time. `--gpu` needs a graphics card or a built-in GPU, with a driver for DirectX 12 or Vulkan on Windows, for Vulkan on Linux, or for Metal on macOS. Virtual machines, containers and servers often have none; there, leave `--gpu` out.
 

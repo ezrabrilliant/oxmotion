@@ -46,6 +46,7 @@ pub(crate) fn resolve(
         specifier: specifier.to_string(),
         importer: importer.to_string(),
         reason,
+        imported_by: Vec::new(),
     };
     if PUBLIC_BUILTINS.contains(&specifier) {
         return Ok(specifier.to_string());
@@ -68,6 +69,15 @@ pub(crate) fn resolve(
     if specifier.contains('\\') {
         return Err(fail(BACKSLASH.to_string()));
     }
+    if specifier.starts_with(['@', '~']) && specifier[1..].starts_with('/') {
+        return Err(fail(NO_ALIAS.to_string()));
+    }
+    let is_package = !is_relative && !specifier.starts_with('#');
+    if is_package && specifier.split('/').any(|name| name == "..") {
+        return Err(fail(
+            "the path of a package can't contain \"..\"".to_string(),
+        ));
+    }
     let package = package_name(specifier);
     if package == "oxmotion" {
         return Err(fail("oxmotion has no such module".to_string()));
@@ -85,6 +95,8 @@ pub(crate) fn resolve(
 /// Packages that can't work, however they are installed.
 const REACT: [&str; 3] = ["react", "react-dom", "remotion"];
 const NO_REACT: &str = "oxmotion doesn't use React; components, hooks and types come from \"oxmotion\", and JSX works without an import";
+
+const NO_ALIAS: &str = "the paths in tsconfig.json are only for editors; use a relative import, or a name with `#` from the `imports` in package.json";
 
 const OUTSIDE: &str = "the file is outside the project folder";
 const BACKSLASH: &str = "import paths must use `/` separators";

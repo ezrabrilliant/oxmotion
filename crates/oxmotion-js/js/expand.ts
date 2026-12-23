@@ -103,7 +103,7 @@ export function renderFrame(compositionIndex: number, frame: number): string {
   failure = null;
   installRandom(frame, () =>
     s.warnings.push({
-      message: "Math.random() is seeded from the frame number, so it returns the same values for the same frame on every render",
+      message: "Math.random() returns other values in each frame, but the same ones in each render. For values that stay, use random(seed)",
       hint: true,
     }),
   );
