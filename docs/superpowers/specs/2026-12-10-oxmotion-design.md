@@ -599,15 +599,16 @@ clip.mp4 ─▶ ffmpeg -ss 0.4 (yuv420p, native frame rate) ─┘ decodes a bit
   `medium` preset. An odd width or height is an error, because `yuv420p` can't store it.
 - **`--encoder nvenc` and `--encoder qsv`** use `h264_nvenc` and `h264_qsv` instead. The frames
   still go through stdin, so this saves x264's time and not the copy.
-  - They get a constant quantizer, CRF + 2. Compared with x264 at CRF 10, 18 and 28 on four
+  - NVENC gets a constant quantizer, CRF + 2. Compared with x264 at CRF 10, 18 and 28 on four
     scenes, that gives nearly the same SSIM, with files of 1.0 to 1.4 times the size. NVENC's
     variable bitrate (`-cq`) was worse for us: at `-cq 18`, files had 1.9 to 2.6 times the size
     of x264's at CRF 18, and a difficult scene was held at 17 Mbit/s without a message.
   - NVENC's preset is p4. p5 took longer and gave the same SSIM and size.
   - `--crf 0` is lossless with x264 and NVENC (`-tune lossless`, checked bit by bit). Quick
     Sync has no such mode, so it is an error there.
-  - FFmpeg gives both encoders the quantizers of I and B frames by the same formula, so what
-    was measured with NVENC should hold for Quick Sync. Nobody has tried that yet.
+  - Quick Sync uses the requested CRF as its constant quantizer. On Intel Iris Xe, adding two
+    raised the mean squared error of the grey ramp at CRF 18 from 3.32 to 5.02. The same test
+    gave 2.33 with x264. Quick Sync passed the quality check at CRF 10, 18 and 28 without the offset.
   - A chip that is missing or can't take the size is an error (exit code 2), as with `--gpu`:
     falling back to x264 would hide that the export takes longer than it should. FFmpeg opens
     an encoder at the first frame, so the `.part` file is still empty when that fails, which is

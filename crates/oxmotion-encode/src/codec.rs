@@ -45,31 +45,24 @@ impl Encoder {
 
     /// FFmpeg's options for this encoder with a quality from 0 to 51.
     pub(crate) fn options(self, crf: u8) -> Vec<String> {
-        let quantizer = quantizer(crf);
         let options = match (self, crf) {
             (Encoder::X264, _) => format!("-c:v libx264 -preset medium -crf {crf}"),
             (Encoder::Nvenc, 0) => "-c:v h264_nvenc -preset p4 -tune lossless".to_string(),
             // With its variable bitrate (`-cq`), it holds back in difficult scenes and doesn't
             // say so. The preset p5 takes longer and gives the same quality and size.
             (Encoder::Nvenc, _) => {
+                // On charts, text and noise, adding two gave the closest match to x264.
+                let quantizer = crf.saturating_add(2).min(51);
                 format!("-c:v h264_nvenc -preset p4 -rc constqp -qp {quantizer}")
             }
-            // `-q:v` is a constant quantizer here too, and FFmpeg gets those of the different
-            // kinds of frames from it as it does for NVENC. As in the others, a frame that
-            // doesn't need an earlier one comes at least every 250 frames, for jumping to it.
+            // On Iris Xe, adding two as for NVENC loses too much detail at CRF 18 and 28.
+            // Keep the same number and allow at most 250 frames between keyframes.
             (Encoder::QuickSync, _) => {
-                format!("-c:v h264_qsv -preset medium -q:v {quantizer} -g 250")
+                format!("-c:v h264_qsv -preset medium -q:v {crf} -g 250")
             }
         };
         options.split(' ').map(str::to_string).collect()
     }
-}
-
-/// The quantizer of H.264 that gives about the same quality as x264's CRF. x264 saves where
-/// movement hides it, and a constant quantizer doesn't, so it can be a little higher. Measured
-/// with NVENC on charts, text and noise: SSIM and size are closest with 2 more, for 10, 18 and 28.
-fn quantizer(crf: u8) -> u8 {
-    (crf + 2).min(51)
 }
 
 #[cfg(test)]
@@ -99,7 +92,12 @@ mod tests {
             (
                 Encoder::QuickSync,
                 18,
-                "-c:v h264_qsv -preset medium -q:v 20 -g 250",
+                "-c:v h264_qsv -preset medium -q:v 18 -g 250",
+            ),
+            (
+                Encoder::QuickSync,
+                28,
+                "-c:v h264_qsv -preset medium -q:v 28 -g 250",
             ),
         ] {
             assert_eq!(encoder.options(crf).join(" "), expected);

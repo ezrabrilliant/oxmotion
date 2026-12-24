@@ -187,6 +187,11 @@ fn encode(settings: &VideoSettings, output: &Path) -> Result<[Vec<u8>; 2], Encod
         .args(["-f", "rawvideo", "-pix_fmt", "gray", "-"])
         .output()
         .unwrap();
+    assert!(
+        decoded.status.success(),
+        "{}",
+        String::from_utf8_lossy(&decoded.stderr)
+    );
     Ok([decoded.stdout, expected])
 }
 
@@ -214,6 +219,9 @@ fn chips_encode_every_frame_as_well_as_x264() {
             Some(squares.sum::<f64>() / decoded.len() as f64)
         }
         Err(EncodeError::Hardware { reason, .. }) => {
+            if encoder == Encoder::QuickSync && std::env::var_os("OXMOTION_TEST_QSV").is_some() {
+                panic!("Quick Sync required at CRF {crf}: {reason}");
+            }
             eprintln!("skipped {encoder}: {reason}");
             None
         }
