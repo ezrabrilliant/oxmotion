@@ -170,19 +170,18 @@ impl Target {
             .map_err(|error| gpu.failed(error.to_string()))?
             .map_err(|error| gpu.failed(error.to_string()))?;
 
-        let mut frame = FrameBuffer::new(self.size.width.into(), self.size.height.into());
-        {
+        let pixels = {
             let bytes = all
                 .get_mapped_range()
                 .map_err(|error| gpu.failed(error.to_string()))?;
-            let row = usize::from(self.size.width) * 4;
-            let padded = bytes.chunks_exact(padded_row(self.size.width) as usize);
-            for (to, from) in frame.pixels.chunks_exact_mut(row).zip(padded) {
-                to.copy_from_slice(&from[..row]);
-            }
-        }
+            copy_pixels(&bytes, self.size.width)
+        };
         self.buffer.unmap();
-        Ok(frame)
+        Ok(FrameBuffer {
+            width: self.size.width.into(),
+            height: self.size.height.into(),
+            pixels,
+        })
     }
 }
 
@@ -225,9 +224,39 @@ fn padded_row(width: u16) -> u32 {
     (u32::from(width) * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)
 }
 
+/// Copy only the visible pixels, without clearing a frame that will be overwritten.
+/// At common widths such as 1920 and 3840 the rows are already contiguous.
+fn copy_pixels(bytes: &[u8], width: u16) -> Vec<u8> {
+    let row = usize::from(width) * 4;
+    let stride = padded_row(width) as usize;
+    if stride == row {
+        return bytes.to_vec();
+    }
+    let rows = bytes.chunks_exact(stride);
+    let mut pixels = Vec::with_capacity(rows.len() * row);
+    for line in rows {
+        pixels.extend_from_slice(&line[..row]);
+    }
+    pixels
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn readback_keeps_every_pixel_and_skips_row_padding() {
+        for width in [1, 63, 64, 65, 1920] {
+            let row = usize::from(width) * 4;
+            let stride = padded_row(width) as usize;
+            let mut bytes = vec![255; stride * 3];
+            for (i, line) in bytes.chunks_exact_mut(stride).enumerate() {
+                line[..row].fill(i as u8);
+            }
+            let expected = [vec![0; row], vec![1; row], vec![2; row]].concat();
+            assert_eq!(copy_pixels(&bytes, width), expected);
+        }
+    }
 
     #[test]
     fn rows_are_padded_to_multiples_of_256_bytes() {
