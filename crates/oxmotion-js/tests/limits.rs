@@ -13,11 +13,11 @@ use common::{ENTRY, project};
 
 #[test]
 fn long_running_js_hits_the_time_budget() {
-    // Busy for 3 s, far past the 200 ms budget.
-    let main = "export const Main = () => { const end = Date.now() + 3000; while (Date.now() < end) {} return null; };\n";
+    // Busy for 20 s, far past the budget. Loading has to fit into it too, on any machine.
+    let main = "export const Main = () => { const end = Date.now() + 20000; while (Date.now() < end) {} return null; };\n";
     let dir = project(&[("src/index.tsx", ENTRY), ("src/Main.tsx", main)]);
     let options = LoadOptions {
-        time_budget: Duration::from_millis(200),
+        time_budget: Duration::from_secs(2),
         ..LoadOptions::default()
     };
     let mut engine = QuickJsEngine::load(dir.path(), "src/index.tsx", options).unwrap();
@@ -26,7 +26,7 @@ fn long_running_js_hits_the_time_budget() {
         matches!(error, JsError::Timeout { frame: Some(3), .. }),
         "{error:?}"
     );
-    assert_eq!(error.to_string(), "frame 3: JS ran longer than 200 ms");
+    assert_eq!(error.to_string(), "frame 3: JS ran longer than 2000 ms");
 }
 
 #[test]

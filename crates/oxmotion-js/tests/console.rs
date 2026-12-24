@@ -162,7 +162,8 @@ fn an_endless_loop_that_logs_does_not_fill_the_memory() {
     let dir = project(&[("src/index.tsx", ENTRY), ("src/Main.tsx", main)]);
     let (console, options) = options();
     let options = LoadOptions {
-        time_budget: std::time::Duration::from_millis(300),
+        // Loading has to fit into it too, on any machine.
+        time_budget: std::time::Duration::from_secs(2),
         ..options
     };
     let mut engine = load_with(dir.path(), options).unwrap();

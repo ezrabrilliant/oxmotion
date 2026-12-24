@@ -112,7 +112,8 @@ fn a_soundtrack_ends_with_a_frame_that_takes_too_long() {
     let options = RenderOptions {
         system_fonts: false,
         js: oxmotion_render::LoadOptions {
-            time_budget: std::time::Duration::from_millis(200),
+            // Loading has to fit into it too, on any machine.
+            time_budget: std::time::Duration::from_secs(2),
             ..Default::default()
         },
         ..RenderOptions::default()
@@ -120,7 +121,7 @@ fn a_soundtrack_ends_with_a_frame_that_takes_too_long() {
     let project = Project::load(dir.path(), "src/index.tsx", options).unwrap();
     let error = project.soundtrack("Main", &AtomicBool::new(false));
     let error = error.unwrap_err().to_string();
-    assert_eq!(error, "frame 3: JS ran longer than 200 ms");
+    assert_eq!(error, "frame 3: JS ran longer than 2000 ms");
 }
 
 fn files(folder: &Path) -> Vec<String> {
