@@ -134,3 +134,135 @@ export const Main = () => {
         assert_eq!(style(&output), [format!("left: {}", frame * 10)]);
     }
 }
+
+#[test]
+fn reused_fields_reflect_changes_and_keep_warning_locations() {
+    let main = r#"import { Box, Path, useCurrentFrame } from "oxmotion";
+const style: any = { left: 3 };
+const dashes = [4, 2];
+const path = <Path d="M0 0H9" fill="red" strokeDasharray={dashes} style={style} />;
+export const Main = () => {
+  const frame = useCurrentFrame();
+  if (frame === 3) {
+    delete style.left;
+    style.top = 3;
+    delete path.props.fill;
+    dashes[1] = 5;
+  }
+  if (frame === 4) {
+    style.top = NaN;
+    path.props.strokeWidth = Infinity;
+  }
+  return frame % 2 ? <Box>{path}</Box> : path;
+};"#;
+    let dir = project(&[("src/index.tsx", ENTRY), ("src/Main.tsx", main)]);
+    let mut engine = load(dir.path()).unwrap();
+    for frame in 0..6 {
+        let output = engine.render_frame("Main", frame).unwrap();
+        let node = output.tree.nodes.last().unwrap();
+        assert_eq!(node.parent, (frame % 2 == 1).then_some(0));
+        assert_eq!(node.props.contains_key("fill"), frame < 3);
+        let dashes = if frame < 3 { "4 2" } else { "4 5" };
+        assert_eq!(
+            node.props["strokeDasharray"],
+            StyleValue::Text(dashes.into())
+        );
+        if frame < 4 {
+            let field = if frame < 3 { "left" } else { "top" };
+            assert_eq!(node.style.len(), 1);
+            assert_eq!(node.style[field], StyleValue::Number(3.0));
+            assert!(output.warnings.is_empty());
+        } else {
+            assert!(node.style.is_empty());
+            assert!(!node.props.contains_key("strokeWidth"));
+            assert_eq!(
+                messages(&output),
+                [
+                    "<Path> style.top: the value is NaN, so it was skipped",
+                    "<Path> strokeWidth: the value is Infinity, so it was skipped",
+                ]
+            );
+            assert!(
+                output
+                    .warnings
+                    .iter()
+                    .all(|warning| warning.source.is_some() && warning.source == node.source)
+            );
+        }
+    }
+}
+
+#[test]
+fn changing_a_reused_prop_does_not_read_earlier_getters_twice() {
+    let output = render(
+        r#"
+const path = <Path d="M0 0H9" />;
+let reads = 0;
+Object.defineProperty(path.props, "fill", {
+  get() { reads++; return "red"; }
+});
+const Change = () => { path.props.strokeWidth = 7; return path; };
+const Count = () => <Text>{reads}</Text>;
+export const Main = () => <>{path}{path}{path}<Change /><Count /></>;"#,
+        0,
+    );
+    assert!(output.warnings.is_empty());
+    let nodes = output.tree.nodes;
+    assert!(!nodes[2].props.contains_key("strokeWidth"));
+    assert_eq!(nodes[3].props["strokeWidth"], StyleValue::Number(7.0));
+    assert_eq!(nodes.last().unwrap().text.as_deref(), Some("4"));
+}
+
+#[test]
+fn sharing_style_between_elements_keeps_current_keys_and_values() {
+    let output = render(
+        r#"
+const style: any = { color: "red" };
+const shared = <Box style={style}/>;
+const Change = () => {
+  Object.defineProperty(style, "color", { get() { return "blue"; } });
+  return shared;
+};
+export const Main = () => <>{shared}{shared}{shared}<Change /></>;"#,
+        0,
+    );
+    assert!(output.warnings.is_empty());
+    let nodes = output.tree.nodes;
+    assert_eq!(nodes[2].style["color"], StyleValue::Text("red".into()));
+    assert_eq!(nodes[3].style["color"], StyleValue::Text("blue".into()));
+}
+
+#[test]
+fn repeated_locations_keep_the_current_column_and_file() {
+    let dir = project(&[
+        ("src/index.tsx", ENTRY),
+        (
+            "src/Main.tsx",
+            r#"import { Box } from "oxmotion";
+import { Other } from "./Other";
+export const Main = () => <><Box /><Box /><Other /><Box /></>;"#,
+        ),
+        (
+            "src/Other.tsx",
+            r#"import { Box } from "oxmotion";
+
+export const Other = () => <Box />;"#,
+        ),
+    ]);
+    let mut engine = load(dir.path()).unwrap();
+    for frame in [0, 1, 2, 0] {
+        let output = engine.render_frame("Main", frame).unwrap();
+        let locations: Vec<_> = output
+            .tree
+            .nodes
+            .iter()
+            .map(|node| node.source.as_ref().unwrap())
+            .collect();
+        assert_eq!(locations.len(), 4);
+        assert_eq!(locations[0].file, "src/Main.tsx");
+        assert_ne!(locations[0].column, locations[1].column);
+        assert_eq!(locations[2].file, "src/Other.tsx");
+        assert_eq!(locations[3].file, "src/Main.tsx");
+        assert!(locations[3].column > locations[1].column);
+    }
+}

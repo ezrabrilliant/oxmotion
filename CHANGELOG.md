@@ -4,6 +4,12 @@ What is new in each version, for people who make videos with oxmotion. [CONTRIBU
 
 `oxmotion --version` shows yours. The command that [installs oxmotion](README.md#try-it) also updates it, and `claude plugin update oxmotion@oxmotion` updates the plugin.
 
+## 0.4.5 (2026-12-24)
+
+### Faster
+
+- Repeated elements can take less time to prepare. When a project reuses styles or picture props, oxmotion checks their current values before reusing the JSON it sends to Rust. Preparing [800 reused paths](bench/README.md#measure-javascript-frame-preparation) on our test laptop took 7.36 ms per frame, down from 7.96 ms. Rebuilding the paths every frame took about the same time in both versions.
+
 ## 0.4.4 (2026-12-24)
 
 ### Faster

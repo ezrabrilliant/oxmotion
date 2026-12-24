@@ -49,6 +49,12 @@ type FrameState = {
 };
 
 let current: FrameState | null = null;
+// Probe two consecutive renders out of every 16. Keep checking while we
+// find reused objects, and skip the lookups in scenes that rebuild everything.
+const PROBE_INTERVAL = 16;
+let renderCount = 0;
+let checking = false;
+let reused = false;
 
 /**
  * The innermost component or <Sequence> an error passed through: its path and where
@@ -95,6 +101,9 @@ export function renderFrame(compositionIndex: number, frame: number): string {
   const composition = getComposition(compositionIndex);
   const s: FrameState = { frames: [frame], composition, nodes: [], sounds: [], warnings: [], path: [] };
   current = s;
+  checking = reused || renderCount % PROBE_INTERVAL < 2;
+  reused = false;
+  renderCount++;
   failure = null;
   installRandom(frame, () =>
     s.warnings.push({
@@ -154,7 +163,9 @@ function expand(node: unknown, parent: number | null, parentKind: ParentKind, ow
     );
   }
   const { type, props, source } = node;
-  if (type === Fragment) {
+  if (typeof type === "string" && NATIVE_ELEMENTS.includes(type)) {
+    emitNative(node, parent, parentKind);
+  } else if (type === Fragment) {
     expand(props.children, parent, parentKind, source ?? owner);
   } else if (type === Sequence) {
     expandSequence(node, parent, parentKind);
@@ -170,8 +181,6 @@ function expand(node: unknown, parent: number | null, parentKind: ParentKind, ow
     throw new Error(`<Composition> can only be used in the default export of the entry file${at(source)}`);
   } else if (typeof type === "function") {
     expandComponent(node, parent, parentKind);
-  } else if (typeof type === "string" && NATIVE_ELEMENTS.includes(type)) {
-    emitNative(node, parent, parentKind);
   } else {
     const other = typeof type === "string" ? OTHER_NAMES.get(type) : undefined;
     const hint = other === undefined ? "<Box> for containers and <Text> for text" : other;
@@ -338,7 +347,7 @@ function emitNative(element: OxElement, parent: number | null, parentKind: Paren
   const pictureProps = PICTURES.get(kind);
   let json = `{"kind":"${kind}","parent":${parent}`;
   if (props.style !== undefined) json += `,"style":${styleJson(props.style, kind, source)}`;
-  if (source) json += `,"source":${locationJson(source)}`;
+  if (source) json += `,"source":${locationJson(source, kind)}`;
   warnUnknown(kind, props, pictureProps, source);
   if (pictureProps === undefined) {
     s.nodes.push(json + "}");
@@ -347,21 +356,47 @@ function emitNative(element: OxElement, parent: number | null, parentKind: Paren
     const { src, start, end, elapsed, isLoop } = emitSound(element, kind);
     s.nodes.push(`${json},"props":${JSON.stringify({ src, start, end, elapsed, loop: isLoop ? 1 : undefined })}}`);
   } else {
-    const own: Record<string, unknown> = {};
-    // Read each prop once and validate it while copying. Most pictures have
-    // only strings and finite numbers, so they need no second pass.
-    let plain = true;
-    for (let i = 0; i < pictureProps.length; i++) {
-      const name = pictureProps[i];
-      if (!(name in props)) continue;
-      const raw = props[name];
-      const value = Array.isArray(raw) ? joined(raw) : raw;
-      if (typeof value !== "string" && value !== undefined && !Number.isFinite(value)) plain = false;
-      own[name] = value;
-    }
-    const values = plain ? own : normalizeValues(own, `<${kind}> `, "prop.", source);
-    s.nodes.push(`${json},"props":${JSON.stringify(values)}}`);
+    const fields = pictureJson(props, pictureProps, kind, source);
+    s.nodes.push(`${json},"props":${fields}}`);
   }
+}
+
+// Mark new objects with null on the first render of each probe. Only build
+// a snapshot on a second use. Weak keys let the project discard elements.
+type Snapshot = { keys: readonly string[]; values: unknown[]; json: string };
+type History = WeakMap<object, Snapshot | null>;
+const pictures: History = new WeakMap();
+const styles: History = new WeakMap();
+
+function candidate(cache: History, fields: object): Snapshot | null | undefined {
+  const previous = cache.get(fields);
+  if (previous === undefined && renderCount % PROBE_INTERVAL === 1) cache.set(fields, null);
+  if (previous !== undefined) reused = true;
+  return previous;
+}
+
+function pictureJson(
+  props: Record<string, unknown>,
+  keys: readonly string[],
+  kind: NativeKind,
+  source: Source | null,
+): string {
+  const previous = checking ? candidate(pictures, props) : undefined;
+  if (previous !== undefined) return reusedJson(props, keys, previous, kind, source, pictures);
+  const own: Record<string, unknown> = {};
+  // Read each prop once and validate it while copying. Most pictures have
+  // only strings and finite numbers, so they need no second pass.
+  let plain = true;
+  for (let i = 0; i < keys.length; i++) {
+    const name = keys[i];
+    if (!(name in props)) continue;
+    const raw = props[name];
+    const value = Array.isArray(raw) ? joined(raw) : raw;
+    if (typeof value !== "string" && value !== undefined && !Number.isFinite(value)) plain = false;
+    own[name] = value;
+  }
+  const values = plain ? own : normalizeValues(own, `<${kind}> `, "prop.", source);
+  return JSON.stringify(values);
 }
 
 /** Like `unknownProps`, without its lists, because this runs for every element. */
@@ -375,31 +410,90 @@ function warnUnknown(kind: NativeKind, props: Record<string, unknown>, own: read
 }
 
 function styleJson(style: unknown, kind: NativeKind, source: Source | null): string {
-  return JSON.stringify(isPlain(style) ? style : normalizeStyle(style, `<${kind}>`, source));
+  if (typeof style === "object" && style !== null && Object.getPrototypeOf(style) === Object.prototype) {
+    const fields = style as Record<string, unknown>;
+    if (isPlain(fields)) {
+      const previous = checking ? candidate(styles, fields) : undefined;
+      if (previous === undefined || "toJSON" in fields) return JSON.stringify(fields);
+      // Validation can run getters. Enumerate again, just as JSON.stringify would.
+      return reusedJson(fields, Object.keys(fields), previous, kind, source, styles);
+    }
+  }
+  return JSON.stringify(normalizeStyle(style, `<${kind}>`, source));
 }
 
-/**
- * Whether JSON.stringify writes `values` as `normalizeValues` would leave it: a normal object
- * with nothing but strings and finite numbers. Nearly all are.
- */
-function isPlain(values: unknown): values is Values {
-  if (typeof values !== "object" || values === null || Object.getPrototypeOf(values) !== Object.prototype) return false;
-  for (const key in values) {
-    const value = (values as Record<string, unknown>)[key];
+function isPlain(values: Record<string, unknown>): boolean {
+  const keys = Object.keys(values);
+  for (let i = 0; i < keys.length; i++) {
+    const value = values[keys[i]];
     if (typeof value !== "string" && value !== undefined && !Number.isFinite(value)) return false;
   }
   return true;
 }
 
+/**
+ * Compare the current fields, including joined number lists, before reusing JSON.
+ * Never save elements, children, locations or warnings. A reused element can
+ * appear under a different parent and its props can change even within one frame.
+ */
+function reusedJson(
+  fields: Record<string, unknown>,
+  keys: readonly string[],
+  previous: Snapshot | null,
+  kind: NativeKind,
+  source: Source | null,
+  cache: History,
+): string {
+  const picture = cache === pictures;
+  let values: unknown[] | undefined;
+  if (!previous || previous.keys.length !== keys.length) values = new Array(keys.length);
+  let plain = true;
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i];
+    let value = picture && !(key in fields) ? undefined : fields[key];
+    if (picture && Array.isArray(value)) value = joined(value);
+    if (!values) {
+      if (previous!.keys[i] === key && previous!.values[i] === value) continue;
+      // Copy the matching prefix so that each picture prop is read only once.
+      values = previous!.values.slice();
+    }
+    values[i] = value;
+    if (typeof value !== "string" && value !== undefined && !Number.isFinite(value)) plain = false;
+  }
+  if (!values) return previous!.json;
+
+  const copy: Record<string, unknown> = Object.create(null);
+  for (let i = 0; i < keys.length; i++) copy[keys[i]] = values[i];
+  if (!plain && picture) {
+    cache.delete(fields);
+    return JSON.stringify(normalizeValues(copy, `<${kind}> `, "prop.", source));
+  }
+  const json = JSON.stringify(copy);
+  // Go back to normal serialization for changing objects and large values.
+  if (!plain || previous || keys.length > 32 || json.length > 1024 || keys.some((key) => key.length > 128)) {
+    cache.delete(fields);
+  } else {
+    cache.set(fields, { keys, values, json });
+  }
+  return json;
+}
+
 const files = new Map<string, string>();
 
-function locationJson({ fileName, lineNumber, columnNumber }: Source): string {
+// Elements produced by a loop often come from a single JSX location.
+const recent: Partial<Record<NativeKind, Source & { json: string }>> = {};
+
+function locationJson({ fileName, lineNumber, columnNumber }: Source, kind: NativeKind): string {
+  const prev = recent[kind];
+  if (prev && prev.fileName === fileName && prev.lineNumber === lineNumber && prev.columnNumber === columnNumber) return prev.json;
   let file = files.get(fileName);
   if (file === undefined) {
     file = JSON.stringify(fileName);
     files.set(fileName, file);
   }
-  return `{"file":${file},"line":${lineNumber},"column":${columnNumber}}`;
+  const json = `{"file":${file},"line":${lineNumber},"column":${columnNumber}}`;
+  recent[kind] = { fileName, lineNumber, columnNumber, json };
+  return json;
 }
 
 /** An <Audio>, which can be anywhere, also in a <Text>: it takes no space. */
