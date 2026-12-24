@@ -14,6 +14,16 @@ The results are written to `results/<date>-<name>`: a page (`.md`), the time of 
 
 Remotion isn't open source under an OSI licence, and companies above a certain size have to pay for it. Read [its licence](https://github.com/remotion-dev/remotion/blob/main/LICENSE.md) before you run this. This repo contains only our own scenes for it, not its code.
 
+## Measure JavaScript frame preparation
+
+The [test](../crates/oxmotion-js/tests/prepare.rs) times a diagram with 800 paths. One project builds its elements once and reuses them. The other rebuilds the diagram every frame and moves each path.
+
+~~~sh
+cargo test --release --locked -p oxmotion-js --test prepare -- --ignored --nocapture
+~~~
+
+Each result averages 100 frames in a fresh JavaScript engine. The timer includes running the component and turning its output into Rust nodes. It excludes loading the project, layout, drawing and encoding. To compare revisions, use the same test file on each and run the builds in alternating order.
+
 ## Measure frame decoding
 
 To time how long Rust takes to read the JSON for a diagram with 800 paths, run this from the repository root.
