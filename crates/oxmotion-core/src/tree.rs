@@ -38,11 +38,49 @@ impl ElementKind {
 
 /// The raw value of a style or prop, exactly as JS produced it. CSS strings are parsed later, in
 /// `oxmotion-scene`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum StyleValue {
     Number(f64),
     Text(String),
+}
+
+// A frame can have thousands of string values. Trying the number variant of an
+// untagged enum first would allocate a discarded error for every one of them.
+impl<'de> Deserialize<'de> for StyleValue {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Value;
+
+        impl serde::de::Visitor<'_> for Value {
+            type Value = StyleValue;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a number or a string")
+            }
+
+            fn visit_f64<E>(self, value: f64) -> Result<StyleValue, E> {
+                Ok(StyleValue::Number(value))
+            }
+
+            fn visit_i64<E>(self, value: i64) -> Result<StyleValue, E> {
+                Ok(StyleValue::Number(value as f64))
+            }
+
+            fn visit_u64<E>(self, value: u64) -> Result<StyleValue, E> {
+                Ok(StyleValue::Number(value as f64))
+            }
+
+            fn visit_str<E>(self, value: &str) -> Result<StyleValue, E> {
+                Ok(StyleValue::Text(value.to_owned()))
+            }
+
+            fn visit_string<E>(self, value: String) -> Result<StyleValue, E> {
+                Ok(StyleValue::Text(value))
+            }
+        }
+
+        deserializer.deserialize_any(Value)
+    }
 }
 
 impl StyleValue {
@@ -99,6 +137,7 @@ pub struct Warning {
 
 /// What running the JS for one frame produces.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(from = "FlatFrame")]
 pub struct FrameOutput {
     #[serde(flatten)]
     pub tree: ElementTree,
@@ -107,6 +146,27 @@ pub struct FrameOutput {
     pub sounds: Vec<Sound>,
     #[serde(default)]
     pub warnings: Vec<Warning>,
+}
+
+// Deserializing with `flatten` would buffer the entire node list in a temporary
+// tree before decoding it. Read the three fields directly from the JS output.
+#[derive(Deserialize)]
+struct FlatFrame {
+    nodes: Vec<Node>,
+    #[serde(default)]
+    sounds: Vec<Sound>,
+    #[serde(default)]
+    warnings: Vec<Warning>,
+}
+
+impl From<FlatFrame> for FrameOutput {
+    fn from(frame: FlatFrame) -> Self {
+        Self {
+            tree: ElementTree { nodes: frame.nodes },
+            sounds: frame.sounds,
+            warnings: frame.warnings,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -268,6 +328,38 @@ mod tests {
     }
 
     #[test]
+    fn frame_values_round_trip_without_changing_the_flat_format() {
+        let json = serde_json::json!({
+            "nodes": [{
+                "kind": "Path", "parent": null,
+                "style": {"top": -7, "left": 0.25, "width": 80, "color": "red"},
+                "props": {"d": "M0 0L1 1", "strokeWidth": 1.5}
+            }]
+        });
+        let frame: FrameOutput = serde_json::from_value(json).unwrap();
+        assert!(frame.sounds.is_empty() && frame.warnings.is_empty());
+        let node = &frame.tree.nodes[0];
+        assert_eq!(node.style["top"], StyleValue::Number(-7.0));
+        assert_eq!(node.style["width"], StyleValue::Number(80.0));
+        assert_eq!(node.style["left"], StyleValue::Number(0.25));
+        assert_eq!(node.style["color"], StyleValue::Text("red".into()));
+        let serialized = serde_json::to_value(&frame).unwrap();
+        assert!(serialized.get("tree").is_none());
+        assert_eq!(serialized["nodes"][0]["props"]["d"], "M0 0L1 1");
+        assert_eq!(
+            serde_json::from_value::<FrameOutput>(serialized).unwrap(),
+            frame
+        );
+    }
+
+    #[test]
+    fn invalid_style_values_are_rejected() {
+        for invalid in ["null", "true", "[]", "{}"] {
+            assert!(serde_json::from_str::<StyleValue>(invalid).is_err());
+        }
+    }
+
+    #[test]
     fn deserializes_the_js_handoff_format() {
         let json = r##"{
             "nodes": [
@@ -275,12 +367,15 @@ mod tests {
                 {"kind": "Text", "parent": 0, "source": {"file": "src/A.tsx", "line": 3, "column": 7}},
                 {"kind": "Run", "parent": 1, "text": "Hi"}
             ],
+            "sounds": [{"src": "sound.wav", "start": 0, "elapsed": 1.25, "rate": 1, "volume": 0.5}],
             "warnings": [{"message": "careful"}]
         }"##;
         let output: FrameOutput = serde_json::from_str(json).unwrap();
         assert_eq!(output.tree.nodes.len(), 3);
         assert_eq!(output.tree.nodes[0].style["gap"], StyleValue::Number(32.0));
         assert_eq!(output.tree.nodes[2].text.as_deref(), Some("Hi"));
+        assert_eq!(output.sounds[0].src, "sound.wav");
+        assert_eq!(output.sounds[0].elapsed, 1.25);
         assert_eq!(output.warnings[0].message, "careful");
         output.tree.validate().unwrap();
     }
