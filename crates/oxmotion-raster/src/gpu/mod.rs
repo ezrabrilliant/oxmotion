@@ -13,6 +13,7 @@ pub use device::{Driver, Gpu, GpuError};
 pub(crate) use glyphs::{Pictures, PicturesBackend};
 use target::Target;
 
+use crate::backdrop::Backdrops;
 use crate::{RasterError, Rasterizer, frame_size};
 
 /// How long to wait for a frame. Systems usually restart a GPU that hangs much sooner.
@@ -23,11 +24,16 @@ pub struct GpuRasterizer {
     gpu: Gpu,
     /// Reused while the frame size stays the same.
     target: Option<Target>,
+    backdrops: Backdrops,
 }
 
 impl GpuRasterizer {
     pub fn new(gpu: Gpu) -> Self {
-        GpuRasterizer { gpu, target: None }
+        GpuRasterizer {
+            gpu,
+            target: None,
+            backdrops: Backdrops::default(),
+        }
     }
 }
 
@@ -44,6 +50,7 @@ impl Rasterizer for GpuRasterizer {
             });
         }
         self.gpu.check()?;
+        let list = &*self.backdrops.resolve(list)?;
         let old = self.target.take();
         // vello_gpu panics if the GPU goes away while it draws, for example because its
         // driver restarts.

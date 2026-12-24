@@ -257,7 +257,9 @@ fn silhouette(item: &DisplayItem, color: Color) -> Option<DisplayItem> {
             Layer::Filter(Effect::Blur { .. }) | Layer::Clip(_) | Layer::Mask | Layer::Erase => {}
         },
         DisplayItem::Pop => {}
-        DisplayItem::Shadow { .. } | DisplayItem::Glyphs { .. } => return None,
+        DisplayItem::Shadow { .. } | DisplayItem::Glyphs { .. } | DisplayItem::Backdrop { .. } => {
+            return None;
+        }
     }
     Some(item)
 }
@@ -276,7 +278,9 @@ fn is_opaque(element: &[DisplayItem]) -> bool {
             Layer::Filter(_) | Layer::Mask | Layer::Erase => false,
         },
         DisplayItem::Pop => true,
-        DisplayItem::Shadow { .. } | DisplayItem::Glyphs { .. } => false,
+        DisplayItem::Shadow { .. } | DisplayItem::Glyphs { .. } | DisplayItem::Backdrop { .. } => {
+            false
+        }
     })
 }
 
@@ -307,7 +311,9 @@ fn hardened(element: &[DisplayItem]) -> Option<Vec<DisplayItem>> {
                 Layer::Filter(_) | Layer::Mask | Layer::Erase => return None,
             },
             DisplayItem::Pop => {}
-            DisplayItem::Shadow { .. } | DisplayItem::Glyphs { .. } => return None,
+            DisplayItem::Shadow { .. }
+            | DisplayItem::Glyphs { .. }
+            | DisplayItem::Backdrop { .. } => return None,
         }
     }
     Some(items)

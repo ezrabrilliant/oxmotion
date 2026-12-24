@@ -1,0 +1,330 @@
+//! What is behind frosted glass: CSS `backdrop-filter`.
+//!
+//! Before a list is drawn, each backdrop in it is replaced with a picture. The picture shows what
+//! was drawn so far, blurred. As in `shadow`, it can be small, because a blurred picture has no
+//! fine detail. So it is drawn small, too, which takes little time even if a lot is behind the
+//! glass.
+//!
+//! The picture lies in the element's own coordinates and ends exactly at the element's edges. That
+//! is where the blur has to turn around: colours from outside of the glass must not get into it.
+
+use std::borrow::Cow;
+use std::sync::Arc;
+
+use oxmotion_core::{
+    BlendMode, DisplayItem, DisplayList, Image, ImagePaint, Layer, Paint, RoundedRect, Shape,
+    Transform,
+};
+use vello_common::kurbo::{Affine, Rect, Size};
+
+use crate::convert::{affine, rect};
+use crate::{CpuRasterizer, RasterError, Rasterizer};
+
+/// The picture's pixels for each standard deviation, as for shadows. It never has more pixels than
+/// the frame has in the same place.
+const DETAIL: f64 = 4.0;
+
+/// How far the blur looks, in standard deviations.
+const REACH: f64 = 3.0;
+
+/// The most pixels a picture has, and the longest side. Only a glass that fills a frame of 4K or
+/// more, with a small blur, would need more. It gets less detail.
+const MAX_AREA: f64 = 4096.0 * 4096.0;
+const MAX_SIDE: f64 = 16_384.0;
+
+/// Draws what is behind glass. It keeps its memory between frames.
+#[derive(Default)]
+pub(crate) struct Backdrops {
+    rasterizer: Option<Box<CpuRasterizer>>,
+}
+
+impl Backdrops {
+    /// The list with a picture in place of each backdrop.
+    pub fn resolve<'l>(
+        &mut self,
+        list: &'l DisplayList,
+    ) -> Result<Cow<'l, DisplayList>, RasterError> {
+        let is_backdrop = |item: &DisplayItem| matches!(item, DisplayItem::Backdrop { .. });
+        if !list.items.iter().any(is_backdrop) {
+            return Ok(Cow::Borrowed(list));
+        }
+        let frame = Size::new(list.width.into(), list.height.into());
+        let mut items: Vec<DisplayItem> = Vec::with_capacity(list.items.len());
+        // Where the open layers start.
+        let mut open = Vec::new();
+        for item in &list.items {
+            match item {
+                DisplayItem::Backdrop {
+                    shape,
+                    std_dev,
+                    own_layers,
+                    transform,
+                } => {
+                    // What is behind the glass has no backdrops any more, so that glass behind
+                    // glass takes no extra time.
+                    let around = &open[..open.len().saturating_sub(*own_layers)];
+                    let end = open.get(around.len()).copied().unwrap_or(items.len());
+                    let behind = Behind::new(&items[..end], around);
+                    let view = View::new(shape, *std_dev, transform, frame);
+                    if let Some(view) = view
+                        && let Some(image) = self.picture(&view, &behind)?
+                    {
+                        items.push(DisplayItem::Fill {
+                            shape: Shape::Rounded(*shape),
+                            paint: Paint::Image(ImagePaint {
+                                image: Arc::new(image),
+                                place: core(view.place()),
+                            }),
+                            transform: *transform,
+                        });
+                    }
+                    continue;
+                }
+                DisplayItem::Push { .. } => open.push(items.len()),
+                DisplayItem::Pop => {
+                    open.pop();
+                }
+                _ => {}
+            }
+            items.push(item.clone());
+        }
+        Ok(Cow::Owned(DisplayList { items, ..*list }))
+    }
+
+    /// `None` if nothing is there.
+    fn picture(&mut self, view: &View, behind: &Behind) -> Result<Option<Image>, RasterError> {
+        let to_picture = core((affine(&view.transform) * view.place()).inverse());
+        let list = DisplayList {
+            width: view.columns,
+            height: view.rows,
+            items: behind.items(&to_picture),
+        };
+        let rasterizer = self
+            .rasterizer
+            .get_or_insert_with(|| Box::new(CpuRasterizer::new(0)));
+        let mut pixels = rasterizer.render(&list)?.pixels;
+        if pixels.iter().skip(3).step_by(4).all(|alpha| *alpha == 0) {
+            return Ok(None);
+        }
+        if behind.is_whole_frame {
+            // Where a frame is transparent, its video is black. Without this, what is behind the
+            // glass would be visible through the blurred picture, and still be sharp.
+            for alpha in pixels.iter_mut().skip(3).step_by(4) {
+                *alpha = 255;
+            }
+        }
+        let columns = view.columns as usize;
+        blur(&mut pixels, columns, view.deviation());
+        let (width, height) = (view.columns as u16, view.rows as u16);
+        Ok(Some(Image::premultiplied(
+            "backdrop", width, height, pixels,
+        )))
+    }
+}
+
+/// The items behind a glass.
+struct Behind<'l> {
+    items: &'l [DisplayItem],
+    /// Which of them are layers that are still open.
+    open: Vec<usize>,
+    /// Whether nothing limits what is behind.
+    is_whole_frame: bool,
+}
+
+impl<'l> Behind<'l> {
+    /// `open` says where the layers around the glass start.
+    fn new(items: &'l [DisplayItem], open: &[usize]) -> Self {
+        // What a layer blends with must not be in the layer already.
+        let is_limit = |index: &usize| match &items[*index] {
+            DisplayItem::Push { layer, .. } => match layer {
+                Layer::Group { blend, .. } => *blend != BlendMode::Normal,
+                Layer::Mask | Layer::Erase => true,
+                Layer::Clip(_) | Layer::Filter(_) => false,
+            },
+            _ => false,
+        };
+        let limit = open.iter().rposition(is_limit);
+        let start = limit.map_or(0, |limit| open[limit] + 1);
+        let open = &open[limit.map_or(0, |limit| limit + 1)..];
+        Behind {
+            items: &items[start..],
+            open: open.iter().map(|index| index - start).collect(),
+            is_whole_frame: limit.is_none(),
+        }
+    }
+
+    /// Everything that is behind, moved by `transform`.
+    fn items(&self, transform: &Transform) -> Vec<DisplayItem> {
+        let mut items: Vec<DisplayItem> = self
+            .items
+            .iter()
+            .map(|item| item.inside(transform))
+            .collect();
+        for index in &self.open {
+            // The layers around a glass fade and filter it later, together with its backdrop. In
+            // it, they are fully visible, so that a glass which fades in doesn't change its look.
+            if let DisplayItem::Push { layer, .. } = &mut items[*index]
+                && let Layer::Group { .. } | Layer::Filter(_) = layer
+            {
+                *layer = Layer::Group {
+                    opacity: 1.0,
+                    blend: BlendMode::Normal,
+                };
+            }
+        }
+        items.extend(self.open.iter().map(|_| DisplayItem::Pop));
+        items
+    }
+}
+
+/// Which part of a glass its picture shows, and in how many pixels.
+#[derive(Debug, Clone, PartialEq)]
+struct View {
+    /// In the coordinates of the element.
+    area: Rect,
+    columns: u32,
+    rows: u32,
+    std_dev: f64,
+    /// That of the element.
+    transform: Transform,
+}
+
+impl View {
+    /// `None` if the glass can't be seen, or doesn't blur.
+    fn new(shape: &RoundedRect, std_dev: f32, transform: &Transform, frame: Size) -> Option<Self> {
+        let to_frame = affine(transform);
+        let to_element = to_frame.inverse();
+        let std_dev = f64::from(std_dev);
+        let is_normal = to_frame.is_finite() && to_element.is_finite() && std_dev.is_finite();
+        let whole = rect(shape);
+        if !is_normal || !whole.is_finite() || std_dev <= 0.0 {
+            return None;
+        }
+        let visible = to_element.transform_rect_bbox(frame.to_rect());
+        if whole.intersect(visible).is_zero_area() {
+            return None;
+        }
+        // Around what is visible, the blur has to see as much as it can reach.
+        let area = whole.intersect(visible.inflate(std_dev * REACH, std_dev * REACH));
+
+        // How long a unit of the element's coordinates is in the frame, on both axes.
+        let [a, b, c, d, ..] = to_frame.as_coeffs();
+        let pixels = |length: f64, scale: f64| {
+            let detail = (DETAIL / std_dev).min(scale);
+            (length * detail).ceil().clamp(1.0, MAX_SIDE)
+        };
+        let columns = pixels(area.width(), a.hypot(b));
+        let rows = pixels(area.height(), c.hypot(d));
+        let less = (MAX_AREA / (columns * rows)).sqrt().min(1.0);
+        Some(View {
+            area,
+            columns: (columns * less).max(1.0) as u32,
+            rows: (rows * less).max(1.0) as u32,
+            std_dev,
+            transform: *transform,
+        })
+    }
+
+    /// How large a pixel is in the coordinates of the element.
+    fn step(&self) -> (f64, f64) {
+        let (columns, rows) = (f64::from(self.columns), f64::from(self.rows));
+        (self.area.width() / columns, self.area.height() / rows)
+    }
+
+    /// From the picture's pixels to the coordinates of the element.
+    fn place(&self) -> Affine {
+        let (x, y) = self.step();
+        Affine::translate(self.area.origin().to_vec2()) * Affine::scale_non_uniform(x, y)
+    }
+
+    /// The standard deviation in the picture's pixels, sideways and downwards.
+    fn deviation(&self) -> (f64, f64) {
+        let (x, y) = self.step();
+        (self.std_dev / x, self.std_dev / y)
+    }
+}
+
+fn core(transform: Affine) -> Transform {
+    Transform(transform.as_coeffs())
+}
+
+/// Half of a Gaussian: the weight of the pixel itself, and then those of its neighbours. All of
+/// them together, with the other half, are 1.
+fn weights(deviation: f64) -> Vec<f32> {
+    let reach = (deviation * REACH).ceil().min(4096.0) as i32;
+    let weight = |i: i32| (-0.5 * (f64::from(i) / deviation).powi(2)).exp();
+    let sum: f64 = (-reach..=reach).map(weight).sum();
+    (0..=reach).map(|i| (weight(i) / sum) as f32).collect()
+}
+
+/// Where a mirror at both ends of a row shows the pixel `index`.
+fn mirrored(index: isize, count: usize) -> usize {
+    let place = index.rem_euclid(2 * count as isize) as usize;
+    place.min(2 * count - 1 - place)
+}
+
+/// Blurs premultiplied pixels, sideways and downwards. The picture continues as in a mirror.
+fn blur(pixels: &mut [u8], columns: usize, (sideways, downwards): (f64, f64)) {
+    let row_bytes = columns * 4;
+    let rows = pixels.len() / row_bytes;
+    let (across, down) = (weights(sideways), weights(downwards));
+
+    // A row with the pixels that a mirror shows before and after it.
+    let margin = across.len() - 1;
+    let mut wide = vec![0.0_f32; (columns + 2 * margin) * 4];
+    // The rows that are blurred sideways. Only those that the blur downwards still needs are kept.
+    let kept = rows.min(2 * down.len());
+    let mut lines = vec![0.0_f32; kept * row_bytes];
+    let mut next = 0;
+    let mut sum = vec![0.0_f32; row_bytes];
+    for row in 0..rows {
+        while next < rows.min(row + down.len()) {
+            let source = &pixels[next * row_bytes..][..row_bytes];
+            for (index, pixel) in wide.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                let from = mirrored(index as isize - margin as isize, columns) * 4;
+                *pixel = std::array::from_fn(|channel| f32::from(source[from + channel]));
+            }
+            let line = &mut lines[(next % kept) * row_bytes..][..row_bytes];
+            blur_row(&wide, &across, line);
+            next += 1;
+        }
+        let line = |offset: isize| {
+            let row = mirrored(row as isize + offset, rows);
+            &lines[(row % kept) * row_bytes..][..row_bytes]
+        };
+        weigh(&mut sum, down[0], line(0));
+        for (offset, weight) in (1..).zip(&down[1..]) {
+            add(&mut sum, *weight, line(-offset), line(offset));
+        }
+        for (byte, value) in pixels[row * row_bytes..].iter_mut().zip(&sum) {
+            *byte = (value + 0.5) as u8;
+        }
+    }
+}
+
+/// `row` has as many pixels before and after those of `out` as the weights reach.
+fn blur_row(row: &[f32], weights: &[f32], out: &mut [f32]) {
+    let start = (weights.len() - 1) * 4;
+    weigh(out, weights[0], &row[start..]);
+    for (offset, weight) in (1..).zip(&weights[1..]) {
+        let distance = offset * 4;
+        add(
+            out,
+            *weight,
+            &row[start - distance..],
+            &row[start + distance..],
+        );
+    }
+}
+
+fn weigh(out: &mut [f32], weight: f32, values: &[f32]) {
+    for (out, value) in out.iter_mut().zip(values) {
+        *out = value * weight;
+    }
+}
+
+fn add(out: &mut [f32], weight: f32, left: &[f32], right: &[f32]) {
+    for ((out, left), right) in out.iter_mut().zip(left).zip(right) {
+        *out += (left + right) * weight;
+    }
+}

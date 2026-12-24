@@ -1,6 +1,7 @@
 use oxmotion_core::{DisplayItem, DisplayList, FrameBuffer, Layer};
 use vello_cpu::{PixmapMut, RenderContext, RenderSettings, Resources};
 
+use crate::backdrop::Backdrops;
 use crate::canvas::CpuCanvas;
 use crate::painter::{Limits, paint};
 use crate::shadow::is_soft;
@@ -15,6 +16,7 @@ pub struct CpuRasterizer {
     /// Reused while the frame size and the number of threads stay the same.
     context: Option<RenderContext>,
     resources: Resources,
+    backdrops: Backdrops,
 }
 
 impl CpuRasterizer {
@@ -26,6 +28,7 @@ impl CpuRasterizer {
             threads,
             context: None,
             resources: Resources::new(),
+            backdrops: Backdrops::default(),
         }
     }
 
@@ -49,6 +52,7 @@ impl CpuRasterizer {
 impl Rasterizer for CpuRasterizer {
     fn render(&mut self, list: &DisplayList) -> Result<FrameBuffer, RasterError> {
         let (width, height) = frame_size(list.width, list.height)?;
+        let list = &*self.backdrops.resolve(list)?;
         let threads = if list.items.iter().any(needs_filter) {
             0
         } else {

@@ -30,13 +30,24 @@ impl Image {
     ///
     /// If the picture has no pixels, or `rgba` isn't as long as its size asks for.
     pub fn new(name: impl Into<String>, width: u16, height: u16, mut rgba: Vec<u8>) -> Self {
+        premultiply(&mut rgba);
+        Self::premultiplied(name, width, height, rgba)
+    }
+
+    /// Like `new`, for pixels that are premultiplied already.
+    pub fn premultiplied(
+        name: impl Into<String>,
+        width: u16,
+        height: u16,
+        mut rgba: Vec<u8>,
+    ) -> Self {
         let pixels = usize::from(width) * usize::from(height);
         assert!(
             pixels > 0 && rgba.len() == pixels * 4,
             "{width}x{height} pixels don't fit {} bytes",
             rgba.len()
         );
-        let is_opaque = premultiply(&mut rgba);
+        let is_opaque = rgba.as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 255);
         let mut levels = Vec::new();
         let (mut width, mut height) = (width, height);
         while width > 1 || height > 1 {
@@ -134,20 +145,16 @@ impl fmt::Debug for Image {
     }
 }
 
-/// Returns whether every pixel is opaque.
-fn premultiply(rgba: &mut [u8]) -> bool {
-    let mut is_opaque = true;
+fn premultiply(rgba: &mut [u8]) {
     for pixel in rgba.as_chunks_mut::<4>().0 {
         let alpha = u32::from(pixel[3]);
         if alpha == 255 {
             continue;
         }
-        is_opaque = false;
         for channel in &mut pixel[..3] {
             *channel = ((u32::from(*channel) * alpha + 127) / 255) as u8;
         }
     }
-    is_opaque
 }
 
 /// How much of each pixel a halved row or column takes, in 256ths.

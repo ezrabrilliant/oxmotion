@@ -94,7 +94,7 @@ The [reference](docs/reference.md) has all of it, with examples.
 
 - **Timing**: `useCurrentFrame()`, `<Sequence>`, `<Series>` and `<Loop>`.
 - **Animation**: `interpolate` and `spring`, which return the same numbers as Remotion's, `interpolateColors`, easing curves, and `random` and `noise2D`, which are the same in every render.
-- **Layout and style**: flexbox, gradients, borders, shadows, transforms, clip paths, blur and blend modes, all with the names of CSS.
+- **Layout and style**: flexbox, gradients, borders, shadows, transforms, clip paths, blur, frosted glass and blend modes, all with the names of CSS.
 - **Text**: your own fonts, installed ones or the built-in Inter. `fitText` finds the size with which a title fits.
 - **Pictures**: PNG, JPEG, WebP and SVG files, and `<Path>` for shapes and lines that draw themselves.
 - **Video and sound**: any file that FFmpeg can read, also faster or slower at the same pitch. Transparent WebM and MOV files stay transparent, and HDR videos, as phones record them, become normal ones.

@@ -293,7 +293,7 @@ Remotion's source code, which isn't OSI-licensed.
 | Group | Properties |
 |---|---|
 | Layout | `display: flex/none`, `flexDirection`, `flexWrap`, `flex`, `flexGrow`, `flexShrink`, `flexBasis`, `alignItems`, `alignSelf`, `alignContent`, `justifyContent`, `gap`/`rowGap`/`columnGap`, `padding*`, `margin*`, `width`, `height`, `min*`/`max*`, `position: relative/absolute`, `top`/`right`/`bottom`/`left`/`inset`, `aspectRatio` |
-| Visuals | `background`/`backgroundColor` (colour, `linear-gradient`, `radial-gradient`), `border*` (width, style `solid`, colour), `borderRadius*`, `boxShadow` (several shadows, outer only), `opacity`, `transform` (`translate`, `translateX/Y`, `scale`, `scaleX/Y`, `rotate`, `skew`, `skewX/Y`, `matrix`), `transformOrigin`, `filter: blur()` and `drop-shadow()`, `mixBlendMode`, `overflow: hidden`, `clipPath` (`inset()`, `circle()`, `ellipse()`, `polygon()`, `path()`) |
+| Visuals | `background`/`backgroundColor` (colour, `linear-gradient`, `radial-gradient`), `border*` (width, style `solid`, colour), `borderRadius*`, `boxShadow` (several shadows, outer only), `opacity`, `transform` (`translate`, `translateX/Y`, `scale`, `scaleX/Y`, `rotate`, `skew`, `skewX/Y`, `matrix`), `transformOrigin`, `filter: blur()` and `drop-shadow()`, `backdropFilter: blur()`, `mixBlendMode`, `overflow: hidden`, `clipPath` (`inset()`, `circle()`, `ellipse()`, `polygon()`, `path()`) |
 | Text | `fontFamily`, `fontSize`, `fontWeight`, `fontStyle`, `color`, `letterSpacing`, `lineHeight`, `textAlign`, `whiteSpace` (`normal`/`nowrap`/`pre`) |
 | Pictures | `objectFit`, `objectPosition` |
 
@@ -355,6 +355,23 @@ Remotion's source code, which isn't OSI-licensed.
   are enough. That is faster than vello's blur filter, and at most 2.5/255 off the exact
   Gaussian (4/255 in frames larger than 4K). Other shadows use the filter, and on the GPU also
   those whose picture would have more than 200,000 pixels. The GPU's filter is up to 6/255 off.
+- **Frosted glass** (`backdropFilter: blur()`): before a list is drawn, each backdrop in it is
+  replaced with a picture of what was drawn so far, blurred. The picture is drawn small, with
+  vello_cpu and 4 pixels for each standard deviation, and then stretched over the element, as
+  for box shadows. It was at most 3/255 off the exact Gaussian in the tests.
+  - A filter layer of vello can't do this. It also sees what is outside of the element, while
+    the blur has to stop at the element's edges and continue as in a mirror, as browsers do.
+    The items behind would have to be in the list twice, so glass behind glass would double
+    them each time.
+  - The picture is in the element's own coordinates, so its edges stay the edges of the blur
+    when the element is turned.
+  - **Different from CSS:** a parent with `opacity`, `filter` or a `backdropFilter` of its own
+    doesn't limit what is behind the glass. In a browser, the blur vanishes while the parent
+    fades, and videos fade all the time. The parent's own effect counts as fully visible when
+    the picture is made, and then applies to the finished glass. A parent with `mixBlendMode`
+    does limit it, because the frame would blend with itself otherwise.
+  - Where the frame is transparent, it counts as black behind the glass, as in the video.
+    Otherwise the sharp original would shine through.
 - Post-v0.1, implemented by oxmotion itself in this crate: mask layers and colour filters
   (`brightness`, `grayscale`, `hue-rotate`, …).
 - Output is premultiplied RGBA8. Before encoding to H.264, frames are composited over opaque

@@ -1,0 +1,59 @@
+---
+source: crates/oxmotion-render/tests/scenes.rs
+---
+Fill {background: "#e2e8f0"}  @scenes/glass.tsx:32:3
+  Box {background: "#ef4444", height: "100%", left: 10, position: "absolute", top: 0, width: 24}  @scenes/glass.tsx:7:7
+  Box {background: "#f59e0b", height: "100%", left: 60, position: "absolute", top: 0, width: 24}  @scenes/glass.tsx:7:7
+  Box {background: "#22c55e", height: "100%", left: 110, position: "absolute", top: 0, width: 24}  @scenes/glass.tsx:7:7
+  Box {background: "#3b82f6", height: "100%", left: 160, position: "absolute", top: 0, width: 24}  @scenes/glass.tsx:7:7
+  Box {background: "#a855f7", height: "100%", left: 210, position: "absolute", top: 0, width: 24}  @scenes/glass.tsx:7:7
+  Box {background: "#ec4899", height: "100%", left: 260, position: "absolute", top: 0, width: 24}  @scenes/glass.tsx:7:7
+  Text {fontSize: 40, fontWeight: 800, left: 8, position: "absolute", top: 26}  @scenes/glass.tsx:9:5
+    "What is behind"
+  Path d="M0 150 C80 90 240 210 320 150" fill="none" stroke="#0f172a" strokeWidth=10 {inset: 0, position: "absolute"}  @scenes/glass.tsx:10:5
+  Box {backdropFilter: "blur(3px)", background: "rgba(255, 255, 255, 0.25)", border: "1px solid rgba(255, 255, 255, 0.7)", borderRadius: 14, height: 70, left: 12, position: "absolute", top: 12, width: 84}  @scenes/glass.tsx:15:3
+  Box {backdropFilter: "blur(12px)", background: "rgba(255, 255, 255, 0.25)", border: "1px solid rgba(255, 255, 255, 0.7)", borderRadius: 14, boxShadow: "0 6px 14px rgba(0, 0, 0, 0.5)", height: 70, left: 112, position: "absolute", top: 12, width: 84}  @scenes/glass.tsx:15:3
+  Box {backdropFilter: "blur(6px)", background: "rgba(255, 255, 255, 0.25)", border: "1px solid rgba(255, 255, 255, 0.7)", borderRadius: 14, height: 70, left: 212, opacity: 0.5, position: "absolute", top: 12, width: 84}  @scenes/glass.tsx:15:3
+  Box {left: 212, opacity: 0.5, position: "absolute", top: 104}  @scenes/glass.tsx:38:5
+    Box {backdropFilter: "blur(6px)", background: "rgba(255, 255, 255, 0.25)", border: "1px solid rgba(255, 255, 255, 0.7)", borderRadius: 14, height: 70, position: "absolute", width: 84}  @scenes/glass.tsx:15:3
+  Box {backdropFilter: "blur(6px)", background: "rgba(255, 255, 255, 0.25)", border: "1px solid rgba(255, 255, 255, 0.7)", borderRadius: 14, height: 70, left: 16, position: "absolute", top: 104, transform: "rotate(-12deg) scale(0.9)", width: 84}  @scenes/glass.tsx:15:3
+    Box {backdropFilter: "blur(8px)", background: "rgba(15, 23, 42, 0.4)", border: "1px solid rgba(255, 255, 255, 0.7)", borderRadius: 14, height: 30, left: 24, position: "absolute", top: 24, width: 70}  @scenes/glass.tsx:15:3
+  Box {backdropFilter: "blur(10px)", background: "rgba(255, 255, 255, 0.25)", border: "none", borderRadius: 14, clipPath: "circle(34px)", height: 70, left: 112, position: "absolute", top: 104, width: 84}  @scenes/glass.tsx:15:3
+
+frame 320x180
+fill 0 0 320x180  #e2e8f0
+fill 10 0 24x180  #ef4444
+fill 60 0 24x180  #f59e0b
+fill 110 0 24x180  #22c55e
+fill 160 0 24x180  #3b82f6
+fill 210 0 24x180  #a855f7
+fill 260 0 24x180  #ec4899
+text "What is behind"  x=8 y=65  size=40  #000000
+stroke path(M0 150 C80 90 240 210 320 150)  width=10  #0f172a
+backdrop 12 12 84x70 r=14  blur=3
+fill 12 12 84x70 r=14  #ffffff40
+fill ring(12 12 84x70 r=14 minus 13 13 82x68 r=13)  #ffffffb3
+backdrop 112 12 84x70 r=14  blur=12
+shadow 112 18 84x70 r=14  blur=7  #00000080  outside 112 12 84x70 r=14
+fill 112 12 84x70 r=14  #ffffff40
+fill ring(112 12 84x70 r=14 minus 113 13 82x68 r=13)  #ffffffb3
+push group opacity=0.5
+  backdrop 212 12 84x70 r=14  blur=6  own-layers=1
+  fill 212 12 84x70 r=14  #ffffff40
+  fill ring(212 12 84x70 r=14 minus 213 13 82x68 r=13)  #ffffffb3
+pop
+push group opacity=0.5
+  backdrop 212 104 84x70 r=14  blur=6
+  fill 212 104 84x70 r=14  #ffffff40
+  fill ring(212 104 84x70 r=14 minus 213 105 82x68 r=13)  #ffffffb3
+pop
+backdrop 16 104 84x70 r=14  blur=6  matrix(0.88 -0.19 0.19 0.88 -19.07 27.49)
+fill 16 104 84x70 r=14  #ffffff40  matrix(0.88 -0.19 0.19 0.88 -19.07 27.49)
+fill ring(16 104 84x70 r=14 minus 17 105 82x68 r=13)  #ffffffb3  matrix(0.88 -0.19 0.19 0.88 -19.07 27.49)
+backdrop 41 129 70x30 r=14  blur=8  matrix(0.88 -0.19 0.19 0.88 -19.07 27.49)
+fill 41 129 70x30 r=14  #0f172a66  matrix(0.88 -0.19 0.19 0.88 -19.07 27.49)
+fill ring(41 129 70x30 r=14 minus 42 130 68x28 r=13)  #ffffffb3  matrix(0.88 -0.19 0.19 0.88 -19.07 27.49)
+push clip 120 105 68x68 r=34
+  backdrop 112 104 84x70 r=14  blur=10  own-layers=1
+  fill 112 104 84x70 r=14  #ffffff40
+pop

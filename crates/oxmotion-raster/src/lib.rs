@@ -1,5 +1,6 @@
 //! Turns display lists into pixels. It reads no files and knows nothing about layout.
 
+mod backdrop;
 mod canvas;
 mod convert;
 mod cpu;

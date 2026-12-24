@@ -153,8 +153,10 @@ impl Painter {
         blends_inside: bool,
     ) -> usize {
         let mut layers = 0;
-        // As in CSS, blend modes don't reach out of a transformed or clipped element.
-        let isolates = blends_inside && (!style.transform.is_empty() || clip.is_some());
+        // As in CSS, blend modes don't reach out of a transformed or clipped element, or of glass.
+        let has_backdrop = style.backdrop_blur > 0.0;
+        let isolates =
+            blends_inside && (!style.transform.is_empty() || clip.is_some() || has_backdrop);
         if style.opacity < 1.0 || style.blend != BlendMode::Normal || isolates {
             let layer = Layer::Group {
                 opacity: style.opacity,
@@ -167,13 +169,22 @@ impl Painter {
             self.push(Layer::Clip(clip), transform);
             layers += 1;
         }
+        let border_box = border_box(style, layout.rect);
+        // As in browsers, the element's own `filter` doesn't apply to what is behind it.
+        if has_backdrop && !border_box.rect.is_empty() {
+            self.items.push(DisplayItem::Backdrop {
+                shape: border_box,
+                std_dev: style.backdrop_blur,
+                own_layers: layers,
+                transform,
+            });
+        }
         // The first filter applies first, so it is the innermost layer.
         for filter in style.filters.iter().rev() {
             self.push(Layer::Filter(*filter), transform);
             layers += 1;
         }
 
-        let border_box = border_box(style, layout.rect);
         let padding_box = shrink(&border_box, layout.border);
         // The first shadow and the first gradient are on top.
         for shadow in style.shadows.iter().rev() {

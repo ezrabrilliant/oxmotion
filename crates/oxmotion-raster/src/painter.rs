@@ -151,6 +151,8 @@ impl<'list, C: Canvas> Painter<'_, 'list, C> {
                 self.shadow(shape, *std_dev, *c, cutout, transform);
             }
             DisplayItem::Glyphs { run, transform } => self.glyphs(run, transform)?,
+            // Before a list gets here, `Backdrops` has replaced them.
+            DisplayItem::Backdrop { .. } => {}
             DisplayItem::Push { layer, transform } => self.push(layer, transform),
             DisplayItem::Pop => self.pop(),
         }

@@ -245,6 +245,19 @@ pub enum DisplayItem {
         run: GlyphRun,
         transform: Transform,
     },
+    /// What is behind `shape`, blurred, as through frosted glass: CSS `backdrop-filter`. The blur
+    /// looks only at what is inside the shape's rectangle, which continues as in a mirror.
+    ///
+    /// What is behind is everything drawn so far, as if the layers around it were fully visible.
+    /// It starts at the nearest layer that blends or masks, if there is one.
+    Backdrop {
+        shape: RoundedRect,
+        std_dev: f32,
+        /// How many of the innermost open layers belong to the element itself. They change how
+        /// the glass looks, but not what is behind it. Nothing else was drawn in them yet.
+        own_layers: usize,
+        transform: Transform,
+    },
     Push {
         layer: Layer,
         transform: Transform,
@@ -261,6 +274,7 @@ impl DisplayItem {
             | DisplayItem::Stroke { transform, .. }
             | DisplayItem::Shadow { transform, .. }
             | DisplayItem::Glyphs { transform, .. }
+            | DisplayItem::Backdrop { transform, .. }
             | DisplayItem::Push { transform, .. } => *transform = outer.then_inner(transform),
             DisplayItem::Pop => {}
         }
@@ -332,6 +346,19 @@ impl DisplayList {
                 }
                 DisplayItem::Glyphs { run, transform } => {
                     let _ = write!(out, "{indent}{run}");
+                    transform
+                }
+                DisplayItem::Backdrop {
+                    shape,
+                    std_dev,
+                    own_layers,
+                    transform,
+                } => {
+                    let blur = short(f64::from(*std_dev));
+                    let _ = write!(out, "{indent}backdrop {shape}  blur={blur}");
+                    if *own_layers > 0 {
+                        let _ = write!(out, "  own-layers={own_layers}");
+                    }
                     transform
                 }
                 DisplayItem::Push { layer, transform } => {
@@ -530,6 +557,12 @@ mod tests {
                     },
                     transform: Transform::IDENTITY,
                 },
+                DisplayItem::Backdrop {
+                    shape: round,
+                    std_dev: 6.5,
+                    own_layers: 1,
+                    transform: Transform::IDENTITY,
+                },
                 DisplayItem::Shadow {
                     shape: round,
                     std_dev: 12.0,
@@ -546,6 +579,7 @@ mod tests {
 frame 200x100
 fill 0 0 200x100  linear(0 50 to 200 50, #000000 0, #ff000080 1)
 push group opacity=0.5 blend=Multiply
+  backdrop 10 10 50x20 r=4  blur=6.5  own-layers=1
   shadow 10 10 50x20 r=4  blur=12  #000000  outside 10 10 50x20 r=4  matrix(1 0 0 1 5 0)
 pop
 "

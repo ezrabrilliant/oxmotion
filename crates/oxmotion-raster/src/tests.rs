@@ -16,6 +16,8 @@ use crate::convert::affine;
 use crate::shadow::tests::exact;
 use crate::{CpuRasterizer, Driver, Gpu, GpuRasterizer, RasterError, Rasterizer, frame_size};
 
+mod glass;
+
 const RED: Color = Color::rgba(255, 0, 0, 255);
 const BLUE: Color = Color::rgba(0, 0, 255, 255);
 const WHITE: Color = Color::rgba(255, 255, 255, 255);

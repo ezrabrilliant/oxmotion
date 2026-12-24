@@ -4,6 +4,12 @@ What is new in each version, for people who make videos with oxmotion. [CONTRIBU
 
 `oxmotion --version` shows yours. The command that [installs oxmotion](README.md#try-it) also updates it, and `claude plugin update oxmotion@oxmotion` updates the plugin.
 
+## 0.4.0 (2026-12-24)
+
+### New
+
+- `backdropFilter: "blur(16px)"` makes frosted glass: it blurs what is behind an element. Unlike in a browser, it goes on doing that while a parent fades in. In our 1080p test with 18 glass cards, the export took a fifth longer than without the blur. [More about it](docs/reference.md#frosted-glass)
+
 ## 0.3.0 (2026-12-24)
 
 ### New

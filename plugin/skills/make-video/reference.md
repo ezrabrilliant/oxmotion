@@ -2,7 +2,7 @@
 
 Everything that a project can import from `"oxmotion"`, all styles, and the commands. Editors show the same descriptions while you type.
 
-This is the reference of version 0.3.0. `oxmotion --version` shows yours, and the [changelog](https://github.com/ezrabrilliant/oxmotion/blob/main/CHANGELOG.md) what is new.
+This is the reference of version 0.4.0. `oxmotion --version` shows yours, and the [changelog](https://github.com/ezrabrilliant/oxmotion/blob/main/CHANGELOG.md) what is new.
 
 - [A project](#a-project)
 - [Timing](#timing)
@@ -366,7 +366,7 @@ Some things differ from a web page:
 | Background | `background` (a colour, `linear-gradient()` or `radial-gradient()`), `backgroundColor` |
 | Border | `border`, `borderWidth`, `borderColor`, `borderStyle` (`solid`, `none`), and the same for one side: `borderTop`, `borderRight`, `borderBottom`, `borderLeft`, `borderTopWidth`, `borderRightWidth`, `borderBottomWidth`, `borderLeftWidth`, `borderTopColor`, `borderRightColor`, `borderBottomColor`, `borderLeftColor` |
 | Corners | `borderRadius`, `borderTopLeftRadius`, `borderTopRightRadius`, `borderBottomRightRadius`, `borderBottomLeftRadius` |
-| Effects | `opacity`, `boxShadow`, `filter` (`blur()`, `drop-shadow()`), `mixBlendMode` |
+| Effects | `opacity`, `boxShadow`, `filter` (`blur()`, `drop-shadow()`), `backdropFilter` (`blur()`; see [frosted glass](#frosted-glass)), `mixBlendMode` |
 | Movement | `transform` (`translate()`, `scale()`, `rotate()`, `skew()`, `matrix()` and their X and Y forms), `transformOrigin` |
 | Cutting off | `overflow` (`visible`, `hidden`), `clipPath` (`inset()`, `circle()`, `ellipse()`, `polygon()`, `path()`) |
 
@@ -377,6 +377,29 @@ Some things differ from a web page:
 | `<Text>`, `<Span>` | `fontFamily`, `fontSize`, `fontWeight`, `fontStyle`, `color`, `letterSpacing`, `lineHeight`, `whiteSpace` (`normal`, `nowrap`, `pre`) |
 | `<Img>`, `<Svg>`, `<Path>`, `<Video>` | `objectFit` (`fill`, `contain`, `cover`, `none`, `scale-down`; without it, `<Img>` has `fill`, and the others have `contain`), `objectPosition` |
 | `<Svg>` | `color` |
+
+### Frosted glass
+
+`backdropFilter` blurs what is behind an element, and nothing else:
+
+```tsx
+<Box
+  style={{
+    backdropFilter: "blur(16px)",
+    background: "rgba(255, 255, 255, 0.2)",
+    border: "1px solid rgba(255, 255, 255, 0.4)",
+    borderRadius: 24,
+    padding: 32,
+  }}
+>
+  <Text style={{ color: "white" }}>Easy to read</Text>
+</Box>
+```
+
+- What is behind is everything that is drawn before the element. Its own `background` is above the blur, so it has to be transparent, at least a little.
+- `blur()` is the only function so far. A value such as `blur(20px) saturate(180%)` gives a warning, and then nothing is blurred.
+- In a browser, glass in a parent that fades, has a `filter` or is glass itself doesn't blur what is behind the parent. Here it does, so a card can fade in and look the same all the time. Only a parent with a `mixBlendMode` still limits it.
+- It takes little time, unless a small blur covers the whole frame: with `blur(4px)`, an export took nearly twice as long, and with `blur(12px)` a fifth longer.
 
 ## Types
 

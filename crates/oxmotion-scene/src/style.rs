@@ -35,6 +35,8 @@ pub(crate) struct Style {
     pub(crate) transform: Arc<TransformList>,
     pub(crate) transform_origin: Position,
     pub(crate) filters: Arc<Vec<Filter>>,
+    /// The standard deviation of the blur behind the element. 0 is none.
+    pub(crate) backdrop_blur: f32,
     pub(crate) blend: BlendMode,
     pub(crate) clip: Arc<Option<ClipPath>>,
     /// How a picture is scaled to its box, if that is set.
@@ -136,6 +138,7 @@ impl Style {
             transform: Arc::default(),
             transform_origin: Position::CENTER,
             filters: Arc::default(),
+            backdrop_blur: 0.0,
             blend: BlendMode::Normal,
             clip: Arc::default(),
             fit: None,

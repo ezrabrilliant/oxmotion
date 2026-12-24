@@ -8,8 +8,8 @@ use taffy::prelude::{Dimension, LengthPercentage, LengthPercentageAuto, auto};
 
 use super::{Caches, LineHeight, Style, TextAlign, WhiteSpace};
 use crate::css::{
-    Length, Parser, Position, ValueError, background, box_shadows, clip_path, filters, parse,
-    transform_list,
+    Length, Parser, Position, ValueError, backdrop_blur, background, box_shadows, clip_path,
+    filters, parse, transform_list,
 };
 use crate::picture::Fit;
 
@@ -406,6 +406,10 @@ pub(super) static PROPERTIES: &[Property] = &[
     }),
     property("filter", Boxes, |s, v, caches| {
         s.filters = caches.filters.parse(&v.css_text(), filters)?;
+        Ok(())
+    }),
+    property("backdropFilter", Boxes, |s, v, _| {
+        s.backdrop_blur = value(v, backdrop_blur)?;
         Ok(())
     }),
     property("clipPath", Boxes, |s, v, caches| {

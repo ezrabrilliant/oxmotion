@@ -317,6 +317,41 @@ fill 0 40 200x10  #ffffff
     }
 
     #[test]
+    fn a_backdrop_is_behind_the_element_and_only_fades_and_clips_with_it() {
+        let glass = |style: &str| {
+            list(&format!(
+                r##"[{{"kind":"Box","parent":null,"style":{{"height":40,"background":"#ffffff40","borderRadius":4,{style}}}}}]"##
+            ))
+        };
+        assert_eq!(
+            glass(r#""backdropFilter":"blur(12px)""#),
+            "\
+backdrop 0 0 200x40 r=4  blur=12
+fill 0 0 200x40 r=4  #ffffff40
+"
+        );
+        assert_eq!(
+            glass(
+                r#""backdropFilter":"blur(3px) blur(4px)","opacity":0.5,"clipPath":"inset(5px)","filter":"blur(2px)","boxShadow":"0 2px 6px black""#
+            ),
+            "\
+push group opacity=0.5
+  push clip 5 5 190x30
+    backdrop 0 0 200x40 r=4  blur=5  own-layers=2
+    push blur 2
+      shadow 0 2 200x40 r=4  blur=3  #000000  outside 0 0 200x40 r=4
+      fill 0 0 200x40 r=4  #ffffff40
+    pop
+  pop
+pop
+"
+        );
+        let plain = "fill 0 0 200x40 r=4  #ffffff40\n";
+        assert_eq!(glass(r#""backdropFilter":"none""#), plain);
+        assert_eq!(glass(r#""backdropFilter":"blur(0)""#), plain);
+    }
+
+    #[test]
     fn hidden_elements_and_spans_leave_the_layers_around_them_open() {
         let text = list(
             r#"[
