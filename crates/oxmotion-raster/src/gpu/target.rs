@@ -1,7 +1,7 @@
 use std::sync::mpsc;
 
 use glifo::GlyphPrepCache;
-use oxmotion_core::{DisplayList, FrameBuffer};
+use oxmotion_core::{DisplayItem, DisplayList, FrameBuffer, Layer};
 use vello_common::geometry::SizeU16;
 use vello_common::pixmap::Pixmap;
 use vello_gpu::{
@@ -82,6 +82,23 @@ impl Target {
 
     pub fn size(&self) -> (u16, u16) {
         (self.size.width, self.size.height)
+    }
+
+    /// vello_gpu keeps the largest temporary layer textures it has needed. Their
+    /// size affects rounding when a filter samples them. Start filtered frames
+    /// with the same sizes as a still, whichever frames this worker drew before.
+    /// A box shadow can also use a blur filter, depending on its size and scale.
+    pub fn prepare_for_reuse(&mut self, list: &DisplayList) {
+        if list.items.iter().any(|item| match item {
+            DisplayItem::Push {
+                layer: Layer::Filter(_),
+                ..
+            } => true,
+            DisplayItem::Shadow { std_dev, .. } => *std_dev > 0.0,
+            _ => false,
+        }) {
+            self.renderer.reset_and_shrink(&mut self.resources);
+        }
     }
 
     /// Draws a list and waits for its pixels.

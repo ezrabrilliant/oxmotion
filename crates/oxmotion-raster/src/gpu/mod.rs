@@ -56,7 +56,10 @@ impl Rasterizer for GpuRasterizer {
         // driver restarts.
         let drawn = catch_unwind(AssertUnwindSafe(|| {
             let mut target = match old {
-                Some(target) if target.size() == (width, height) => target,
+                Some(mut target) if target.size() == (width, height) => {
+                    target.prepare_for_reuse(list);
+                    target
+                }
                 _ => Target::new(&self.gpu, width, height),
             };
             let frame = target.draw(&self.gpu, list)?;
@@ -93,6 +96,51 @@ mod tests {
             height: 3,
             items: (0..width).map(column).collect(),
         }
+    }
+
+    #[test]
+    #[ignore = "needs OXMOTION_GPU"]
+    fn a_previous_large_layer_does_not_change_a_filtered_frame() {
+        use oxmotion_core::{Filter, Layer};
+
+        let Some(gpu) = gpu() else { return };
+        let layer = |layer, bounds| {
+            let transform = Transform::IDENTITY;
+            DisplayList {
+                width: 1920,
+                height: 1080,
+                items: vec![
+                    DisplayItem::Push { layer, transform },
+                    DisplayItem::Fill {
+                        shape: Shape::Rounded(RoundedRect::sharp(bounds)),
+                        paint: Paint::Solid(Color::rgba(255, 255, 255, 255)),
+                        transform,
+                    },
+                    DisplayItem::Pop,
+                ],
+            }
+        };
+        let large = layer(
+            Layer::Group {
+                opacity: 0.7,
+                blend: Default::default(),
+            },
+            Rect::new(0.0, 0.0, 1920.0, 1080.0),
+        );
+        let small = layer(
+            Layer::Filter(Filter::DropShadow {
+                x: 0.0,
+                y: 0.0,
+                std_dev: 18.9,
+                color: Color::rgba(56, 198, 220, 217),
+            }),
+            Rect::new(501.03, 376.43, 301.0, 245.0),
+        );
+        let mut rasterizer = GpuRasterizer::new(gpu);
+        let expected = rasterizer.render(&small).unwrap();
+        rasterizer.render(&large).unwrap();
+        let actual = rasterizer.render(&small).unwrap();
+        assert!(actual == expected, "the earlier frame changed the shadow");
     }
 
     #[test]

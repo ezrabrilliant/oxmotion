@@ -4,6 +4,12 @@ What is new in each version, for people who make videos with oxmotion. [CONTRIBU
 
 `oxmotion --version` shows yours. The command that [installs oxmotion](README.md#try-it) also updates it, and `claude plugin update oxmotion@oxmotion` updates the plugin.
 
+## 0.4.6 (2026-12-24)
+
+### Fixed
+
+- On the GPU, a blur or drop shadow could look slightly different depending on which frames the same worker drew earlier. Filtered frames now start with the same temporary texture sizes as a still. Resetting those textures can cost time on projects with many filters or shadows.
+
 ## 0.4.5 (2026-12-24)
 
 ### Faster
