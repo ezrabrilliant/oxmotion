@@ -4,6 +4,12 @@ What is new in each version, for people who make videos with oxmotion. [CONTRIBU
 
 `oxmotion --version` shows yours. The command that [installs oxmotion](README.md#try-it) also updates it, and `claude plugin update oxmotion@oxmotion` updates the plugin.
 
+## 0.4.1 (2026-12-24)
+
+### Fixed
+
+- Quick Sync (`--encoder qsv`) keeps more detail at the default quality. On Intel Iris Xe the files were 23% to 27% larger than in 0.4.0 across three test scenes. Use `--crf 20` to keep the old default. [Choosing an encoder](docs/reference.md#the-encoder)
+
 ## 0.4.0 (2026-12-24)
 
 ### New

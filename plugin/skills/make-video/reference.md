@@ -2,7 +2,7 @@
 
 Everything that a project can import from `"oxmotion"`, all styles, and the commands. Editors show the same descriptions while you type.
 
-This is the reference of version 0.4.0. `oxmotion --version` shows yours, and the [changelog](https://github.com/ezrabrilliant/oxmotion/blob/main/CHANGELOG.md) what is new.
+This is the reference of version 0.4.1. `oxmotion --version` shows yours, and the [changelog](https://github.com/ezrabrilliant/oxmotion/blob/main/CHANGELOG.md) what is new.
 
 - [A project](#a-project)
 - [Timing](#timing)
@@ -485,6 +485,8 @@ It works with and without `--gpu`. These are 300 frames of 1920×1080 on a Ryzen
 | 200 turning boxes with shadows and blurs | 6.4 s | 4.2 s | 3.9 s | 2.0 s |
 | Sentences that spring in word by word | 1.4 s | 0.9 s | 1.8 s | 1.3 s |
 
-The same `--crf` gives about the same quality with each of them. The files of `nvenc` were between 15% smaller and 40% larger in our videos. `qsv` gets the same settings, but we haven't been able to try it yet: if something is wrong with it, please [tell us](https://github.com/ezrabrilliant/oxmotion/issues).
+The same `--crf` aims for similar quality across encoders. File sizes vary with the scene and the chip. In our tests, `nvenc` files ranged from 15% smaller to 40% larger than `x264` files.
+
+We also tested Quick Sync on Intel Iris Xe with FFmpeg 9.0.2. At `--crf 18`, the three scenes above produced files about 10%, 60% and 75% larger than `x264`, respectively. To get the previous Quick Sync setting from oxmotion 0.4.0, add two to your old `--crf` value, up to 51. For example, use `--encoder qsv --crf 20` for the old default.
 
 If the chip can't encode the video, the command ends with an error that says why. It doesn't switch to `x264` on its own.

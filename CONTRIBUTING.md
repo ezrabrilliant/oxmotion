@@ -23,6 +23,8 @@ cargo test --workspace                          # without FFmpeg
 cargo test --workspace -- --include-ignored     # everything
 ```
 
+To check Quick Sync on an Intel machine, set `OXMOTION_TEST_QSV=1` and run `cargo test -p oxmotion-encode -- --include-ignored`. With the variable set, the quality test fails if FFmpeg cannot use Quick Sync. Otherwise it skips unavailable hardware.
+
 CI runs the tests on Linux, Windows and macOS, those that need FFmpeg only on Linux and Windows. It checks the format and clippy on Linux, where each warning is an error.
 
 Some changes need another command:
