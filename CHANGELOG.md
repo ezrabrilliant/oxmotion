@@ -4,6 +4,13 @@ What is new in each version, for people who make videos with oxmotion. [CONTRIBU
 
 `oxmotion --version` shows yours. The command that [installs oxmotion](README.md#try-it) also updates it, and `claude plugin update oxmotion@oxmotion` updates the plugin.
 
+## 0.4.3 (2026-12-24)
+
+### Faster
+
+- Large JSON imports load faster. Each worker checks the data without building a second copy of the object tree. On our test laptop, loading a project with [80,000 records](bench/README.md#measure-loading-a-json-import) took 378 ms, down from 611 ms.
+- Frames with many paths take less work to prepare. oxmotion now checks picture props while copying them.
+
 ## 0.4.2 (2026-12-24)
 
 ### Faster

@@ -357,7 +357,7 @@ impl ModuleRegistry {
         let text = self.read(module_id)?;
         if module_id.ends_with(".json") {
             let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
-            if let Err(e) = serde_json::from_str::<serde_json::Value>(text) {
+            if let Err(e) = serde_json::from_str::<JsonCheck>(text) {
                 let (line, column) = (e.line() as u32, e.column() as u32);
                 return Err(JsError::Syntax {
                     code_frame: code_frame(text, line, column),
@@ -370,8 +370,11 @@ impl ModuleRegistry {
                     imported_by: Vec::new(),
                 });
             }
-            let text = serde_json::Value::from(text);
-            return Ok(format!("export default JSON.parse({text});"));
+            let mut code = Vec::with_capacity(text.len() + 32);
+            code.extend_from_slice(b"export default JSON.parse(");
+            serde_json::to_writer(&mut code, text).expect("a string always serializes to a vector");
+            code.extend_from_slice(b");");
+            return Ok(String::from_utf8(code).expect("JSON strings are UTF-8"));
         }
         if source_type(module_id).is_none() {
             return Err(self.not_loadable(module_id, NO_SCRIPT.to_string()));
@@ -420,6 +423,54 @@ fn throw(ctx: &Ctx<'_>, registry: &SharedRegistry, error: JsError) -> rquickjs::
     match exception.set(IMPORT_ERROR_KEY, id) {
         Ok(()) => exception.throw(),
         Err(e) => e,
+    }
+}
+
+// Validate syntax, strings, numbers and nesting with the regular JSON parser.
+// QuickJS builds the actual tree, so do not allocate another one here. IgnoredAny
+// would skip some checks, such as whether a surrogate has its other half.
+struct JsonCheck;
+
+impl<'de> serde::Deserialize<'de> for JsonCheck {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_any(JsonCheck)
+    }
+}
+
+impl<'de> serde::de::Visitor<'de> for JsonCheck {
+    type Value = Self;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("a JSON value")
+    }
+
+    fn visit_unit<E>(self) -> Result<Self, E> {
+        Ok(self)
+    }
+    fn visit_bool<E>(self, _: bool) -> Result<Self, E> {
+        Ok(self)
+    }
+    fn visit_i64<E>(self, _: i64) -> Result<Self, E> {
+        Ok(self)
+    }
+    fn visit_u64<E>(self, _: u64) -> Result<Self, E> {
+        Ok(self)
+    }
+    fn visit_f64<E>(self, _: f64) -> Result<Self, E> {
+        Ok(self)
+    }
+    fn visit_str<E>(self, _: &str) -> Result<Self, E> {
+        Ok(self)
+    }
+
+    fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self, A::Error> {
+        while seq.next_element::<Self>()?.is_some() {}
+        Ok(self)
+    }
+
+    fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<Self, A::Error> {
+        while map.next_entry::<Self, Self>()?.is_some() {}
+        Ok(self)
     }
 }
 

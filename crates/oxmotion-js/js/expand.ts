@@ -348,10 +348,18 @@ function emitNative(element: OxElement, parent: number | null, parentKind: Paren
     s.nodes.push(`${json},"props":${JSON.stringify({ src, start, end, elapsed, loop: isLoop ? 1 : undefined })}}`);
   } else {
     const own: Record<string, unknown> = {};
-    for (const name of pictureProps) {
-      if (name in props) own[name] = joined(props[name]);
+    // Read each prop once and validate it while copying. Most pictures have
+    // only strings and finite numbers, so they need no second pass.
+    let plain = true;
+    for (let i = 0; i < pictureProps.length; i++) {
+      const name = pictureProps[i];
+      if (!(name in props)) continue;
+      const raw = props[name];
+      const value = Array.isArray(raw) ? joined(raw) : raw;
+      if (typeof value !== "string" && value !== undefined && !Number.isFinite(value)) plain = false;
+      own[name] = value;
     }
-    const values = isPlain(own) ? own : normalizeValues(own, `<${kind}> `, "prop.", source);
+    const values = plain ? own : normalizeValues(own, `<${kind}> `, "prop.", source);
     s.nodes.push(`${json},"props":${JSON.stringify(values)}}`);
   }
 }
@@ -412,8 +420,8 @@ function emitSound(element: OxElement, kind: "Audio" | "Video"): Clip {
 }
 
 /** A list of numbers as CSS and SVG write it. Any other value stays what it is. */
-function joined(value: unknown): unknown {
-  const isList = Array.isArray(value) && value.every((item) => typeof item === "number" && Number.isFinite(item));
+function joined(value: unknown[]): unknown {
+  const isList = value.every((item) => typeof item === "number" && Number.isFinite(item));
   return isList ? value.join(" ") : value;
 }
 

@@ -59,6 +59,32 @@ fn props_that_cannot_be_used_are_warnings() {
 }
 
 #[test]
+fn mixed_picture_props_keep_valid_lists_and_read_each_value_once() {
+    let output = render(
+        r#"{
+            const path = <Path d="M0 0H9" strokeWidth={Infinity} fill={null} />;
+            let reads = 0;
+            Object.defineProperty(path.props, "strokeDasharray", {
+                enumerable: true,
+                get() { return [++reads, 2]; },
+            });
+            return path;
+        }"#,
+    )
+    .unwrap();
+    assert_eq!(
+        messages(&output),
+        ["<Path> strokeWidth: the value is Infinity, so it was skipped"]
+    );
+    assert!(
+        output
+            .tree
+            .to_text()
+            .contains(r#"Path d="M0 0H9" strokeDasharray="1 2""#)
+    );
+}
+
+#[test]
 fn an_image_needs_only_its_file() {
     let output =
         render(r#"<Img src="a.png" alt="A cat" style={{ objectFit: "cover" }} />"#).unwrap();
