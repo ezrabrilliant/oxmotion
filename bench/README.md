@@ -14,6 +14,16 @@ The results are written to `results/<date>-<name>`: a page (`.md`), the time of 
 
 Remotion isn't open source under an OSI licence, and companies above a certain size have to pay for it. Read [its licence](https://github.com/remotion-dev/remotion/blob/main/LICENSE.md) before you run this. This repo contains only our own scenes for it, not its code.
 
+## Measure frame decoding
+
+To time how long Rust takes to read the JSON for a diagram with 800 paths, run this from the repository root.
+
+```sh
+cargo test --release -p oxmotion-core --test decode -- --ignored --nocapture
+```
+
+The [test](../crates/oxmotion-core/tests/decode.rs) decodes the same frame 400 times and reports the mean in milliseconds per frame. It excludes JavaScript, layout, drawing and encoding. To compare two revisions, use the same test file in both, alternate the order of runs and compare the results with a full export.
+
 ## The scenes
 
 Each scene is written twice with the same numbers, in [oxmotion/src](oxmotion/src) and [remotion/src](remotion/src): 300 frames of 1920×1080 at 30 fps.
