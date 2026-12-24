@@ -1,0 +1,25 @@
+# Changelog
+
+What is new in each version, for people who make videos with oxmotion. [CONTRIBUTING.md](CONTRIBUTING.md#choose-the-version) says which change gets which number.
+
+`oxmotion --version` shows yours. The command that [installs oxmotion](README.md#try-it) also updates it, and `claude plugin update oxmotion@oxmotion` updates the plugin.
+
+## 0.1.1 (2026-12-24)
+
+### New
+
+- A [plugin for Claude Code](plugin/README.md), whose four skills other agents can read too: make a video, make videos from data, add captions to a clip, and move a Remotion project to oxmotion.
+
+### Faster
+
+- Frames with many elements. In a video with 842 elements in each frame, running its code takes 4.4 ms per frame instead of 7.4. Exporting 900 frames of it takes 5.0 s instead of 5.1 on the CPU, where drawing takes longer than the code, and 5.5 s instead of 6.1 with `--gpu`.
+
+## 0.1.0 (2026-12-23)
+
+The first version.
+
+- **Commands:** `new` makes a project, `preview` shows it and follows every change, `render` makes an MP4 with H.264 and AAC on the CPU or with `--gpu`, and `still` makes a PNG.
+- **Timing and animation:** `<Sequence>`, `<Series>`, `<Loop>`, `interpolate`, `interpolateColors`, `spring`, easing curves, `random` and `noise2D`.
+- **Styles** with the names of CSS: flexbox, gradients, borders, shadows, transforms, clip paths, filters and blend modes.
+- **Text** with your own fonts, installed ones or Inter, and `measureText` and `fitText`.
+- **Files:** images, SVG, `<Path>`, `<Video>`, `<Audio>`, JSON, and npm packages that are ES modules.

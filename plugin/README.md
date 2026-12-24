@@ -22,7 +22,7 @@ Claude picks the skill that fits. You can also name one:
 | `/oxmotion:caption-video` | Captions for a clip in which somebody talks. It needs a program for speech recognition, such as [Whisper](https://github.com/openai/whisper) |
 | `/oxmotion:port-from-remotion` | Moving a Remotion project to oxmotion, and comparing both videos frame by frame |
 
-`claude plugin update oxmotion@oxmotion` gets the newest version of the skills.
+`claude plugin update oxmotion@oxmotion` gets the newest version of the skills. The plugin and oxmotion have the same version numbers, so update both together: the command that installs oxmotion also updates it. The [changelog](https://github.com/ezrabrilliant/oxmotion/blob/main/CHANGELOG.md) says what is new.
 
 ## Other agents
 

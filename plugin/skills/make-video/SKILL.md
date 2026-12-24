@@ -13,7 +13,7 @@ Three more skills go with this one: `videos-from-data` for charts and tables, `c
 
 ## Steps
 
-1. **Start.** `oxmotion --version` shows if the program is there. If it isn't, show the user [how to install it](https://github.com/ezrabrilliant/oxmotion#try-it), and stop. `oxmotion new <folder>` makes a project. If there already is a `src/index.tsx` that imports from "oxmotion", work in that one.
+1. **Start.** `oxmotion --version` shows if the program is there. If it isn't, show the user [how to install it](https://github.com/ezrabrilliant/oxmotion#try-it), and stop. If its version is lower than the one at the top of [reference.md](reference.md), tell the user that the same command updates it, and go on with what it has. `oxmotion new <folder>` makes a project. If there already is a `src/index.tsx` that imports from "oxmotion", work in that one.
 2. **Plan.** Write this table in your answer before you write any code, with one row for each scene:
 
    | Seconds | Words on screen | Largest words, and how much of the frame they fill | Place | Background | What moves while it is read | What goes on into the next scene |

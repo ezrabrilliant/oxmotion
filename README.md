@@ -9,7 +9,7 @@ It's fast because there's no browser in the way.
 
 These are the [example videos](examples/) of this repo: a chart from a JSON file, captions for a vertical video, and a logo that draws itself.
 
-> **Status: early development.** Everything on this page works. Version 0.1 is being prepared, and until 1.0, the API can still change.
+> **Status: early development.** Everything on this page works. oxmotion isn't on crates.io yet, and until 1.0, the API can still change. The [changelog](CHANGELOG.md) says what is new in each version.
 
 ## The idea
 

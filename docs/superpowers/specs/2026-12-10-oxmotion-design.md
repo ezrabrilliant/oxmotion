@@ -145,7 +145,10 @@ caching.
 - **What one frame produces:**
   1. A tree that contains only native elements (`Fill`, `Box`, `Text`, …). It is handed to
      Rust **once per frame as a flat node array** (type, parent index, props), not walked
-     object by object across the JS/Rust boundary.
+     object by object across the JS/Rust boundary. The array is JSON, and the pass writes the
+     text of each element as soon as it has expanded it. Collecting objects for one
+     `JSON.stringify` at the end meant that QuickJS created and read all of them once more:
+     with 842 elements, a frame's JavaScript took 7.4 ms instead of 4.4.
   2. **What it plays:** the sounds of every `<Audio>`/`<Video>` in the tree (section 8.3).
   3. Warnings.
 

@@ -34,6 +34,7 @@ Some changes need another command:
 | What TSX files can import, or a style | `cargo xtask types`, which needs Node.js |
 | `docs/reference.md` | `cp docs/reference.md plugin/skills/make-video/`. The skills for coding agents have their own copy |
 | Something that costs time | `cargo xtask bench`, [see there](bench/README.md) |
+| Anything that reaches `main` | Nothing, but [choose a version](#choose-the-version) and write down what is new |
 
 The scenes in `tests/scenes/` are drawn and compared with `tests/snapshots/`, pixel by pixel. A new style or element gets a scene, and a place in [the reference](docs/reference.md): a test fails if the reference leaves something out, or if one of its examples doesn't work. The same test checks the examples in the skills.
 
@@ -66,15 +67,33 @@ Three rules matter more than the others:
 - **Nothing is left out silently.** What oxmotion can't draw gives a warning or an error, with the line in the user's code.
 - **No code from Remotion,** also not translated. Its licence isn't an open-source one. What its documentation says about how a function behaves is fine to follow.
 
-## Make a release
+## Choose the version
 
-1. In `Cargo.toml`, change `version` in `[workspace.package]`, and in the line of each `oxmotion-…` crate. `cargo check` then updates `Cargo.lock`.
+Whoever installs oxmotion or its plugin gets what is on `main`, so whatever is merged into `main` gets a version of its own. There is one number for everything: the program, its crates, the plugin and the reference.
+
+| The change | The number | Example |
+|---|---|---|
+| Something new that a project or a command can use | the middle one | 0.1.1 → 0.2.0 |
+| A project from before needs a change, or its video looks different on purpose. The changelog says what to do | the middle one, and from 1.0 on the first one | 0.2.0 → 0.3.0 |
+| All else: something fixed or faster, the documentation, the skills | the last one | 0.1.0 → 0.1.1 |
+
+If several of these fit, the topmost counts. A change that nobody notices who only uses oxmotion, such as a new test, needs no version.
+
+1. Write the documentation: [the reference](docs/reference.md) and its copy, `README.md` if it is something that people look for there, [the design](docs/superpowers/specs/2026-12-10-oxmotion-design.md) if the reasons in it change, and the skills if an agent should know about it.
+2. Write what is new at the top of [CHANGELOG.md](CHANGELOG.md), in words for people who make videos.
+3. Change the number in `Cargo.toml` (in `[workspace.package]` and in the line of each `oxmotion-…` crate), at the top of `docs/reference.md`, and in `plugin/.claude-plugin/plugin.json`. Claude Code only updates a plugin whose number has changed. `cargo check` updates `Cargo.lock`. A test fails if one of them was forgotten.
+4. Merge into `main`, wait for CI, and tag that commit: `git tag -a v0.2.0 -m "oxmotion 0.2.0"`, then `git push origin v0.2.0`.
+
+## Publish on crates.io
+
+Not every version has to be there.
+
+1. Check out the tag of the version.
 2. Run all of the tests above, and `cargo xtask test-gpu` on a computer with a graphics card, because CI has none.
 3. `cargo package --workspace --locked` builds every crate the way crates.io will get it. CI does this too. If you run it twice for one version, delete `oxmotion*` in `~/.cargo/registry/src/*/` and the folder `target` before the second time: cargo would use the crates of the first time again.
 4. Check that the status and the install command in `README.md` are still right.
-5. Merge into `main`, and wait for CI.
-6. `cargo publish --workspace --locked`. A version can't be changed or deleted afterwards.
-7. Tag the commit as `v` and the version, and write the release notes on GitHub.
+5. `cargo publish --workspace --locked`. A version can't be changed or deleted afterwards.
+6. Write the release notes on GitHub, from the changelog.
 
 The first version is an exception: crates.io takes 5 new crates at once, and then one every 10 minutes. So it is published in this order, with 10 minutes before each command but the first:
 

@@ -1,5 +1,6 @@
 //! The examples in README.md, in docs/reference.md and in the skills for coding agents work, the
-//! reference leaves nothing out, and the plugin with the skills can be installed.
+//! reference leaves nothing out, the plugin with the skills can be installed, and all of them have
+//! the version of the program.
 
 #[allow(dead_code)]
 mod common;
@@ -250,4 +251,23 @@ fn the_marketplace_has_the_plugin() {
     assert_eq!(plugin["name"], entry["name"]);
     assert_eq!(plugin["description"], entry["description"]);
     assert!(folder.join("skills").is_dir());
+}
+
+/// The program, the plugin and the reference are one version, and the changelog describes it.
+#[test]
+fn everything_has_the_same_version() {
+    const VERSION: &str = env!("CARGO_PKG_VERSION");
+    let read = |file: &str| fs::read_to_string(repo().join(file)).unwrap();
+
+    let plugin: serde_json::Value =
+        serde_json::from_str(&read("plugin/.claude-plugin/plugin.json")).unwrap();
+    assert_eq!(plugin["version"], VERSION, "in plugin.json");
+    assert!(
+        reference().contains(&format!("This is the reference of version {VERSION}. ")),
+        "docs/reference.md isn't about version {VERSION}"
+    );
+    let changelog = read("CHANGELOG.md");
+    let newest = changelog.lines().find_map(|line| line.strip_prefix("## "));
+    let newest = newest.and_then(|title| title.split_once(' '));
+    assert_eq!(newest.unwrap().0, VERSION, "at the top of CHANGELOG.md");
 }

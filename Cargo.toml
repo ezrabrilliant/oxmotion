@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*", "xtask"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 rust-version = "1.99"
 license = "MIT OR Apache-2.0"
@@ -15,15 +15,15 @@ exclude = ["/tests"]
 
 [workspace.dependencies]
 # Their Rust APIs change with every version, so each one needs the others of its own version.
-oxmotion-core = { path = "crates/oxmotion-core", version = "=0.1.0" }
-oxmotion-encode = { path = "crates/oxmotion-encode", version = "=0.1.0" }
-oxmotion-ffmpeg = { path = "crates/oxmotion-ffmpeg", version = "=0.1.0" }
-oxmotion-js = { path = "crates/oxmotion-js", version = "=0.1.0" }
-oxmotion-media = { path = "crates/oxmotion-media", version = "=0.1.0" }
-oxmotion-preview = { path = "crates/oxmotion-preview", version = "=0.1.0" }
-oxmotion-raster = { path = "crates/oxmotion-raster", version = "=0.1.0" }
-oxmotion-render = { path = "crates/oxmotion-render", version = "=0.1.0" }
-oxmotion-scene = { path = "crates/oxmotion-scene", version = "=0.1.0" }
+oxmotion-core = { path = "crates/oxmotion-core", version = "=0.1.1" }
+oxmotion-encode = { path = "crates/oxmotion-encode", version = "=0.1.1" }
+oxmotion-ffmpeg = { path = "crates/oxmotion-ffmpeg", version = "=0.1.1" }
+oxmotion-js = { path = "crates/oxmotion-js", version = "=0.1.1" }
+oxmotion-media = { path = "crates/oxmotion-media", version = "=0.1.1" }
+oxmotion-preview = { path = "crates/oxmotion-preview", version = "=0.1.1" }
+oxmotion-raster = { path = "crates/oxmotion-raster", version = "=0.1.1" }
+oxmotion-render = { path = "crates/oxmotion-render", version = "=0.1.1" }
+oxmotion-scene = { path = "crates/oxmotion-scene", version = "=0.1.1" }
 # oxc and rquickjs change their APIs between minor versions, so they are pinned exactly.
 oxc = { version = "=0.162.0", features = ["transformer", "semantic", "codegen", "isolated_declarations"] }
 oxc_sourcemap = "11"
