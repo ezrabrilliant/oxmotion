@@ -46,10 +46,10 @@ The [test](../crates/oxmotion-js/tests/load_json.rs) reports the mean of five lo
 
 ## Measure drawing frosted glass
 
-This [test](../crates/oxmotion-raster/tests/glass.rs) draws 12 frosted panels over 800 curved strokes at 1920 by 1080. Each panel sees a small part of the diagram. The benchmark measures a single CPU worker and excludes JavaScript, layout, and video encoding.
+These [tests](../crates/oxmotion-raster/tests/glass.rs) draw two scenes at 1920 by 1080. The first places 12 frosted panels over 800 curved strokes. The second blurs the whole frame with a 4 px blur over alternating stripes. Each uses a single CPU worker and excludes JavaScript, layout and video encoding.
 
 ~~~sh
-cargo test --release --locked -p oxmotion-raster --test glass -- --ignored --nocapture
+cargo test --release --locked -p oxmotion-raster --test glass -- --ignored --nocapture --test-threads=1
 ~~~
 
 Each run reports the mean time per frame over 30 frames. For a comparison, use the same test file in both revisions and alternate the order of runs. A full export with a single panel or fewer paths may see a much smaller change.

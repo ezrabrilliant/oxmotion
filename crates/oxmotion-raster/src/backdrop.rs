@@ -15,7 +15,9 @@ use oxmotion_core::{
     BlendMode, DisplayItem, DisplayList, Image, ImagePaint, Layer, Paint, RoundedRect, Shape,
     Transform,
 };
+use vello_common::fearless_simd::{Level, dispatch, f32x16, prelude::*, u8x16, u32x16};
 use vello_common::kurbo::{Affine, Rect, Size};
+use vello_common::util::narrow;
 
 use crate::convert::{affine, rect};
 use crate::{CpuRasterizer, RasterError, Rasterizer};
@@ -282,7 +284,17 @@ fn widen(source: &[u8], margin: usize, wide: &mut [f32]) {
 }
 
 /// Blurs premultiplied pixels, sideways and downwards. The picture continues as in a mirror.
-fn blur(pixels: &mut [u8], columns: usize, (sideways, downwards): (f64, f64)) {
+fn blur(pixels: &mut [u8], columns: usize, sigma: (f64, f64)) {
+    dispatch!(Level::new(), simd => blur_rows(simd, pixels, columns, sigma));
+}
+
+#[inline(always)]
+fn blur_rows<S: Simd>(
+    simd: S,
+    pixels: &mut [u8],
+    columns: usize,
+    (sideways, downwards): (f64, f64),
+) {
     let row_bytes = columns * 4;
     let rows = pixels.len() / row_bytes;
     let (across, down) = (weights(sideways), weights(downwards));
@@ -307,37 +319,71 @@ fn blur(pixels: &mut [u8], columns: usize, (sideways, downwards): (f64, f64)) {
             let row = mirrored(row as isize + offset, rows);
             &lines[(row % kept) * row_bytes..][..row_bytes]
         };
-        weigh(&mut sum, down[0], line(0));
-        for (offset, weight) in (1..).zip(&down[1..]) {
-            add(&mut sum, *weight, line(-offset), line(offset));
+        weighted(&mut sum, &down, line);
+        // Four RGBA pixels at a time. The normalized weights keep each value
+        // in 0..=255, so truncating after adding 0.5 fits in a byte.
+        let (dst, rest) = pixels[row * row_bytes..][..row_bytes].as_chunks_mut::<16>();
+        let (values, tail) = sum.as_chunks::<16>();
+        for (block, bytes) in values.iter().zip(dst) {
+            let ints: u32x16<S> = (f32x16::from_slice(simd, block) + 0.5).to_int();
+            let packed: u8x16<S> = narrow(narrow(ints));
+            packed.store_slice(bytes);
         }
-        for (byte, value) in pixels[row * row_bytes..].iter_mut().zip(&sum) {
+        for (byte, value) in rest.iter_mut().zip(tail) {
             *byte = (value + 0.5) as u8;
         }
     }
 }
 
 /// `row` has as many pixels before and after those of `out` as the weights reach.
+#[inline(always)]
 fn blur_row(row: &[f32], weights: &[f32], out: &mut [f32]) {
     let start = (weights.len() - 1) * 4;
-    weigh(out, weights[0], &row[start..]);
-    for (offset, weight) in (1..).zip(&weights[1..]) {
-        let distance = offset * 4;
-        add(
-            out,
-            *weight,
-            &row[start - distance..],
-            &row[start + distance..],
-        );
+    weighted(out, weights, |offset| {
+        &row[start.checked_add_signed(offset * 4).unwrap()..]
+    });
+}
+
+/// A line is a shifted row in the horizontal pass and a mirrored row in the
+/// vertical pass. The usual radius is 12. Accumulate six pairs in one pass
+/// over the output, keeping the original addition order for exact rounding.
+#[inline(always)]
+fn weighted<'a>(out: &mut [f32], weights: &[f32], line: impl Fn(isize) -> &'a [f32]) {
+    weigh(out, weights[0], line(0));
+    const PAIRS: usize = 6;
+    let mut offset = 1;
+    let (groups, rest) = weights[1..].as_chunks::<PAIRS>();
+    for weights in groups {
+        let pairs: [_; PAIRS] = std::array::from_fn(|k| {
+            let d = offset + k as isize;
+            let left = &line(-d)[..out.len()];
+            let right = &line(d)[..out.len()];
+            (left, right)
+        });
+        for (i, result) in out.iter_mut().enumerate() {
+            let mut value = *result;
+            for k in 0..PAIRS {
+                let (left, right) = pairs[k];
+                value += (left[i] + right[i]) * weights[k];
+            }
+            *result = value;
+        }
+        offset += PAIRS as isize;
+    }
+    for weight in rest {
+        add(out, *weight, line(-offset), line(offset));
+        offset += 1;
     }
 }
 
+#[inline(always)]
 fn weigh(out: &mut [f32], weight: f32, values: &[f32]) {
     for (out, value) in out.iter_mut().zip(values) {
         *out = value * weight;
     }
 }
 
+#[inline(always)]
 fn add(out: &mut [f32], weight: f32, left: &[f32], right: &[f32]) {
     for ((out, left), right) in out.iter_mut().zip(left).zip(right) {
         *out += (left + right) * weight;
@@ -347,6 +393,57 @@ fn add(out: &mut [f32], weight: f32, left: &[f32], right: &[f32]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Straightforward two-pass convolution with no row reuse or SIMD.
+    fn reference(input: &[u8], columns: usize, (x, y): (f64, f64)) -> Vec<u8> {
+        let rows = input.len() / (4 * columns);
+        let (across, down) = (weights(x), weights(y));
+        let sum = |weights: &[f32], get: &dyn Fn(isize) -> f32| {
+            let mut total = get(0) * weights[0];
+            for (d, &w) in (1..).zip(&weights[1..]) {
+                total += (get(-d) + get(d)) * w;
+            }
+            total
+        };
+        let mut lines = vec![0.0; input.len()];
+        for (i, value) in lines.iter_mut().enumerate() {
+            let row = i / 4 / columns;
+            let column = i / 4 % columns;
+            *value = sum(&across, &|d| {
+                let x = mirrored(column as isize + d, columns);
+                f32::from(input[(row * columns + x) * 4 + i % 4])
+            });
+        }
+        (0..input.len())
+            .map(|i| {
+                let row = i / 4 / columns;
+                let value = sum(&down, &|d| {
+                    let y = mirrored(row as isize + d, rows);
+                    lines[y * columns * 4 + i % (columns * 4)]
+                });
+                (value + 0.5) as u8
+            })
+            .collect()
+    }
+
+    #[test]
+    fn blur_matches_scalar_rounding_at_edges_and_between_batches() {
+        for columns in [1, 2, 3, 4, 5, 7, 16, 17, 34] {
+            for rows in [1, 3, 31] {
+                let input: Vec<u8> = (0..columns * rows * 4)
+                    .map(|i| (i * 137 + i / 3) as u8)
+                    .collect();
+                for sigma in [(0.1, 1.5), (2.0, 2.1), (3.5, 4.0), (4.01, 7.0)] {
+                    let expected = reference(&input, columns, sigma);
+                    for level in [Level::baseline(), Level::new()] {
+                        let mut actual = input.clone();
+                        dispatch!(level, simd => blur_rows(simd, &mut actual, columns, sigma));
+                        assert_eq!(actual, expected, "{columns}x{rows}, {sigma:?}");
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn margins_reflect_whole_pixels_even_for_a_single_column() {
