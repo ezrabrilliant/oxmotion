@@ -150,6 +150,64 @@ export const Main = () => <Text>{shout(data.word)}</Text>;
 }
 
 #[test]
+fn json_imports_preserve_nested_values_and_escaped_text() {
+    let data =
+        r#"{"a\"b":[null,true,false,1,-2,1.25,{"text":"\uD83D\uDE00\n\\\""}],"__proto__":4}"#;
+    let dir = project(&[
+        ("src/index.tsx", ENTRY),
+        ("src/Main.tsx", "export const Main = () => null;"),
+        ("src/data.json", &format!("\u{feff}{data}")),
+        (
+            "src/check.ts",
+            r#"import data from "./data.json"; export default data;"#,
+        ),
+    ]);
+    let mut engine = load(dir.path()).unwrap();
+    assert_eq!(
+        engine.evaluate_module("src/check.ts").unwrap(),
+        serde_json::from_str::<serde_json::Value>(data).unwrap()
+    );
+}
+
+#[test]
+fn invalid_json_imports_keep_the_parser_error_and_location() {
+    let deep = format!("{}0{}", "[".repeat(150), "]".repeat(150));
+    for data in [
+        "{\n  \"items\": [1,]\n}",
+        r#"{"n":1e500}"#,
+        r#"["\uD800"]"#,
+        r#"{"\uDC00":0}"#,
+        r#"{"value":"\q"}"#,
+        "[] false",
+        &deep,
+    ] {
+        let expected = serde_json::from_str::<serde_json::Value>(data).unwrap_err();
+        let dir = project(&[
+            ("src/index.tsx", ENTRY),
+            (
+                "src/Main.tsx",
+                r#"import "./data.json"; export const Main = () => null;"#,
+            ),
+            ("src/data.json", data),
+        ]);
+        let Err(JsError::Syntax {
+            location,
+            message,
+            code_frame,
+            ..
+        }) = load(dir.path())
+        else {
+            panic!("expected a JSON syntax error for {data}");
+        };
+        assert_eq!(location.file, "src/data.json");
+        assert_eq!(location.line as usize, expected.line());
+        assert_eq!(location.column as usize, expected.column());
+        assert_eq!(message, format!("invalid JSON: {expected}"));
+        assert!(!code_frame.is_empty());
+    }
+}
+
+#[test]
 fn entry_paths_may_use_backslashes_and_dot_segments() {
     let dir = project(&[
         ("src/index.tsx", ENTRY),
