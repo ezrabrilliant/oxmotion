@@ -11,7 +11,6 @@ import {
   NATIVE_ELEMENTS,
   unknownProps,
   warning,
-  type Location,
   type OxElement,
   type Source,
   type Warning,
@@ -33,21 +32,17 @@ import {
 } from "./timing.ts";
 
 type Values = Record<string, string | number>;
-type FlatNode = {
-  kind: string;
-  parent: number | null;
-  style?: Values;
-  props?: Values;
-  text?: string;
-  source?: Location;
-};
 type NativeKind = "Fill" | "Box" | "Text" | "Span" | "Img" | "Svg" | "Path" | "Video";
 type ParentKind = "root" | NativeKind;
 
 type FrameState = {
   frames: number[];
   composition: Registered;
-  nodes: FlatNode[];
+  /**
+   * The elements as JSON. A frame can have a thousand of them, so each is written right away:
+   * making objects for JSON.stringify to read at the end takes much longer.
+   */
+  nodes: string[];
   sounds: Sound[];
   warnings: Warning[];
   path: string[];
@@ -111,10 +106,22 @@ export function renderFrame(compositionIndex: number, frame: number): string {
     // The root element stands where the <Composition> was written.
     const root = createElement(composition.component, composition.props, null, composition.source);
     expand(root, null, "root", null);
-    return JSON.stringify({ nodes: s.nodes, sounds: s.sounds, warnings: s.warnings });
+    const nodes = repaired(s.nodes.join(","));
+    return `{"nodes":[${nodes}],"sounds":${JSON.stringify(s.sounds)},"warnings":${JSON.stringify(s.warnings)}}`;
   } finally {
     current = null;
   }
+}
+
+/**
+ * Half an emoji, as `text.slice(0, n)` leaves it, isn't valid text for Rust. JSON.stringify
+ * writes it as an escape such as \ud83d, and here it becomes the replacement character, like in
+ * a browser. Every other escape is matched too, so that the second backslash of `\\` never
+ * counts as the start of one.
+ */
+function repaired(json: string): string {
+  if (!json.includes("\\ud")) return json;
+  return json.replace(/\\(?:u[0-9a-f]{4}|.)/g, (escape) => (escape.startsWith("\\ud") ? "\ufffd" : escape));
 }
 
 /**
@@ -328,26 +335,63 @@ function emitNative(element: OxElement, parent: number | null, parentKind: Paren
     throw new Error(`<Span> must be inside <Text>${at(source)}`);
   }
   const index = s.nodes.length;
-  const node: FlatNode = { kind, parent };
-  const style = normalizeStyle(props.style, `<${kind}>`, source);
-  if (Object.keys(style).length > 0) node.style = style;
-  if (source) node.source = location(source);
-  s.nodes.push(node);
   const pictureProps = PICTURES.get(kind);
+  let json = `{"kind":"${kind}","parent":${parent}`;
+  if (props.style !== undefined) json += `,"style":${styleJson(props.style, kind, source)}`;
+  if (source) json += `,"source":${locationJson(source)}`;
+  warnUnknown(kind, props, pictureProps, source);
   if (pictureProps === undefined) {
-    s.warnings.push(...unknownProps(`<${kind}>`, props, NATIVE_PROPS, source));
+    s.nodes.push(json + "}");
     expand(props.children, index, kind, source);
-    return;
-  }
-  s.warnings.push(...unknownProps(`<${kind}>`, props, ["style", ...pictureProps], source));
-  if (kind === "Video") {
+  } else if (kind === "Video") {
     const { src, start, end, elapsed, isLoop } = emitSound(element, kind);
-    node.props = { src, start, ...(end === undefined ? {} : { end }), elapsed, ...(isLoop ? { loop: 1 } : {}) };
+    s.nodes.push(`${json},"props":${JSON.stringify({ src, start, end, elapsed, loop: isLoop ? 1 : undefined })}}`);
+  } else {
+    const own: Record<string, unknown> = {};
+    for (const name of pictureProps) {
+      if (name in props) own[name] = joined(props[name]);
+    }
+    const values = isPlain(own) ? own : normalizeValues(own, `<${kind}> `, "prop.", source);
+    s.nodes.push(`${json},"props":${JSON.stringify(values)}}`);
+  }
+}
+
+/** Like `unknownProps`, without its lists, because this runs for every element. */
+function warnUnknown(kind: NativeKind, props: Record<string, unknown>, own: readonly string[] | undefined, source: Source | null): void {
+  for (const key in props) {
+    if (key === "style" || (own === undefined ? key === "children" : own.includes(key))) continue;
+    const supported = own === undefined ? NATIVE_PROPS : ["style", ...own];
+    (current as FrameState).warnings.push(...unknownProps(`<${kind}>`, props, supported, source));
     return;
   }
-  const own = pictureProps.filter((name) => name in props).map((name): [string, unknown] => [name, joined(props[name])]);
-  const values = normalizeValues(Object.fromEntries(own), `<${kind}> `, "prop.", source);
-  if (Object.keys(values).length > 0) node.props = values;
+}
+
+function styleJson(style: unknown, kind: NativeKind, source: Source | null): string {
+  return JSON.stringify(isPlain(style) ? style : normalizeStyle(style, `<${kind}>`, source));
+}
+
+/**
+ * Whether JSON.stringify writes `values` as `normalizeValues` would leave it: a normal object
+ * with nothing but strings and finite numbers. Nearly all are.
+ */
+function isPlain(values: unknown): values is Values {
+  if (typeof values !== "object" || values === null || Object.getPrototypeOf(values) !== Object.prototype) return false;
+  for (const key in values) {
+    const value = (values as Record<string, unknown>)[key];
+    if (typeof value !== "string" && value !== undefined && !Number.isFinite(value)) return false;
+  }
+  return true;
+}
+
+const files = new Map<string, string>();
+
+function locationJson({ fileName, lineNumber, columnNumber }: Source): string {
+  let file = files.get(fileName);
+  if (file === undefined) {
+    file = JSON.stringify(fileName);
+    files.set(fileName, file);
+  }
+  return `{"file":${file},"line":${lineNumber},"column":${columnNumber}}`;
 }
 
 /** An <Audio>, which can be anywhere, also in a <Text>: it takes no space. */
@@ -378,9 +422,7 @@ function emitText(text: string, parent: number | null, parentKind: ParentKind, o
   if (parentKind !== "Text" && parentKind !== "Span") {
     throw new Error(`The text ${describe(text)} must be inside <Text>${at(owner)}`);
   }
-  // Half an emoji, as `text.slice(0, n)` leaves it, isn't valid text for Rust. Like in a
-  // browser, it becomes the replacement character.
-  (current as FrameState).nodes.push({ kind: "Run", parent, text: text.toWellFormed() });
+  (current as FrameState).nodes.push(`{"kind":"Run","parent":${parent},"text":${JSON.stringify(text)}}`);
 }
 
 /**
