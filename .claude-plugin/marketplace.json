@@ -1,0 +1,12 @@
+{
+  "name": "oxmotion",
+  "description": "Makes videos with oxmotion",
+  "owner": { "name": "The oxmotion Authors" },
+  "plugins": [
+    {
+      "name": "oxmotion",
+      "source": "./plugin",
+      "description": "Makes videos from TSX with oxmotion: motion graphics, captions, charts, and one video for each row of a table"
+    }
+  ]
+}

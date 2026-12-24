@@ -32,9 +32,10 @@ Some changes need another command:
 | How something looks | `cargo xtask bless`, which accepts the new pictures. Look at each one before you commit it |
 | The drawing on the GPU | `cargo xtask test-gpu`. With `OXMOTION_GPU=software`, it needs no graphics card |
 | What TSX files can import, or a style | `cargo xtask types`, which needs Node.js |
+| `docs/reference.md` | `cp docs/reference.md plugin/skills/make-video/`. The skills for coding agents have their own copy |
 | Something that costs time | `cargo xtask bench`, [see there](bench/README.md) |
 
-The scenes in `tests/scenes/` are drawn and compared with `tests/snapshots/`, pixel by pixel. A new style or element gets a scene, and a place in [the reference](docs/reference.md): a test fails if the reference leaves something out, or if one of its examples doesn't work.
+The scenes in `tests/scenes/` are drawn and compared with `tests/snapshots/`, pixel by pixel. A new style or element gets a scene, and a place in [the reference](docs/reference.md): a test fails if the reference leaves something out, or if one of its examples doesn't work. The same test checks the examples in the skills.
 
 ## Where things are
 
@@ -51,6 +52,7 @@ crates/
   oxmotion-ffmpeg    finds FFmpeg and runs it
   oxmotion-core      the types that they share
 examples/            the example videos
+plugin/              the skills for coding agents, and .claude-plugin/ lists them for Claude Code
 tests/               scenes, their pictures, and the files that they use
 bench/               the benchmark
 xtask/               the commands that start with `cargo xtask`

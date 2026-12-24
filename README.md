@@ -77,6 +77,17 @@ One composition makes many videos: `--props props.json` gives it other props. Fo
 
 Editors such as VS Code know every element, style and function of oxmotion, without `npm install`: each command writes the program's own types into `.oxmotion/`, which git ignores.
 
+## Let an agent write it
+
+There is a [plugin for Claude Code](plugin/) that teaches it to make videos with oxmotion: it plans the scenes, writes them, looks at the rendered video, and improves what isn't good yet.
+
+```sh
+claude plugin marketplace add ezrabrilliant/oxmotion
+claude plugin install oxmotion@oxmotion
+```
+
+Then ask for a video in your own words. For other agents, `npx skills add ezrabrilliant/oxmotion` installs the same skills.
+
 ## What it can do
 
 The [reference](docs/reference.md) has all of it, with examples.

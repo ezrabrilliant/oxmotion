@@ -3,16 +3,38 @@
 
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-const PAGES: [(&str, &str); 3] = [
-    ("README.md", "readme"),
-    ("crates/oxmotion/README.md", "crate"),
-    ("docs/reference.md", "reference"),
-];
+/// Where the skills for coding agents are, one in each folder.
+pub const SKILLS: &str = "plugin/skills";
+/// The copy of the reference in one of the skills, because each skill is installed on its own.
+pub const REFERENCE_COPY: &str = "make-video/reference.md";
+
+/// The pages with examples, and what the names of their examples start with.
+fn pages(repo: &Path) -> io::Result<Vec<(PathBuf, String)>> {
+    let mut pages = vec![
+        (repo.join("README.md"), "readme".to_string()),
+        (repo.join("crates/oxmotion/README.md"), "crate".to_string()),
+        (repo.join("docs/reference.md"), "reference".to_string()),
+    ];
+    for skill in skills(repo)? {
+        let name = skill.file_name().unwrap_or_default().to_string_lossy();
+        pages.push((skill.join("SKILL.md"), name.replace('-', "_")));
+    }
+    Ok(pages)
+}
+
+/// The folders of the skills.
+pub fn skills(repo: &Path) -> io::Result<Vec<PathBuf>> {
+    let mut skills = fs::read_dir(repo.join(SKILLS))?
+        .map(|entry| Ok(entry?.path()))
+        .collect::<io::Result<Vec<_>>>()?;
+    skills.sort();
+    Ok(skills)
+}
 
 /// What stands in for the files that the examples import.
-const FILES: [(&str, &str); 5] = [
+const FILES: [(&str, &str); 6] = [
     (
         "src/Intro.tsx",
         "import { Text } from \"oxmotion\";\n\
@@ -20,6 +42,10 @@ const FILES: [(&str, &str); 5] = [
     ),
     ("src/Outro.tsx", "export const Outro = () => null;\n"),
     ("src/prices.json", "[3, 1, 2]\n"),
+    (
+        "src/words.json",
+        "[{ \"text\": \"Hello\", \"start\": 0.5, \"end\": 2 }]\n",
+    ),
     (
         "node_modules/d3-scale/index.js",
         "export const scaleLinear = () => ({ domain: () => ({ range: () => (x) => x * 40 }) });\n",
@@ -34,12 +60,19 @@ const FILES: [(&str, &str); 5] = [
 /// The size of the part of the picture that an example draws into.
 pub const CELL: (usize, usize) = (400, 300);
 
-/// The examples in the two compositions that [`write`] makes, from left to right.
+/// The size of the video that an example of a skill draws.
+pub const VIDEO: (usize, usize) = (540, 960);
+
+/// What [`write`] makes of the examples.
 pub struct Compositions {
-    /// Drawn without FFmpeg.
+    /// Those in the composition "Pictures", from left to right. They're drawn without FFmpeg.
     pub pictures: Vec<Example>,
-    /// Those with sounds and videos.
+    /// Those in "Media", with sounds and videos.
     pub media: Vec<Example>,
+    /// The examples in the skills that draw a whole video. Each is a composition with its name.
+    pub videos: Vec<Example>,
+    /// The compositions that the examples themselves have.
+    pub own: Vec<String>,
 }
 
 pub struct Example {
@@ -63,11 +96,15 @@ pub fn write(repo: &Path, folder: &Path) -> io::Result<Compositions> {
     let mut compositions = Compositions {
         pictures: Vec::new(),
         media: Vec::new(),
+        videos: Vec::new(),
+        own: Vec::new(),
     };
     // Which component of its module draws an example.
     let mut components = [Vec::new(), Vec::new()];
-    for (page, short) in PAGES {
-        for (line, code) in examples(&fs::read_to_string(repo.join(page))?) {
+    let skills = repo.join(SKILLS);
+    for (page, short) in pages(repo)? {
+        let is_skill = page.starts_with(&skills);
+        for (line, code) in examples(&fs::read_to_string(page)?) {
             let name = format!("{short}-{line}");
             let variable = format!("{short}{line}");
             let is_media = code.contains("<Video") || code.contains("<Audio");
@@ -76,6 +113,9 @@ pub fn write(repo: &Path, folder: &Path) -> io::Result<Compositions> {
             // The code starts in line 2 of its file.
             let module = if code.contains("export default") {
                 lists.push(format!("{{{variable}.default}}"));
+                let ids = code.split(" id=\"").skip(1);
+                let ids = ids.filter_map(|rest| rest.split('"').next());
+                compositions.own.extend(ids.map(str::to_string));
                 component = None;
                 format!("\n{code}")
             } else if code.starts_with("import ") {
@@ -100,7 +140,17 @@ pub fn write(repo: &Path, folder: &Path) -> io::Result<Compositions> {
             };
             fs::write(folder.join(format!("src/{name}.tsx")), module)?;
             imports += &format!("import * as {variable} from \"./{name}\";\n");
-            if let Some(component) = component {
+            if let Some(component) = component
+                && is_skill
+                && code.starts_with("import ")
+            {
+                let (width, height) = VIDEO;
+                lists.push(format!(
+                    "<Composition id=\"{name}\" component={{{variable}.{component}}} \
+                     width={{{width}}} height={{{height}}} fps={{30}} durationInFrames={{90}} />"
+                ));
+                compositions.videos.push(Example { name, visible });
+            } else if let Some(component) = component {
                 let (examples, components) = if is_media {
                     (&mut compositions.media, &mut components[1])
                 } else {
