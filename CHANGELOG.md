@@ -4,6 +4,13 @@ What is new in each version, for people who make videos with oxmotion. [CONTRIBU
 
 `oxmotion --version` shows yours. The command that [installs oxmotion](README.md#try-it) also updates it, and `claude plugin update oxmotion@oxmotion` updates the plugin.
 
+## 0.4.2 (2026-12-24)
+
+### Faster
+
+- Frames with many elements take less time to prepare. Reading a frame with 800 paths took 1.21 ms on our test laptop, down from 2.91 ms. Drawing and encoding take additional time.
+- GPU exports copy the finished pixels directly into the output buffer. Common widths such as 1920 and 3840 need just one copy per frame.
+
 ## 0.4.1 (2026-12-24)
 
 ### Fixed
