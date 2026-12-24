@@ -4,6 +4,12 @@ What is new in each version, for people who make videos with oxmotion. [CONTRIBU
 
 `oxmotion --version` shows yours. The command that [installs oxmotion](README.md#try-it) also updates it, and `claude plugin update oxmotion@oxmotion` updates the plugin.
 
+## 0.4.4 (2026-12-24)
+
+### Faster
+
+- Frosted glass over diagrams takes less time to draw. oxmotion skips paths that cannot reach the glass and mirrors only the pixels needed at the edges of the blur. On our test laptop, drawing [12 glass panels over 800 strokes](bench/README.md#measure-drawing-frosted-glass) on the CPU took 21.6 ms per frame, down from 46.9 ms.
+
 ## 0.4.3 (2026-12-24)
 
 ### Faster

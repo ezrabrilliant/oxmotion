@@ -34,6 +34,16 @@ cargo test --release -p oxmotion-js --test load_json -- --ignored --nocapture
 
 The [test](../crates/oxmotion-js/tests/load_json.rs) reports the mean of five loads into fresh JavaScript engines. This includes reading, checking and parsing the data. It excludes creating the fixture, rendering frames and encoding video.
 
+## Measure drawing frosted glass
+
+This [test](../crates/oxmotion-raster/tests/glass.rs) draws 12 frosted panels over 800 curved strokes at 1920 by 1080. Each panel sees a small part of the diagram. The benchmark measures a single CPU worker and excludes JavaScript, layout, and video encoding.
+
+~~~sh
+cargo test --release --locked -p oxmotion-raster --test glass -- --ignored --nocapture
+~~~
+
+Each run reports the mean time per frame over 30 frames. For a comparison, use the same test file in both revisions and alternate the order of runs. A full export with a single panel or fewer paths may see a much smaller change.
+
 ## The scenes
 
 Each scene is written twice with the same numbers, in [oxmotion/src](oxmotion/src) and [remotion/src](remotion/src): 300 frames of 1920×1080 at 30 fps.

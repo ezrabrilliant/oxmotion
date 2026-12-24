@@ -263,6 +263,24 @@ fn mirrored(index: isize, count: usize) -> usize {
     place.min(2 * count - 1 - place)
 }
 
+/// Convert the row in order. Only the margins need mirrored addresses, even
+/// when the blur reaches across a narrow picture several times.
+fn widen(source: &[u8], margin: usize, wide: &mut [f32]) {
+    let (before, rest) = wide.split_at_mut(margin * 4);
+    let (middle, after) = rest.split_at_mut(source.len());
+    for (value, &byte) in middle.iter_mut().zip(source) {
+        *value = f32::from(byte);
+    }
+    let pixels = middle.as_chunks::<4>().0;
+    let left = before.as_chunks_mut::<4>().0;
+    let right = after.as_chunks_mut::<4>().0;
+    for (i, (left, right)) in left.iter_mut().rev().zip(right).enumerate() {
+        let from = mirrored(i as isize, pixels.len());
+        *left = pixels[from];
+        *right = pixels[pixels.len() - 1 - from];
+    }
+}
+
 /// Blurs premultiplied pixels, sideways and downwards. The picture continues as in a mirror.
 fn blur(pixels: &mut [u8], columns: usize, (sideways, downwards): (f64, f64)) {
     let row_bytes = columns * 4;
@@ -280,10 +298,7 @@ fn blur(pixels: &mut [u8], columns: usize, (sideways, downwards): (f64, f64)) {
     for row in 0..rows {
         while next < rows.min(row + down.len()) {
             let source = &pixels[next * row_bytes..][..row_bytes];
-            for (index, pixel) in wide.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-                let from = mirrored(index as isize - margin as isize, columns) * 4;
-                *pixel = std::array::from_fn(|channel| f32::from(source[from + channel]));
-            }
+            widen(source, margin, &mut wide);
             let line = &mut lines[(next % kept) * row_bytes..][..row_bytes];
             blur_row(&wide, &across, line);
             next += 1;
@@ -326,5 +341,25 @@ fn weigh(out: &mut [f32], weight: f32, values: &[f32]) {
 fn add(out: &mut [f32], weight: f32, left: &[f32], right: &[f32]) {
     for ((out, left), right) in out.iter_mut().zip(left).zip(right) {
         *out += (left + right) * weight;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn margins_reflect_whole_pixels_even_for_a_single_column() {
+        for columns in [1, 2, 3, 8, 33] {
+            let source: Vec<u8> = (0..columns * 4).map(|i| i as u8).collect();
+            for margin in [0, 1, 4, 12, 35] {
+                let mut wide = vec![0.0; (columns + 2 * margin) * 4];
+                widen(&source, margin, &mut wide);
+                for (i, pixel) in wide.as_chunks::<4>().0.iter().enumerate() {
+                    let from = mirrored(i as isize - margin as isize, columns);
+                    assert_eq!(*pixel, source.as_chunks::<4>().0[from].map(f32::from));
+                }
+            }
+        }
     }
 }
