@@ -11,7 +11,7 @@ use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
-use oxmotion_encode::{VideoEncoder, VideoSettings};
+use oxmotion_encode::{Encoder, VideoEncoder, VideoSettings};
 use oxmotion_ffmpeg::Ffmpeg;
 use oxmotion_render::{Driver, Gpu, Project, RenderError, RenderOptions};
 
@@ -59,6 +59,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         height: info.height,
         fps: info.fps,
         crf: 18,
+        encoder: Encoder::X264,
     };
     let start = Instant::now();
     let mut encoder = VideoEncoder::start(&Ffmpeg::find()?, &settings, Path::new(&output))?;

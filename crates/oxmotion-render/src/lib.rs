@@ -31,7 +31,7 @@ pub use oxmotion_core::{
     CompositionInfo, DisplayList, ElementTree, FrameBuffer, LogLevel, LogMessage, SAMPLE_RATE,
     Sound, SourceLocation, Warning,
 };
-pub use oxmotion_encode::EncodeError;
+pub use oxmotion_encode::{EncodeError, Encoder};
 pub use oxmotion_ffmpeg::{Ffmpeg, FfmpegError, ProcessError};
 pub use oxmotion_js::{Console, JsError, LoadOptions, THIRD_PARTY_LICENSES};
 pub use oxmotion_media::{

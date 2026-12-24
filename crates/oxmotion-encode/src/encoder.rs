@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use oxmotion_ffmpeg::{Ffmpeg, Process, ProcessError};
 
+use crate::codec::Encoder;
 use crate::part::{FinishedVideo, Part};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -13,8 +14,10 @@ pub struct VideoSettings {
     pub width: u32,
     pub height: u32,
     pub fps: f64,
-    /// x264's quality: 0 is lossless, 51 the worst, and 18 looks lossless to most people.
+    /// x264's quality: 0 is lossless, 51 the worst, and 18 looks lossless to most people. The
+    /// other encoders give about the same quality for the same number, in larger files.
     pub crf: u8,
+    pub encoder: Encoder,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -34,6 +37,16 @@ pub enum EncodeError {
         part: PathBuf,
         error: io::Error,
     },
+
+    #[error(
+        "{0} can't encode without loss, which is what quality 0 means. The best that it can do is 1"
+    )]
+    NotLossless(Encoder),
+
+    /// The encoder is a chip that this computer doesn't have, or that can't do this. Nothing is
+    /// wrong with the video.
+    #[error("{encoder} can't encode this video here: {reason}")]
+    Hardware { encoder: Encoder, reason: String },
 
     /// FFmpeg stopped accepting frames.
     #[error("can't send frames to ffmpeg: {0}")]
@@ -56,6 +69,7 @@ pub struct VideoEncoder {
     frames: Option<ChildStdin>,
     process: Process,
     pub(crate) part: Part,
+    encoder: Encoder,
 }
 
 impl VideoEncoder {
@@ -65,9 +79,17 @@ impl VideoEncoder {
         settings: &VideoSettings,
         output: &Path,
     ) -> Result<Self, EncodeError> {
-        let VideoSettings { width, height, .. } = *settings;
+        let VideoSettings {
+            width,
+            height,
+            encoder,
+            ..
+        } = *settings;
         if width % 2 != 0 || height % 2 != 0 {
             return Err(EncodeError::OddSize { width, height });
+        }
+        if settings.crf == 0 && !encoder.can_be_lossless() {
+            return Err(EncodeError::NotLossless(encoder));
         }
         let part = Part::create(output)?;
         let mut arguments = arguments(settings);
@@ -77,20 +99,38 @@ impl VideoEncoder {
             frames: process.take_stdin(),
             process,
             part,
+            encoder,
         })
     }
 
     /// Adds a frame: premultiplied RGBA, 8 bits per channel, as large as the settings
     /// say. Transparent areas become black.
     pub fn write(&mut self, pixels: &[u8]) -> Result<(), EncodeError> {
-        write_all(&mut self.frames, &mut self.process, pixels)
+        write_all(&mut self.frames, &mut self.process, pixels).map_err(|error| self.explain(error))
     }
 
     /// Waits until FFmpeg has written the file. If `cancelled` is set first, the video is
     /// dropped.
     pub fn finish(mut self, cancelled: &AtomicBool) -> Result<FinishedVideo, EncodeError> {
-        finish(&mut self.frames, &mut self.process, cancelled)?;
+        finish(&mut self.frames, &mut self.process, cancelled)
+            .map_err(|error| self.explain(error))?;
         Ok(FinishedVideo { part: self.part })
+    }
+
+    /// FFmpeg only starts an encoder when it gets the first frame. If a chip couldn't start, the
+    /// file is still empty, and FFmpeg's 20 lines about it come down to the first one.
+    fn explain(&self, error: EncodeError) -> EncodeError {
+        let reason = match &error {
+            EncodeError::Ffmpeg(error) if self.encoder.is_hardware() => error.reason(),
+            _ => None,
+        };
+        match reason {
+            Some(reason) if self.part.is_empty() => EncodeError::Hardware {
+                encoder: self.encoder,
+                reason: reason.trim_end_matches('.').to_string(),
+            },
+            _ => error,
+        }
     }
 }
 
@@ -142,39 +182,25 @@ fn broken_pipe() -> EncodeError {
 fn arguments(settings: &VideoSettings) -> Vec<OsString> {
     // Without a matrix, FFmpeg converts colours the way SD video needs and doesn't say so
     // in the file. Players assume BT.709 for HD, so colours would shift.
-    let colors = "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,\
-        setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv";
+    let colors = format!(
+        "scale=out_color_matrix=bt709:out_range=tv,format={},\
+        setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv",
+        settings.encoder.pixel_format()
+    );
     let size = format!("{}x{}", settings.width, settings.height);
     let rate = frame_rate(settings.fps);
-    let crf = settings.crf.to_string();
-    [
-        "-y",
-        "-f",
-        "rawvideo",
-        "-pix_fmt",
-        "rgba",
-        "-s",
-        &size,
-        "-r",
-        &rate,
-        "-i",
-        "-",
-        "-vf",
-        colors,
-        "-c:v",
-        "libx264",
-        "-preset",
-        "medium",
-        "-crf",
-        &crf,
-        // Puts the index first, so that a video starts playing while it downloads.
-        "-movflags",
-        "+faststart",
-        "-f",
-        "mp4",
-    ]
-    .map(OsString::from)
-    .to_vec()
+    let input = [
+        "-y", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", &size, "-r", &rate, "-i", "-", "-vf",
+        &colors,
+    ];
+    // Puts the index first, so that a video starts playing while it downloads.
+    let output = ["-movflags", "+faststart", "-f", "mp4"];
+    let encoder = settings.encoder.options(settings.crf);
+    let input = input.into_iter().map(OsString::from);
+    input
+        .chain(encoder.into_iter().map(OsString::from))
+        .chain(output.map(OsString::from))
+        .collect()
 }
 
 /// 29.97 stands for 30000/1001 in video, and so do its relatives.
@@ -214,6 +240,7 @@ mod tests {
             height: 1080,
             fps: 30.0,
             crf: 20,
+            encoder: Encoder::X264,
         });
         let arguments = arguments.join(OsStr::new(" ")).into_string().unwrap();
         assert!(arguments.contains("-f rawvideo -pix_fmt rgba -s 1920x1080 -r 30 -i -"));

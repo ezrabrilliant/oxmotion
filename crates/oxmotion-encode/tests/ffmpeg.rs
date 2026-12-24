@@ -6,7 +6,7 @@ use std::process::Command;
 use std::sync::atomic::AtomicBool;
 
 use oxmotion_core::SAMPLE_RATE;
-use oxmotion_encode::{EncodeError, VideoEncoder, VideoSettings};
+use oxmotion_encode::{EncodeError, Encoder, VideoEncoder, VideoSettings};
 use oxmotion_ffmpeg::{Ffmpeg, ProcessError};
 
 const SIZE: usize = 64;
@@ -20,6 +20,7 @@ fn settings() -> VideoSettings {
         height: SIZE as u32,
         fps: 30.0,
         crf: 18,
+        encoder: Encoder::X264,
     }
 }
 
@@ -164,6 +165,108 @@ fn a_failure_shows_what_ffmpeg_printed() {
     };
     assert!(!status.success());
     assert!(messages.contains("64x0"), "{messages}");
+    assert_eq!(files(dir.path()), [""; 0]);
+}
+
+/// Encodes 40 frames of 256×256 pixels: a grey that gets lighter, with noise that stays. Returns
+/// one byte for each pixel, from 0 for black to 255: as a player would show it, and as it was.
+fn encode(settings: &VideoSettings, output: &Path) -> Result<[Vec<u8>; 2], EncodeError> {
+    let mut encoder = VideoEncoder::start(&Ffmpeg::find().unwrap(), settings, output)?;
+    let mut expected = Vec::new();
+    for index in 0..40 {
+        let level = |pixel: usize| (40 + index * 4 + pixel * 7919 % 31) as u8;
+        let frame: Vec<u8> = (0..256 * 256).map(level).collect();
+        let pixels: Vec<u8> = frame.iter().flat_map(|&v| [v, v, v, 255]).collect();
+        encoder.write(&pixels)?;
+        expected.extend(frame);
+    }
+    finish(encoder)?;
+    let decoded = Command::new("ffmpeg")
+        .args(["-v", "error", "-i"])
+        .arg(output)
+        .args(["-f", "rawvideo", "-pix_fmt", "gray", "-"])
+        .output()
+        .unwrap();
+    Ok([decoded.stdout, expected])
+}
+
+/// A computer may have none of the chips, as in CI. Then the error says so, which is what the
+/// next test checks.
+#[test]
+#[ignore = "needs FFmpeg"]
+fn chips_encode_every_frame_as_well_as_x264() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = dir.path().join("video.mp4");
+    let settings = |encoder, crf| VideoSettings {
+        width: 256,
+        height: 256,
+        crf,
+        encoder,
+        ..settings()
+    };
+    let error = |encoder, crf| match encode(&settings(encoder, crf), &output) {
+        Ok([decoded, expected]) => {
+            assert_eq!(decoded.len(), expected.len(), "{encoder}");
+            let squares = decoded.iter().zip(&expected).map(|(a, b)| {
+                let difference = f64::from(*a) - f64::from(*b);
+                difference * difference
+            });
+            Some(squares.sum::<f64>() / decoded.len() as f64)
+        }
+        Err(EncodeError::Hardware { reason, .. }) => {
+            eprintln!("skipped {encoder}: {reason}");
+            None
+        }
+        Err(error) => panic!("{error}"),
+    };
+    for crf in [10, 18, 28] {
+        let x264 = error(Encoder::X264, crf).unwrap();
+        for encoder in [Encoder::Nvenc, Encoder::QuickSync] {
+            if let Some(chip) = error(encoder, crf) {
+                assert!(
+                    chip < x264 * 1.5 + 0.5,
+                    "{encoder} {crf}: {chip}, x264 {x264}"
+                );
+            }
+        }
+    }
+    let x264 = encode(&settings(Encoder::X264, 0), &output).unwrap();
+    if let Ok(nvenc) = encode(&settings(Encoder::Nvenc, 0), &output) {
+        assert!(nvenc == x264, "NVENC isn't lossless");
+    }
+}
+
+/// NVENC takes no video that is this small, so this fails on every computer.
+#[test]
+#[ignore = "needs FFmpeg"]
+fn a_chip_that_cannot_encode_says_why() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = dir.path().join("video.mp4");
+    let settings = |encoder, crf| VideoSettings {
+        crf,
+        encoder,
+        ..settings()
+    };
+    let start = |settings| VideoEncoder::start(&Ffmpeg::find().unwrap(), &settings, &output);
+    let mut encoder = start(settings(Encoder::Nvenc, 18)).unwrap();
+    let error = match (0..50).try_for_each(|_| encoder.write(&frame([255; 4]))) {
+        Ok(()) => finish(encoder).unwrap_err(),
+        Err(error) => {
+            drop(encoder);
+            error
+        }
+    };
+    let text = error.to_string();
+    let reason = text.strip_prefix("NVENC can't encode this video here: ");
+    let reason = reason.unwrap_or_else(|| panic!("{text}"));
+    assert!(!reason.is_empty() && !reason.contains('\n'), "{text}");
+    assert_eq!(files(dir.path()), [""; 0]);
+
+    let error = start(settings(Encoder::QuickSync, 0)).err().unwrap();
+    assert_eq!(
+        error.to_string(),
+        "Quick Sync can't encode without loss, which is what quality 0 means. The best that it can do is 1"
+    );
     assert_eq!(files(dir.path()), [""; 0]);
 }
 

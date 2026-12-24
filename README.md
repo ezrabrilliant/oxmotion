@@ -99,7 +99,7 @@ The [reference](docs/reference.md) has all of it, with examples.
 - **Pictures**: PNG, JPEG, WebP and SVG files, and `<Path>` for shapes and lines that draw themselves.
 - **Video and sound**: any file that FFmpeg can read, also faster or slower at the same pitch. Transparent WebM and MOV files stay transparent, and HDR videos, as phones record them, become normal ones.
 - **Packages from npm**: those that are ES modules and don't need a browser, Node.js or React, such as D3.
-- **Export**: MP4 with H.264 and AAC, on all cores of the processor, or on the GPU with `--gpu`.
+- **Export**: MP4 with H.264 and AAC, on all cores of the processor, or on the GPU with `--gpu`. `--encoder nvenc` and `--encoder qsv` leave the encoding to a chip of NVIDIA or Intel, which made our exports [1.2 to 1.9 times as fast](docs/reference.md#the-encoder).
 
 When you use a style that oxmotion can't draw, a warning names it and the line in your code. Some things are still missing: other formats for the export, such as transparent videos, CSS masks and colour filters, line breaks in Thai, Lao, Khmer and Burmese, and npm packages in the older format CommonJS, unless you [convert them](docs/reference.md#files-and-packages).
 

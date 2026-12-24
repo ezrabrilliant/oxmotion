@@ -47,6 +47,11 @@ impl Part {
         file_argument(&self.path)
     }
 
+    /// Whether nothing has been written to it.
+    pub(crate) fn is_empty(&self) -> bool {
+        fs::metadata(&self.path).is_ok_and(|file| file.len() == 0)
+    }
+
     pub(crate) fn output(&self) -> &Path {
         &self.output
     }
@@ -208,6 +213,7 @@ mod tests {
             height: 64,
             fps: 30.0,
             crf: 18,
+            encoder: crate::Encoder::X264,
         };
         let mut encoder =
             crate::VideoEncoder::start(&ffmpeg, &settings, &dir.path().join("video.mp4")).unwrap();

@@ -66,6 +66,7 @@ impl From<RenderError> for CliError {
             | RenderError::Encode(
                 EncodeError::Output { .. }
                 | EncodeError::Replace { .. }
+                | EncodeError::NotLossless(_)
                 | EncodeError::Ffmpeg(ProcessError::Start(_)),
             )
             | RenderError::Sound(SoundError {
@@ -74,6 +75,10 @@ impl From<RenderError> for CliError {
             })
             | RenderError::Threads(_) => CliError::Usage(message),
             RenderError::Cancelled | RenderError::Js(JsError::Stopped) => CliError::Cancelled,
+            RenderError::Encode(error @ EncodeError::Hardware { .. }) => {
+                let advice = render::encoder_advice(&error).unwrap_or_default();
+                CliError::Usage(format!("{message}. {advice}"))
+            }
             RenderError::Raster { error, .. } => match gpu::advice(&error) {
                 Some(advice) => CliError::Usage(format!("{message}. {advice}")),
                 None => CliError::Render(message),
@@ -122,7 +127,7 @@ fn print_error(text: impl Display) {
 mod tests {
     use std::io;
 
-    use oxmotion_render::RasterError;
+    use oxmotion_render::{Encoder, RasterError};
 
     use super::*;
 
@@ -139,8 +144,16 @@ mod tests {
         let memory = raster(RasterError::GpuMemory {
             gpu: "GeForce".into(),
         });
+        let chip = RenderError::Encode(EncodeError::Hardware {
+            encoder: Encoder::QuickSync,
+            reason: "Error creating a MFX session: -9".into(),
+        });
         for (error, expected) in [
             (start, "can't run ffmpeg: no such file"),
+            (
+                chip,
+                "Quick Sync can't encode this video here: Error creating a MFX session: -9. It needs a processor or graphics card from Intel with its driver. Without --encoder, oxmotion encodes on the processor",
+            ),
             (threads, "can't start the render threads: out of threads"),
             (
                 lost,

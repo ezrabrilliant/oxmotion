@@ -5,9 +5,10 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
-use clap::Args;
+use clap::{Args, ValueEnum};
 use oxmotion_render::{
-    Event, Ffmpeg, LoadOptions, Progress, Project, RenderOptions, Video, WarningLog,
+    EncodeError, Encoder, Event, Ffmpeg, LoadOptions, Progress, Project, RenderOptions, Video,
+    WarningLog,
 };
 
 use crate::project::{ENTRY, find_project, read_props};
@@ -39,6 +40,11 @@ pub struct RenderArgs {
     #[arg(long, value_name = "N", default_value_t = 18, value_parser = clap::value_parser!(u8).range(0..=51))]
     crf: u8,
 
+    /// What encodes the video. The chips that are made for it leave the processor free for
+    /// drawing, and their files can be a little larger
+    #[arg(long, value_enum, default_value_t = EncoderName::X264)]
+    encoder: EncoderName,
+
     /// Draw on the GPU instead of the processor
     #[arg(long)]
     gpu: bool,
@@ -46,6 +52,45 @@ pub struct RenderArgs {
     /// Treat warnings as errors
     #[arg(long)]
     strict: bool,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum EncoderName {
+    /// On the processor. It works everywhere
+    X264,
+    /// NVENC, in NVIDIA graphics cards
+    Nvenc,
+    /// Quick Sync, in Intel processors and graphics cards
+    Qsv,
+}
+
+impl From<EncoderName> for Encoder {
+    fn from(name: EncoderName) -> Self {
+        match name {
+            EncoderName::X264 => Encoder::X264,
+            EncoderName::Nvenc => Encoder::Nvenc,
+            EncoderName::Qsv => Encoder::QuickSync,
+        }
+    }
+}
+
+/// What to do if a chip can't encode the video, if this is the error.
+pub fn encoder_advice(error: &EncodeError) -> Option<String> {
+    let EncodeError::Hardware { encoder, .. } = error else {
+        return None;
+    };
+    let needs = match encoder {
+        // The smallest and largest size are those of an RTX 40, and others have similar ones.
+        Encoder::Nvenc => {
+            "It needs an NVIDIA graphics card with a current driver, and a video of at least \
+             146x50 and at most 4096x4096 pixels. "
+        }
+        Encoder::QuickSync => "It needs a processor or graphics card from Intel with its driver. ",
+        Encoder::X264 => "",
+    };
+    Some(format!(
+        "{needs}Without --encoder, oxmotion encodes on the processor"
+    ))
 }
 
 fn parse_frames(text: &str) -> Result<RangeInclusive<u32>, String> {
@@ -74,6 +119,7 @@ pub fn run(args: RenderArgs) -> Result<(), CliError> {
     }
     video.frames = args.frames;
     video.crf = args.crf;
+    video.encoder = args.encoder.into();
     video.strict = args.strict;
     video.concurrency = args.concurrency.map(usize::from);
     let root = find_project(ENTRY)?;

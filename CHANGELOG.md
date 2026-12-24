@@ -4,6 +4,12 @@ What is new in each version, for people who make videos with oxmotion. [CONTRIBU
 
 `oxmotion --version` shows yours. The command that [installs oxmotion](README.md#try-it) also updates it, and `claude plugin update oxmotion@oxmotion` updates the plugin.
 
+## 0.2.0 (2026-12-24)
+
+### New
+
+- `oxmotion render --encoder nvenc` encodes with the chip in NVIDIA graphics cards, and `--encoder qsv` with the one in Intel processors. The processor is free for drawing then: 300 frames with many blurs take 2.0 s instead of 3.9 with `--gpu`, and 4.2 s instead of 6.4 without. The quality is about the same, and the files were between 15% smaller and 40% larger in our videos. x264 stays the default. [More about it](docs/reference.md#the-encoder)
+
 ## 0.1.1 (2026-12-24)
 
 ### New

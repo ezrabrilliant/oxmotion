@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use oxmotion_core::{CompositionInfo, LogMessage};
-use oxmotion_encode::{EncodeError, VideoEncoder, VideoSettings};
+use oxmotion_encode::{EncodeError, Encoder, VideoEncoder, VideoSettings};
 use oxmotion_ffmpeg::Ffmpeg;
 use oxmotion_media::Soundtrack;
 
@@ -23,6 +23,8 @@ pub struct Video {
     pub concurrency: Option<usize>,
     /// H.264 quality, from 0 (lossless) to 51 (worst).
     pub crf: u8,
+    /// What turns the frames into H.264.
+    pub encoder: Encoder,
     /// Whether a warning ends the render as an error does.
     pub strict: bool,
 }
@@ -36,6 +38,7 @@ impl Video {
             frames: None,
             concurrency: None,
             crf: 18,
+            encoder: Encoder::X264,
             strict: false,
         }
     }
@@ -114,6 +117,7 @@ impl Project {
             height: info.height,
             fps: info.fps,
             crf: video.crf,
+            encoder: video.encoder,
         };
         let mut encoder = VideoEncoder::start(ffmpeg, &settings, &video.output)?;
         let mut written = 0;

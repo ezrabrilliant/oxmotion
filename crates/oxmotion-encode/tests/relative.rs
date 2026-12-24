@@ -4,7 +4,7 @@
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 
-use oxmotion_encode::{VideoEncoder, VideoSettings};
+use oxmotion_encode::{Encoder, VideoEncoder, VideoSettings};
 use oxmotion_ffmpeg::Ffmpeg;
 
 #[test]
@@ -27,6 +27,7 @@ fn relative_names_are_written_as_given() {
             height: 64,
             fps: 30.0,
             crf: 18,
+            encoder: Encoder::X264,
         };
         let ffmpeg = Ffmpeg::find().unwrap();
         let result =

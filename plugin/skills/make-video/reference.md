@@ -2,7 +2,7 @@
 
 Everything that a project can import from `"oxmotion"`, all styles, and the commands. Editors show the same descriptions while you type.
 
-This is the reference of version 0.1.1. `oxmotion --version` shows yours, and the [changelog](https://github.com/ezrabrilliant/oxmotion/blob/main/CHANGELOG.md) what is new.
+This is the reference of version 0.2.0. `oxmotion --version` shows yours, and the [changelog](https://github.com/ezrabrilliant/oxmotion/blob/main/CHANGELOG.md) what is new.
 
 - [A project](#a-project)
 - [Timing](#timing)
@@ -413,6 +413,7 @@ export function Card({ title, children }: { title: string; children?: Node }) {
 | `--gpu` | `render`, `still` | Draws on the GPU, [see below](#the-gpu) |
 | `--frames A-B` | `render` | Only the frames from A to B, both included |
 | `--crf` | `render` | The quality, from 0 (lossless) to 51 [default: 18] |
+| `--encoder` | `render` | What encodes the video: `x264`, `nvenc` or `qsv` [default: `x264`], [see below](#the-encoder) |
 | `--concurrency` | `render` | How many frames to draw at once [default: one for each core of the processor but one, and with `--gpu` at most 6] |
 | `--strict` | `render` | Treats warnings as errors |
 | `--frame` | `still` | Which frame [default: 0] |
@@ -436,3 +437,25 @@ Your code may take up to 10 seconds for a frame, and use up to 512 MB of memory 
 The preview draws on the GPU if there is one. `render` and `still` do so with `--gpu`. That can pay off for heavy frames with many blurs and shadows. Simple videos are as fast or faster without it, because there FFmpeg or your own code takes most of the time.
 
 It needs a graphics card or a built-in GPU, with a driver for DirectX 12 or Vulkan on Windows, for Vulkan on Linux, or for Metal on macOS. Virtual machines, containers and servers often have none.
+
+### The encoder
+
+x264 encodes the video on the processor, next to the drawing. Many graphics cards and processors have a part that does nothing but encode, so all cores are free for the drawing:
+
+| `--encoder` | What it is | What it needs |
+|---|---|---|
+| `x264` | A program on the processor | Nothing |
+| `nvenc` | NVENC | An NVIDIA graphics card, and a video of at least 146×50 and at most 4096×4096 pixels |
+| `qsv` | Quick Sync | A processor or graphics card from Intel. It can't do `--crf 0` |
+
+It works with and without `--gpu`. These are 300 frames of 1920×1080 on a Ryzen 7 8700F with an RTX 4070 SUPER:
+
+| | `x264` | `nvenc` | `--gpu`, `x264` | `--gpu`, `nvenc` |
+|---|---|---|---|---|
+| A title card | 1.3 s | 1.0 s | 1.6 s | 1.3 s |
+| 200 turning boxes with shadows and blurs | 6.4 s | 4.2 s | 3.9 s | 2.0 s |
+| Sentences that spring in word by word | 1.4 s | 0.9 s | 1.8 s | 1.3 s |
+
+The same `--crf` gives about the same quality with each of them. The files of `nvenc` were between 15% smaller and 40% larger in our videos. `qsv` gets the same settings, but we haven't been able to try it yet: if something is wrong with it, please [tell us](https://github.com/ezrabrilliant/oxmotion/issues).
+
+If the chip can't encode the video, the command ends with an error that says why. It doesn't switch to `x264` on its own.

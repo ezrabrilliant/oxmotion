@@ -297,6 +297,31 @@ fn crf_sets_the_quality() {
     );
 }
 
+/// The barcodes are only 48 pixels high, so NVENC refuses them, if there is one.
+#[test]
+#[ignore = "needs FFmpeg"]
+fn a_chip_that_cannot_encode_is_no_mistake_in_the_project() {
+    let dir = write_project(BARCODE);
+    for (options, start, end) in [
+        (
+            &["--encoder", "nvenc"][..],
+            "error: NVENC can't encode this video here: ",
+            "at least 146x50 and at most 4096x4096 pixels. Without --encoder, oxmotion encodes on the processor\n",
+        ),
+        (
+            &["--encoder", "qsv", "--crf", "0"],
+            "error: Quick Sync can't encode without loss, ",
+            "The best that it can do is 1\n",
+        ),
+    ] {
+        let output = oxmotion(dir.path(), &[&["render", "Barcode"], options].concat());
+        let text = &output.stderr;
+        assert!(text.starts_with(start) && text.ends_with(end), "{text}");
+        assert_eq!((output.code, output.stdout.as_str()), (2, ""));
+        assert!(files(&dir.path().join("out")).is_empty() || !dir.path().join("out").exists());
+    }
+}
+
 /// A project that warns on every frame, and fails at frame 20.
 fn warning_project() -> tempfile::TempDir {
     write_project(
@@ -502,6 +527,10 @@ fn wrong_arguments_exit_with_2() {
         (
             &["--crf", "52"],
             "error: invalid value '52' for '--crf <N>': 52 is not in 0..=51\n",
+        ),
+        (
+            &["--encoder", "gpu"],
+            "error: invalid value 'gpu' for '--encoder <ENCODER>'\n  [possible values: x264, nvenc, qsv]\n",
         ),
         (
             &["--concurrency", "0"],
