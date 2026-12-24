@@ -58,25 +58,34 @@ pub(crate) fn background(p: &mut Parser<'_>) -> Result<Background, ValueError> {
             background.color = Some(color);
             return Ok(background);
         }
-        let name = p
-            .function()
-            .ok_or_else(|| p.expected("a colour or a gradient"))?;
-        background.images.push(match name.to_ascii_lowercase().as_str() {
-            "linear-gradient" => linear_gradient(p)?,
-            "radial-gradient" => radial_gradient(p)?,
-            _ => {
-                return Err(ValueError::new(format!(
-                    "{name}() isn't supported; use a colour, linear-gradient() or radial-gradient()"
-                )));
-            }
-        });
-        p.expect(')')?;
+        background
+            .images
+            .push(gradient_image(p, "a colour or a gradient")?);
         // A colour may also share the last layer: `linear-gradient(…) red`.
         if !p.eat(',') {
             background.color = p.eat_color();
             return Ok(background);
         }
     }
+}
+
+/// `linear-gradient(…)` or `radial-gradient(…)`. `expected` names all that could be here.
+pub(crate) fn gradient_image(
+    p: &mut Parser<'_>,
+    expected: &str,
+) -> Result<GradientImage, ValueError> {
+    let name = p.function().ok_or_else(|| p.expected(expected))?;
+    let image = match name.to_ascii_lowercase().as_str() {
+        "linear-gradient" => linear_gradient(p)?,
+        "radial-gradient" => radial_gradient(p)?,
+        _ => {
+            return Err(ValueError::new(format!(
+                "{name}() isn't supported; use a colour, linear-gradient() or radial-gradient()"
+            )));
+        }
+    };
+    p.expect(')')?;
+    Ok(image)
 }
 
 fn linear_gradient(p: &mut Parser<'_>) -> Result<GradientImage, ValueError> {
@@ -244,6 +253,11 @@ impl GradientImage {
     /// `(dx, dy)` is the unit vector the gradient follows.
     fn linear(&self, rect: Rect, center: Point, dx: f64, dy: f64) -> Paint {
         let length = (rect.width * dx).abs() + (rect.height * dy).abs();
+        // Only a path can have no room for it, such as a horizontal line for a gradient from top
+        // to bottom. Then the last colour counts, as in SVG.
+        if length < 1e-6 {
+            return Paint::Solid(self.stops[self.stops.len() - 1].color);
+        }
         let at = |offset: f64| {
             let distance = (offset - 0.5) * length;
             Point::new(center.x + dx * distance, center.y + dy * distance)

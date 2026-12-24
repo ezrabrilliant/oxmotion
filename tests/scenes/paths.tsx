@@ -32,6 +32,11 @@ export default scene(() => {
       <Tile d={STAR} style={{ width: 90, objectFit: "fill" }} />
       <Tile d={STAR} style={{ width: 24, objectFit: "cover", objectPosition: "left", overflow: "hidden" }} />
       <Path d={WAVE} fill="none" stroke="red" style={{ transform: "rotate(-20deg) scale(1.5)", opacity: 0.5 }} />
+      <Tile d={STAR} fill="linear-gradient(#f59e0b, #dc2626)" />
+      <Tile d={RING} fillRule="evenodd" fill="radial-gradient(circle, #fde047 50%, #be185d)" />
+      <Line stroke="linear-gradient(90deg, #06b6d4, #a855f7)" strokeLinecap="round" strokeLinejoin="round" />
+      <Line d={WAVE} stroke="linear-gradient(to right, rgb(67 56 202 / 0), #4338ca)" strokeDasharray="0 9" strokeLinecap="round" />
+      <Tile d="M4 44 L4 30 L16 20 L28 26 L44 8 V44 Z" fill="linear-gradient(rgb(16 185 129 / 0.7), rgb(16 185 129 / 0))" />
     </Fill>
   );
 }, [0, 4, 10]);

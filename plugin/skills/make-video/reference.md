@@ -2,7 +2,7 @@
 
 Everything that a project can import from `"oxmotion"`, all styles, and the commands. Editors show the same descriptions while you type.
 
-This is the reference of version 0.2.0. `oxmotion --version` shows yours, and the [changelog](https://github.com/ezrabrilliant/oxmotion/blob/main/CHANGELOG.md) what is new.
+This is the reference of version 0.3.0. `oxmotion --version` shows yours, and the [changelog](https://github.com/ezrabrilliant/oxmotion/blob/main/CHANGELOG.md) what is new.
 
 - [A project](#a-project)
 - [Timing](#timing)
@@ -165,14 +165,20 @@ A shape or a line, in the notation of SVG paths.
 | Prop | |
 |---|---|
 | `d` | The outline |
-| `fill` | The colour of the inside, or `none` [default: black] |
+| `fill` | The inside: a colour, `linear-gradient()`, `radial-gradient()` or `none` [default: black] |
 | `fillRule` | `nonzero` or `evenodd` [default: nonzero] |
-| `stroke`, `strokeWidth` | The colour and the width of a line along the outline [default: none, and 1] |
+| `stroke`, `strokeWidth` | A line along the outline, in a colour or a gradient, and its width [default: none, and 1] |
 | `strokeLinecap` | `butt`, `round` or `square` [default: butt] |
 | `strokeLinejoin`, `strokeMiterlimit` | `miter`, `round` or `bevel` [default: miter, and 4] |
 | `strokeDasharray`, `strokeDashoffset` | The lengths of dashes and gaps, and where they start |
 | `pathLength` | How long the outline counts as for the dashes. With `pathLength={1}` and `strokeDasharray={1}`, a `strokeDashoffset` from 1 to 0 draws the line |
 | `viewBox` | The part of the drawing that fills the element. Without it, a unit is a pixel |
+
+A gradient is written as for `background`, without `<defs>` or an id. It covers the smallest rectangle around the outline, as in SVG, and lengths in it are units of the path. This is an area that fades out below its line:
+
+```tsx
+<Path d="M0 120 L50 60 L100 80 L180 10 V150 H0 Z" fill="linear-gradient(#10b981, transparent)" />
+```
 
 ### `<Video>`
 

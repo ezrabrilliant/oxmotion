@@ -26,11 +26,14 @@ export type VideoProps = ClipProps & {
 export type PathProps = {
   /** The outline, in the notation of SVG: `M0 0 L10 0 L5 8 Z`. */
   d: string;
-  /** The colour of the inside, or `none` [default: black]. */
+  /**
+   * The inside: a colour, `linear-gradient()`, `radial-gradient()` or `none` [default: black]. A
+   * gradient covers the smallest rectangle around the outline.
+   */
   fill?: string;
   /** What is inside when the outline crosses itself or has a hole [default: nonzero]. */
   fillRule?: "nonzero" | "evenodd";
-  /** The colour of a line along the outline [default: none]. */
+  /** A line along the outline: a colour, a gradient as for `fill`, or `none` [default: none]. */
   stroke?: string;
   /** How wide that line is, in the units of `d` [default: 1]. */
   strokeWidth?: number | string;

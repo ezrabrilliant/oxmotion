@@ -17,6 +17,11 @@ Fill {alignContent: "flex-start", background: "white", flexDirection: "row", fle
   Path d="M24 4 L36 42 L4 18 H44 L12 42 Z" viewBox="0 0 48 48" {background: "#f1f5f9", height: 40, objectFit: "fill", width: 90}  @scenes/paths.tsx:10:3
   Path d="M24 4 L36 42 L4 18 H44 L12 42 Z" viewBox="0 0 48 48" {background: "#f1f5f9", height: 40, objectFit: "cover", objectPosition: "left", overflow: "hidden", width: 24}  @scenes/paths.tsx:10:3
   Path d="M4 24 Q14 4 24 24 T44 24" fill="none" stroke="red" {opacity: 0.5, transform: "rotate(-20deg) scale(1.5)"}  @scenes/paths.tsx:34:7
+  Path d="M24 4 L36 42 L4 18 H44 L12 42 Z" fill="linear-gradient(#f59e0b, #dc2626)" viewBox="0 0 48 48" {background: "#f1f5f9", height: 40, width: 40}  @scenes/paths.tsx:10:3
+  Path d="M24 4 A20 20 0 1 0 24 44 A20 20 0 1 0 24 4 Z M24 14 A10 10 0 1 0 24 34 A10 10 0 1 0 24 14 Z" fill="radial-gradient(circle, #fde047 50%, #be185d)" fillRule="evenodd" viewBox="0 0 48 48" {background: "#f1f5f9", height: 40, width: 40}  @scenes/paths.tsx:10:3
+  Path d="M8 36 L18 12 L30 36 L40 12" fill="none" stroke="linear-gradient(90deg, #06b6d4, #a855f7)" strokeLinecap="round" strokeLinejoin="round" strokeWidth=6 viewBox="0 0 48 48" {background: "#f1f5f9", height: 40, width: 40}  @scenes/paths.tsx:10:3
+  Path d="M4 24 Q14 4 24 24 T44 24" fill="none" stroke="linear-gradient(to right, rgb(67 56 202 / 0), #4338ca)" strokeDasharray="0 9" strokeLinecap="round" strokeWidth=6 viewBox="0 0 48 48" {background: "#f1f5f9", height: 40, width: 40}  @scenes/paths.tsx:10:3
+  Path d="M4 44 L4 30 L16 20 L28 26 L44 8 V44 Z" fill="linear-gradient(rgb(16 185 129 / 0.7), rgb(16 185 129 / 0))" viewBox="0 0 48 48" {background: "#f1f5f9", height: 40, width: 40}  @scenes/paths.tsx:10:3
 
 frame 320x180
 fill 0 0 320x180  #ffffff
@@ -55,3 +60,13 @@ pop
 push group opacity=0.5  matrix(1.41 -0.51 0.51 1.41 -121.76 30.47)
   stroke path(M4 24 Q14 4 24 24 Q34 44 44 24)  width=1  #ff0000  matrix(1.41 -0.51 0.51 1.41 110.73 99.1)
 pop
+fill 178 96 40x40  #f1f5f9
+fill path(M24 4 L36 42 L4 18 L44 18 L12 42 Z)  linear(24 4 to 24 42, #f59e0b 0, #dc2626 1)  matrix(0.83 0 0 0.83 178 96)
+fill 222 96 40x40  #f1f5f9
+fill evenodd path(M24 4 C12.95 4 4 12.95 4 24 C4 35.05 12.95 44 24 44 C35.05 44 44 35.05 44 24 C44 12.95 35.05 4 24 4 Z M24 14 C18.48 14 14 18.48 14 24 C14 29.52 18.48 34 24 34 C29.52 34 34 29.52 34 24 C34 18.48 29.52 14 24 14 Z)  radial(28.28x28.28 at 24 24, #fde047 0.5, #be185d 1)  matrix(0.83 0 0 0.83 222 96)
+fill 266 96 40x40  #f1f5f9
+stroke path(M8 36 L18 12 L30 36 L40 12)  width=6 cap=round join=round  linear(8 24 to 40 24, #06b6d4 0, #a855f7 1)  matrix(0.83 0 0 0.83 266 96)
+fill 8 140 40x40  #f1f5f9
+stroke path(M4 24 Q14 4 24 24 Q34 44 44 24)  width=6 cap=round dashes=[0 9]  linear(4 24 to 44 24, #4338ca00 0, #4338ca 1)  matrix(0.83 0 0 0.83 8 140)
+fill 52 140 40x40  #f1f5f9
+fill path(M4 44 L4 30 L16 20 L28 26 L44 8 L44 44 Z)  linear(24 8 to 24 44, #10b981b3 0, #10b98100 1)  matrix(0.83 0 0 0.83 52 140)

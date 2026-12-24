@@ -247,7 +247,7 @@ These are native elements, not HTML.
 | `<Text>`, `<Span>` | Text, with mixed styles in one paragraph through nested `<Span>` |
 | `<Img>` | PNG, JPEG or WebP image |
 | `<Svg>` | An SVG file, parsed with `usvg` and converted to display-list paths |
-| `<Path>` | An inline vector path (`d`, `fill`, `stroke`, `strokeWidth`, `strokeDasharray`, `strokeDashoffset` for draw-on effects) |
+| `<Path>` | An inline vector path (`d`, `fill`, `stroke`, `strokeWidth`, `strokeDasharray`, `strokeDashoffset` for draw-on effects). `fill` and `stroke` take a colour or a CSS gradient, which covers the outline's bounding box: SVG does that by default, so drawings from elsewhere look the same |
 | `<Audio>` | Audio clip: `src`, `volume` (a number or `(f) => number`), `trimBefore`, `trimAfter`, `playbackRate` (constant), `muted`, `loop` |
 | `<Video>` | Video clip: the props of `<Audio>`, plus the style of an image |
 | `<Sequence>`, `<Series>`, `<Loop>` | Timing (section 3.4) |

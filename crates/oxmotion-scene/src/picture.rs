@@ -63,7 +63,7 @@ pub(crate) struct Picture {
 
 #[derive(Debug)]
 enum Content {
-    Path(PathPicture),
+    Path(Box<PathPicture>),
     Image(Arc<Image>),
     Drawing(Arc<Drawing>),
 }
@@ -694,6 +694,54 @@ mod tests {
         );
     }
 
+    /// As in SVG, a gradient covers the smallest rectangle around the outline: here from 10 to
+    /// 30 across and from 10 to 20 down. The line's width doesn't make it larger.
+    #[test]
+    fn a_gradient_covers_the_outline() {
+        let paint = |props: &str, d: &str| {
+            let text = drawn(&format!(r#""props":{{"d":"{d}",{props}}}"#));
+            let (_, paint) = text.split_once(")  ").unwrap();
+            paint.trim_end().to_string()
+        };
+        let shape = "M10 10h20v10z";
+        assert_eq!(
+            paint(r#""fill":"linear-gradient(90deg, red, blue)""#, shape),
+            "linear(10 15 to 30 15, #ff0000 0, #0000ff 1)"
+        );
+        assert_eq!(
+            paint(
+                r#""fill":"none","strokeWidth":8,"stroke":"linear-gradient(red 2px, blue)""#,
+                shape
+            ),
+            "width=8  linear(20 10 to 20 20, #ff0000 0.2, #0000ff 1)"
+        );
+        assert_eq!(
+            paint(
+                r#""fill":"radial-gradient(circle closest-side at 5px 5px, red, blue)""#,
+                shape
+            ),
+            "radial(5x5 at 15 15, #ff0000 0, #0000ff 1)"
+        );
+        // It is part of the drawing, so it moves and grows with it.
+        assert!(
+            drawn(
+                r#""props":{"d":"M10 10h20v10z","fill":"linear-gradient(90deg, red, blue)","viewBox":"10 10 20 10"},"style":{"width":40}"#
+            )
+            .ends_with("linear(10 15 to 30 15, #ff0000 0, #0000ff 1)  matrix(2 0 0 2 -20 -20)\n")
+        );
+        // Along a line, it works as for a box. Across it there is no room, and then the last
+        // colour counts, as in SVG.
+        let line = |gradient: &str| {
+            let props = format!(r#""fill":"none","stroke":"linear-gradient({gradient})""#);
+            paint(&props, "M10 10H30")
+        };
+        assert_eq!(
+            line("90deg, red, blue"),
+            "width=1  linear(10 10 to 30 10, #ff0000 0, #0000ff 1)"
+        );
+        assert_eq!(line("red, lime 5px, blue"), "width=1  #0000ff");
+    }
+
     #[test]
     fn without_a_view_box_a_unit_is_a_pixel() {
         assert_eq!(
@@ -776,7 +824,15 @@ mod tests {
             ),
             (
                 r#""d":"M0 0H9","fill":"rde""#,
-                "<Path> fill: expected a colour such as #7c5cff, or none, found \"rde\" (character 1)",
+                "<Path> fill: expected a colour, a gradient or none, found \"rde\" (character 1)",
+            ),
+            (
+                r#""d":"M0 0H9","fill":"url(#g)""#,
+                "<Path> fill: url() isn't supported; use a colour, linear-gradient() or radial-gradient()",
+            ),
+            (
+                r#""d":"M0 0H9","stroke":"linear-gradient(red)""#,
+                "<Path> stroke: a gradient needs at least two colours",
             ),
             (
                 r#""d":"M0 0H9","strokeWidth":-1"#,

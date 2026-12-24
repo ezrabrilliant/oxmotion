@@ -11,7 +11,7 @@ use taffy::Size;
 
 use super::{Content, Fit, Picture, Props};
 use crate::cache::StringCache;
-use crate::css::{Parser, ValueError};
+use crate::css::{GradientImage, Parser, ValueError, gradient_image};
 use crate::outline::Outline;
 use crate::style::Style;
 
@@ -20,8 +20,29 @@ pub(super) struct PathPicture {
     path: Path,
     /// The top left corner of the `viewBox`.
     origin: (f64, f64),
-    fill: Option<Color>,
-    stroke: Option<(Stroke, Color)>,
+    fill: Option<Paint>,
+    stroke: Option<(Stroke, Paint)>,
+}
+
+/// A `fill` or a `stroke` as it was written.
+enum Ink {
+    Color(Color),
+    Gradient(GradientImage),
+}
+
+impl Ink {
+    /// What it paints with, if there is anything to see. A gradient covers the smallest rectangle
+    /// around the outline, as in SVG, also if it is that of the line.
+    fn paint(self, outline: &Outline) -> Option<Paint> {
+        match self {
+            Ink::Color(color) => (color.a > 0).then_some(Paint::Solid(color)),
+            Ink::Gradient(gradient) => {
+                let bounds = outline.bounds();
+                let (width, height) = (bounds.width(), bounds.height());
+                Some(gradient.resolve(Rect::new(bounds.x0, bounds.y0, width, height)))
+            }
+        }
+    }
 }
 
 /// Remembers paths. Their strings can be long, and most stay the same for the whole video.
@@ -58,7 +79,7 @@ impl PathCache {
             },
             |v| (v.width, v.height),
         );
-        let fill = props.read("fill", color_or_none);
+        let fill = props.read("fill", ink);
         let rule = props.read("fillRule", |p| {
             p.keyword(&[
                 ("nonzero", FillRule::NonZero),
@@ -71,7 +92,9 @@ impl PathCache {
                 rule: rule.unwrap_or_default(),
             },
             origin: view_box.map_or((0.0, 0.0), |v| (v.x, v.y)),
-            fill: visible(fill.unwrap_or(Some(Color::BLACK))),
+            fill: fill
+                .unwrap_or(Some(Ink::Color(Color::BLACK)))
+                .and_then(|ink| ink.paint(&outline)),
             stroke: stroke(props, &outline),
         };
         Picture {
@@ -80,7 +103,7 @@ impl PathCache {
                 height: size.1 as f32,
             },
             fit: view_box.map(|_| Fit::Contain),
-            content: Content::Path(content),
+            content: Content::Path(Box::new(content)),
         }
     }
 }
@@ -93,32 +116,28 @@ impl PathPicture {
         if self.path.outline.segments().next().is_none() {
             return;
         }
-        if let Some(color) = self.fill {
+        if let Some(paint) = &self.fill {
             items.push(DisplayItem::Fill {
                 shape: Shape::Path(self.path.clone()),
-                paint: Paint::Solid(color),
+                paint: paint.clone(),
                 transform,
             });
         }
-        if let Some((stroke, color)) = &self.stroke {
+        if let Some((stroke, paint)) = &self.stroke {
             items.push(DisplayItem::Stroke {
                 outline: Arc::<BezPath>::clone(&self.path.outline),
                 stroke: stroke.clone(),
-                paint: Paint::Solid(*color),
+                paint: paint.clone(),
                 transform,
             });
         }
     }
 }
 
-fn visible(color: Option<Color>) -> Option<Color> {
-    color.filter(|c| c.a > 0)
-}
-
 /// The line along the outline, or `None` if there is none to see. Every prop is read in any
 /// case, so that a mistake is found before the line shows up.
-fn stroke(props: &mut Props<'_>, outline: &Outline) -> Option<(Stroke, Color)> {
-    let color = props.read("stroke", color_or_none).flatten();
+fn stroke(props: &mut Props<'_>, outline: &Outline) -> Option<(Stroke, Paint)> {
+    let ink = props.read("stroke", ink).flatten();
     let width = props.read("strokeWidth", |p| not_negative(p, "a width"));
     let cap = props.read("strokeLinecap", |p| {
         p.keyword(&[
@@ -159,13 +178,13 @@ fn stroke(props: &mut Props<'_>, outline: &Outline) -> Option<(Stroke, Color)> {
         end_cap: cap.unwrap_or(Cap::Butt),
         ..Stroke::default()
     };
-    let color = visible(color)?;
+    let paint = ink?.paint(outline)?;
     let mut pattern = pattern.unwrap_or_default();
     if stroke.width <= 0.0 {
         return None;
     }
     if pattern.is_empty() {
-        return Some((stroke, color));
+        return Some((stroke, paint));
     }
     let lengths = outline.lengths();
     let mut offset = offset.unwrap_or(0.0);
@@ -176,26 +195,28 @@ fn stroke(props: &mut Props<'_>, outline: &Outline) -> Option<(Stroke, Color)> {
     }
     let solid = stroke.clone();
     match dashed(stroke, &pattern, offset, lengths) {
-        Dashed::Solid => Some((solid, color)),
+        Dashed::Solid => Some((solid, paint)),
         Dashed::Nothing => None,
-        Dashed::Pieces(stroke) => Some((stroke, color)),
+        Dashed::Pieces(stroke) => Some((stroke, paint)),
         Dashed::TooMany(count) => {
             let problem = format!(
                 "the path would have {count:.0} dashes, which is too many, so the line is solid"
             );
             props.warn("strokeDasharray", &problem);
-            Some((solid, color))
+            Some((solid, paint))
         }
     }
 }
 
-fn color_or_none(p: &mut Parser<'_>) -> Result<Option<Color>, ValueError> {
+/// `none`, a colour or a gradient.
+fn ink(p: &mut Parser<'_>) -> Result<Option<Ink>, ValueError> {
     if p.eat_keyword("none") {
         return Ok(None);
     }
-    p.eat_color()
-        .map(Some)
-        .ok_or_else(|| p.expected("a colour such as #7c5cff, or none"))
+    if let Some(color) = p.eat_color() {
+        return Ok(Some(Ink::Color(color)));
+    }
+    gradient_image(p, "a colour, a gradient or none").map(|gradient| Some(Ink::Gradient(gradient)))
 }
 
 /// A length in the units of the path. SVG also allows `px` for them.

@@ -4,6 +4,12 @@ What is new in each version, for people who make videos with oxmotion. [CONTRIBU
 
 `oxmotion --version` shows yours. The command that [installs oxmotion](README.md#try-it) also updates it, and `claude plugin update oxmotion@oxmotion` updates the plugin.
 
+## 0.3.0 (2026-12-24)
+
+### New
+
+- The `fill` and `stroke` of a `<Path>` can be a `linear-gradient()` or a `radial-gradient()`, for example for the area below the line of a chart. [More about it](docs/reference.md#path)
+
 ## 0.2.0 (2026-12-24)
 
 ### New
