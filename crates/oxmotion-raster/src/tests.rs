@@ -1505,6 +1505,66 @@ fn several_threads_draw_the_same_pixels_as_one() {
     }
 }
 
+fn filled_path(d: &str, transform: Transform) -> DisplayItem {
+    DisplayItem::Fill {
+        shape: Shape::Path(oxmotion_core::Path {
+            outline: Arc::new(BezPath::from_svg(d).unwrap()),
+            rule: Default::default(),
+        }),
+        paint: Paint::Solid(RED),
+        transform,
+    }
+}
+
+#[test]
+fn a_path_with_both_ends_outside_can_still_fill_the_frame() {
+    let path = filled_path("M-20 0 Q60 20 -20 40Z", Transform::IDENTITY);
+    let frame = draw(vec![path]);
+    assert_eq!(frame.pixel(10, 20), [255, 0, 0, 255]);
+    assert_eq!(frame.pixel(30, 20), [0; 4]);
+}
+
+#[test]
+fn a_path_outside_the_frame_can_cast_a_shadow_into_it() {
+    let frame = draw(vec![
+        push(Layer::Filter(Filter::DropShadow {
+            x: 90.0,
+            y: 0.0,
+            std_dev: 0.0,
+            color: BLUE,
+        })),
+        filled_path("M0 0 H20 V20 H0Z", Transform::translate(-80.0, 10.0)),
+        DisplayItem::Pop,
+    ]);
+    assert_eq!(frame.pixel(20, 20), [0, 0, 255, 255]);
+}
+
+#[test]
+fn square_caps_and_miter_joins_can_reach_into_view() {
+    for (d, stroke) in [
+        (
+            "M-15 20 L-30 5",
+            Stroke::new(24.0)
+                .with_caps(Cap::Square)
+                .with_miter_limit(1.0),
+        ),
+        (
+            "M-35 10 L-12 20 L-35 30",
+            Stroke::new(14.0)
+                .with_join(Join::Miter)
+                .with_miter_limit(4.0),
+        ),
+    ] {
+        let frame = draw(vec![DisplayItem::Stroke {
+            outline: Arc::new(BezPath::from_svg(d).unwrap()),
+            stroke,
+            paint: Paint::Solid(RED),
+            transform: Transform::IDENTITY,
+        }]);
+        assert_eq!(frame.pixel(0, 20), [255, 0, 0, 255], "{d}");
+    }
+}
+
 /// Draws along an outline, with round ends and corners.
 fn stroke(outline: BezPath, width: f64) -> DisplayItem {
     DisplayItem::Stroke {

@@ -344,3 +344,12 @@ fn a_rasterizer_with_threads_can_draw_glass() {
     let one = CpuRasterizer::new(0).render(&list).unwrap();
     assert!(CpuRasterizer::new(3).render(&list).unwrap() == one);
 }
+
+#[test]
+fn glass_can_see_a_path_outside_the_frame() {
+    let behind = |item| draw(vec![item, glass(sharp(-20.0, 0.0, 60.0, 40.0), 8.0)]);
+    let expected = behind(solid(sharp(-20.0, 0.0, 16.0, 40.0), RED));
+    assert!(expected.pixel(0, 20)[0] > 0);
+    let path = filled_path("M0 0 H16 V40 H0Z", Transform::translate(-20.0, 0.0));
+    assert_eq!(behind(path), expected);
+}

@@ -126,6 +126,11 @@ impl<'list, C: Canvas> Painter<'_, 'list, C> {
                 paint,
                 transform,
             } => {
+                if let Shape::Path(path) = shape
+                    && self.outside(&path.outline, transform, 0.0)
+                {
+                    return Ok(());
+                }
                 self.with_paint(paint, transform, |painter| {
                     painter.with_outline(shape, transform, C::fill_path);
                 });
@@ -136,6 +141,12 @@ impl<'list, C: Canvas> Painter<'_, 'list, C> {
                 paint,
                 transform,
             } => {
+                // Square caps can reach beyond the radius on a diagonal. A miter
+                // can reach farther still, up to the miter limit times the radius.
+                let reach = 0.5 * stroke.width.abs() * stroke.miter_limit.abs().max(2.0);
+                if self.outside(outline, transform, reach) {
+                    return Ok(());
+                }
                 self.with_paint(paint, transform, |painter| {
                     painter.stroke(outline, stroke, transform);
                 });
@@ -157,6 +168,25 @@ impl<'list, C: Canvas> Painter<'_, 'list, C> {
             DisplayItem::Pop => self.pop(),
         }
         Ok(())
+    }
+
+    /// A curve stays inside the box of its control points. This matters most
+    /// when drawing the whole scene behind a small piece of frosted glass.
+    fn outside(&self, path: &BezPath, transform: &Transform, reach: f64) -> bool {
+        let visible = self.bitmap();
+        let transform = affine(transform);
+        // Avoid scanning long paths when we already know they touch the bitmap.
+        if let Some(kurbo::PathEl::MoveTo(start)) = path.elements().first()
+            && visible.contains(transform * *start)
+        {
+            return false;
+        }
+        let bounds = path.control_box().inflate(reach, reach);
+        let bounds = transform.transform_rect_bbox(bounds);
+        bounds.x1 < visible.x0
+            || bounds.x0 > visible.x1
+            || bounds.y1 < visible.y0
+            || bounds.y0 > visible.y1
     }
 
     /// Calls `draw` with this transform and paint, which may take several rounds.
