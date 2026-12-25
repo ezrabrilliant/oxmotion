@@ -90,7 +90,9 @@ export default <Composition id="Main" component={{Main}} width={{128}} height={{
         reader.next_frame(&mut pixels).unwrap();
         assert!(
             pixels
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .any(|p| p[3] > 128 && p[0].abs_diff(p[2]) > 40),
             "{symbol} was monochrome"
         );
