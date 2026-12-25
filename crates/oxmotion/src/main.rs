@@ -157,7 +157,7 @@ mod tests {
             (threads, "can't start the render threads: out of threads"),
             (
                 lost,
-                "frame 12: GeForce failed: it stopped working. Try again. Without --gpu, oxmotion draws on the processor",
+                "frame 12: GeForce failed: it stopped working. For a video, try --concurrency 1. Without --gpu, oxmotion draws on the processor",
             ),
             (
                 memory,

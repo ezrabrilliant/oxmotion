@@ -353,3 +353,26 @@ fn glass_can_see_a_path_outside_the_frame() {
     let path = filled_path("M0 0 H16 V40 H0Z", Transform::translate(-20.0, 0.0));
     assert_eq!(behind(path), expected);
 }
+
+#[test]
+fn glass_moving_past_a_solid_background_has_no_dark_border() {
+    let yellow = Color::rgba(255, 204, 0, 255);
+    for radius in [4.0, 16.0, 40.0] {
+        for transform in [
+            Transform::translate(11.0, 7.0),
+            Transform([1.2, 0.0, 0.0, 1.2, -4.0, -4.0]),
+        ] {
+            let frame = draw(vec![
+                solid(sharp(0.0, 0.0, 40.0, 40.0), yellow),
+                glass_in(sharp(0.0, 0.0, 40.0, 40.0), radius, 0, transform),
+            ]);
+            for (x, y) in [(39, 39), (39, 20), (20, 39), (0, 0)] {
+                let [r, g, b, a] = frame.pixel(x, y);
+                assert!(
+                    r >= 253 && g.abs_diff(204) <= 2 && b == 0 && a == 255,
+                    "{radius} at {x},{y}: {r} {g} {b} {a}"
+                );
+            }
+        }
+    }
+}

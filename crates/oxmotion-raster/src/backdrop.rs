@@ -16,7 +16,7 @@ use oxmotion_core::{
     Transform,
 };
 use vello_common::fearless_simd::{Level, dispatch, f32x16, prelude::*, u8x16, u32x16};
-use vello_common::kurbo::{Affine, Rect, Size};
+use vello_common::kurbo::{self, Affine, Rect, Size};
 use vello_common::util::narrow;
 
 use crate::convert::{affine, rect};
@@ -69,7 +69,7 @@ impl Backdrops {
                     let behind = Behind::new(&items[..end], around);
                     let view = View::new(shape, *std_dev, transform, frame);
                     if let Some(view) = view
-                        && let Some(image) = self.picture(&view, &behind)?
+                        && let Some(image) = self.picture(&view, &behind, frame)?
                     {
                         items.push(DisplayItem::Fill {
                             shape: Shape::Rounded(*shape),
@@ -94,7 +94,12 @@ impl Backdrops {
     }
 
     /// `None` if nothing is there.
-    fn picture(&mut self, view: &View, behind: &Behind) -> Result<Option<Image>, RasterError> {
+    fn picture(
+        &mut self,
+        view: &View,
+        behind: &Behind,
+        frame: Size,
+    ) -> Result<Option<Image>, RasterError> {
         let to_picture = core((affine(&view.transform) * view.place()).inverse());
         let list = DisplayList {
             width: view.columns,
@@ -109,6 +114,7 @@ impl Backdrops {
             return Ok(None);
         }
         if behind.is_whole_frame {
+            view.extend_edges(&mut pixels, frame);
             // Where a frame is transparent, its video is black. Without this, what is behind the
             // glass would be visible through the blurred picture, and still be sharp.
             for alpha in pixels.iter_mut().skip(3).step_by(4) {
@@ -237,6 +243,59 @@ impl View {
     fn place(&self) -> Affine {
         let (x, y) = self.step();
         Affine::translate(self.area.origin().to_vec2()) * Affine::scale_non_uniform(x, y)
+    }
+
+    /// A background that stops at the frame has no pixels beyond it. Extend
+    /// the nearest inside colour into that missing area before blurring, but
+    /// preserve anything actually drawn outside (including antialiased edges).
+    fn extend_edges(&self, pixels: &mut [u8], frame: Size) {
+        let to_frame = affine(&self.transform) * self.place();
+        let to_picture = to_frame.inverse();
+        let width = self.columns as usize;
+        let height = self.rows as usize;
+        let bounds = to_frame.transform_rect_bbox(Rect::new(0.0, 0.0, width as f64, height as f64));
+        if !to_picture.is_finite() || bounds.intersect(frame.to_rect()) == bounds {
+            return;
+        }
+        // Half the footprint of a sample, including rotation. The source
+        // sample must lie inside even after rounding to its pixel centre.
+        let [a, b, c, d, ..] = to_frame.as_coeffs();
+        let dx = (a.abs() + c.abs()) / 2.0;
+        let dy = (b.abs() + d.abs()) / 2.0;
+        let inside = |p: f64, length: f64, half: f64| {
+            let margin = (2.0 * half).min(length / 2.0);
+            p.clamp(margin, length - margin)
+        };
+        let pixels = pixels.as_chunks_mut::<4>().0;
+        for i in 0..pixels.len() {
+            let alpha = pixels[i][3];
+            if alpha == 255 {
+                continue;
+            }
+            let point =
+                to_frame * kurbo::Point::new((i % width) as f64 + 0.5, (i / width) as f64 + 0.5);
+            if point.x >= dx
+                && point.x <= frame.width - dx
+                && point.y >= dy
+                && point.y <= frame.height - dy
+            {
+                continue;
+            }
+            let source = to_picture
+                * kurbo::Point::new(
+                    inside(point.x, frame.width, dx),
+                    inside(point.y, frame.height, dy),
+                );
+            let x = (source.x as usize).min(width - 1);
+            let y = (source.y as usize).min(height - 1);
+            let background = pixels[y * width + x];
+            if background[3] == 255 {
+                for (channel, value) in pixels[i][..3].iter_mut().zip(background) {
+                    let extra = (u16::from(value) * u16::from(255 - alpha) + 127) / 255;
+                    *channel = channel.saturating_add(extra as u8);
+                }
+            }
+        }
     }
 
     /// The standard deviation in the picture's pixels, sideways and downwards.

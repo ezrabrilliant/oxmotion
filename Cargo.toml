@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*", "xtask"]
 
 [workspace.package]
-version = "0.4.7"
+version = "0.4.8"
 edition = "2024"
 rust-version = "1.99"
 license = "MIT OR Apache-2.0"
@@ -15,15 +15,15 @@ exclude = ["/tests"]
 
 [workspace.dependencies]
 # Their Rust APIs change with every version, so each one needs the others of its own version.
-oxmotion-core = { path = "crates/oxmotion-core", version = "=0.4.7" }
-oxmotion-encode = { path = "crates/oxmotion-encode", version = "=0.4.7" }
-oxmotion-ffmpeg = { path = "crates/oxmotion-ffmpeg", version = "=0.4.7" }
-oxmotion-js = { path = "crates/oxmotion-js", version = "=0.4.7" }
-oxmotion-media = { path = "crates/oxmotion-media", version = "=0.4.7" }
-oxmotion-preview = { path = "crates/oxmotion-preview", version = "=0.4.7" }
-oxmotion-raster = { path = "crates/oxmotion-raster", version = "=0.4.7" }
-oxmotion-render = { path = "crates/oxmotion-render", version = "=0.4.7" }
-oxmotion-scene = { path = "crates/oxmotion-scene", version = "=0.4.7" }
+oxmotion-core = { path = "crates/oxmotion-core", version = "=0.4.8" }
+oxmotion-encode = { path = "crates/oxmotion-encode", version = "=0.4.8" }
+oxmotion-ffmpeg = { path = "crates/oxmotion-ffmpeg", version = "=0.4.8" }
+oxmotion-js = { path = "crates/oxmotion-js", version = "=0.4.8" }
+oxmotion-media = { path = "crates/oxmotion-media", version = "=0.4.8" }
+oxmotion-preview = { path = "crates/oxmotion-preview", version = "=0.4.8" }
+oxmotion-raster = { path = "crates/oxmotion-raster", version = "=0.4.8" }
+oxmotion-render = { path = "crates/oxmotion-render", version = "=0.4.8" }
+oxmotion-scene = { path = "crates/oxmotion-scene", version = "=0.4.8" }
 # oxc and rquickjs change their APIs between minor versions, so they are pinned exactly.
 oxc = { version = "=0.162.0", features = ["transformer", "semantic", "codegen", "isolated_declarations"] }
 oxc_sourcemap = "11"
@@ -48,6 +48,8 @@ kurbo = "0.13.2"
 svgtypes = "0.16.2"
 taffy = { version = "=0.17.0", default-features = false, features = ["std", "flexbox"] }
 parley = "=0.14.0"
+unicode-segmentation = "1.14"
+unicode-properties = { version = "0.1.5", default-features = false, features = ["emoji"] }
 # parley's font library, named only to turn on fontconfig-dlopen. On Linux, fontconfig is
 # then loaded at run time: without it, building needs the fontconfig development package.
 # A machine without the library has no system fonts.

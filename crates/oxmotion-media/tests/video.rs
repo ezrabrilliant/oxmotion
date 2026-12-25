@@ -13,6 +13,18 @@ use oxmotion_media::{VideoError, Videos};
 /// Nobody cancels anything.
 static GO_ON: AtomicBool = AtomicBool::new(false);
 
+/// Fixture encoders differ between Homebrew and the builds used on Linux.
+fn has_encoder(name: &str) -> bool {
+    let output = Command::new("ffmpeg")
+        .args(["-v", "error", "-encoders"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .any(|line| line.split_whitespace().nth(1) == Some(name))
+}
+
 /// Makes a file with FFmpeg.
 fn make(folder: &Path, name: &str, arguments: &[&str]) {
     let status = Command::new("ffmpeg")
@@ -78,6 +90,19 @@ fn shown(videos: &Videos, folder: &Path, name: &str, elapsed: f64) -> u32 {
 fn each_time_has_its_picture_in_every_format() {
     let dir = tempfile::tempdir().unwrap();
     let folder = dir.path();
+    let av1: &[&str] = if has_encoder("libaom-av1") {
+        &["-c:v", "libaom-av1", "-cpu-used", "8"]
+    } else {
+        // SVT needs at least 64 rows. Duplicate each row of the numbered image.
+        &[
+            "-vf",
+            "scale=160:64:flags=neighbor",
+            "-c:v",
+            "libsvtav1",
+            "-preset",
+            "10",
+        ]
+    };
     let formats: [(&str, u32, &[&str]); 11] = [
         ("a.mp4", 30, &[]),
         (
@@ -85,8 +110,7 @@ fn each_time_has_its_picture_in_every_format() {
             30,
             &["-c:v", "libx265", "-x265-params", "log-level=error"],
         ),
-        // Not every FFmpeg has the faster libsvtav1.
-        ("av1.mp4", 24, &["-c:v", "libaom-av1", "-cpu-used", "8"]),
+        ("av1.mp4", 24, av1),
         ("a.mkv", 24, &["-g", "10"]),
         ("a.webm", 60, &["-c:v", "libvpx-vp9", "-g", "50"]),
         ("vp8.webm", 30, &["-c:v", "libvpx"]),
@@ -355,7 +379,24 @@ fn a_video_can_be_transparent() {
     ];
     let videos = Videos::default();
     for (name, arguments) in formats {
-        make(folder, name, &[&input[..], arguments].concat());
+        if name == "a.webp" && !has_encoder("libwebp_anim") {
+            // The five input frames are identical. A single lossless WebP
+            // tests the same alpha samples with a decoder-only FFmpeg.
+            image::RgbaImage::from_fn(64, 64, |x, y| {
+                let alpha = if x < 32 {
+                    0
+                } else if y < 32 {
+                    128
+                } else {
+                    255
+                };
+                image::Rgba([255, 0, 0, alpha])
+            })
+            .save(folder.join(name))
+            .unwrap();
+        } else {
+            make(folder, name, &[&input[..], arguments].concat());
+        }
         let picture = videos.picture(folder, name, &after(0.1), &GO_ON).unwrap();
         assert!(!picture.image.is_opaque(), "{name}");
         let near = |[r, g, b, a]: [u8; 4], expected: [u8; 4]| {

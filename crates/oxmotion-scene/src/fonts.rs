@@ -120,6 +120,18 @@ impl FontLibrary {
         Ok(())
     }
 
+    pub(crate) fn uses_builtin_inter(&self) -> bool {
+        self.builtin.is_some()
+    }
+
+    /// Prefer a platform colour font only for emoji presentation in the
+    /// built-in Inter. Never replace a project's custom Inter face.
+    pub(crate) fn emoji_family(&mut self) -> Option<&'static str> {
+        ["Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji"]
+            .into_iter()
+            .find(|name| self.context.collection.family_id(name).is_some())
+    }
+
     /// Checks a `fontFamily` list. Every family in it must exist, even the ones after
     /// the first: falling back silently would make the video look different on a
     /// machine with other fonts.
@@ -217,6 +229,7 @@ impl FontLibrary {
             .context
             .collection
             .family_names()
+            .filter(|name| !name.starts_with('.'))
             .map(str::to_string)
             .filter(|name| !names.iter().any(|n| same_family(n, name)))
             .collect();
