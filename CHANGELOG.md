@@ -8,7 +8,7 @@ What is new in each version, for people who make videos with oxmotion. [CONTRIBU
 
 ### Faster
 
-- Frosted glass takes less time to blur. The renderer combines several neighboring samples in one pass and converts four pixels at a time using the CPU instructions available on the machine. The blur keeps the same rounding at the edges and in the center.
+- Frosted glass can take less time to blur on x86-64 processors with AVX2. Other processors, including Apple silicon, keep the previous calculation. Both paths use the same rounding.
 
 ## 0.4.6 (2026-12-24)
 
