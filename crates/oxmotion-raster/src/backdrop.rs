@@ -285,8 +285,8 @@ fn widen(source: &[u8], margin: usize, wide: &mut [f32]) {
 
 /// Blurs premultiplied pixels, sideways and downwards. The picture continues as in a mirror.
 fn blur(pixels: &mut [u8], columns: usize, sigma: (f64, f64)) {
-    // The six-pair loop helped AVX2 but slowed down Apple M5. Keep the
-    // original one-pair passes on CPUs where batching hasn't proved faster.
+    // The AVX2 path packs four pixels at a time. On Apple silicon, keep
+    // the original rounding loop so the compiler can vectorize it for NEON.
     #[cfg(target_arch = "x86_64")]
     if let Some(simd) = Level::new().as_avx2() {
         return simd.vectorize(|| blur_rows(simd, pixels, columns, sigma, true));
@@ -300,7 +300,7 @@ fn blur_rows<S: Simd>(
     pixels: &mut [u8],
     columns: usize,
     (sideways, downwards): (f64, f64),
-    batched: bool,
+    pack: bool,
 ) {
     let row_bytes = columns * 4;
     let rows = pixels.len() / row_bytes;
@@ -319,24 +319,26 @@ fn blur_rows<S: Simd>(
             let source = &pixels[next * row_bytes..][..row_bytes];
             widen(source, margin, &mut wide);
             let line = &mut lines[(next % kept) * row_bytes..][..row_bytes];
-            blur_row(&wide, &across, line, batched);
+            blur_row(&wide, &across, line);
             next += 1;
         }
         let line = |offset: isize| {
             let row = mirrored(row as isize + offset, rows);
             &lines[(row % kept) * row_bytes..][..row_bytes]
         };
-        weighted(&mut sum, &down, line, batched);
-        let target = &mut pixels[row * row_bytes..][..row_bytes];
-        if !batched {
-            for (byte, value) in target.iter_mut().zip(&sum) {
+        weigh(&mut sum, down[0], line(0));
+        for (offset, weight) in (1..).zip(&down[1..]) {
+            add(&mut sum, *weight, line(-offset), line(offset));
+        }
+        if !pack {
+            for (byte, value) in pixels[row * row_bytes..].iter_mut().zip(&sum) {
                 *byte = (value + 0.5) as u8;
             }
             continue;
         }
         // Four RGBA pixels at a time. The normalized weights keep each value
         // in 0..=255, so truncating after adding 0.5 fits in a byte.
-        let (dst, rest) = target.as_chunks_mut::<16>();
+        let (dst, rest) = pixels[row * row_bytes..][..row_bytes].as_chunks_mut::<16>();
         let (values, tail) = sum.as_chunks::<16>();
         for (block, bytes) in values.iter().zip(dst) {
             let ints: u32x16<S> = (f32x16::from_slice(simd, block) + 0.5).to_int();
@@ -351,54 +353,17 @@ fn blur_rows<S: Simd>(
 
 /// `row` has as many pixels before and after those of `out` as the weights reach.
 #[inline(always)]
-fn blur_row(row: &[f32], weights: &[f32], out: &mut [f32], batched: bool) {
+fn blur_row(row: &[f32], weights: &[f32], out: &mut [f32]) {
     let start = (weights.len() - 1) * 4;
-    weighted(
-        out,
-        weights,
-        |offset| &row[start.checked_add_signed(offset * 4).unwrap()..],
-        batched,
-    );
-}
-
-/// A line is a shifted row in the horizontal pass and a mirrored row in the
-/// vertical pass. The usual radius is 12. Accumulate six pairs in one pass
-/// over the output, keeping the original addition order for exact rounding.
-#[inline(always)]
-fn weighted<'a>(
-    out: &mut [f32],
-    weights: &[f32],
-    line: impl Fn(isize) -> &'a [f32],
-    batched: bool,
-) {
-    weigh(out, weights[0], line(0));
-    const PAIRS: usize = 6;
-    let mut offset = 1;
-    let (groups, rest) = if batched {
-        weights[1..].as_chunks::<PAIRS>()
-    } else {
-        (&[][..], &weights[1..])
-    };
-    for weights in groups {
-        let pairs: [_; PAIRS] = std::array::from_fn(|k| {
-            let d = offset + k as isize;
-            let left = &line(-d)[..out.len()];
-            let right = &line(d)[..out.len()];
-            (left, right)
-        });
-        for (i, result) in out.iter_mut().enumerate() {
-            let mut value = *result;
-            for k in 0..PAIRS {
-                let (left, right) = pairs[k];
-                value += (left[i] + right[i]) * weights[k];
-            }
-            *result = value;
-        }
-        offset += PAIRS as isize;
-    }
-    for weight in rest {
-        add(out, *weight, line(-offset), line(offset));
-        offset += 1;
+    weigh(out, weights[0], &row[start..]);
+    for (offset, weight) in (1..).zip(&weights[1..]) {
+        let distance = offset * 4;
+        add(
+            out,
+            *weight,
+            &row[start - distance..],
+            &row[start + distance..],
+        );
     }
 }
 
@@ -453,7 +418,7 @@ mod tests {
     }
 
     #[test]
-    fn blur_matches_scalar_rounding_at_edges_and_between_batches() {
+    fn blur_matches_scalar_rounding_at_edges_and_in_partial_blocks() {
         for columns in [1, 2, 3, 4, 5, 7, 16, 17, 34] {
             for rows in [1, 3, 31] {
                 let input: Vec<u8> = (0..columns * rows * 4)
@@ -461,9 +426,9 @@ mod tests {
                     .collect();
                 for sigma in [(0.1, 1.5), (2.0, 2.1), (3.5, 4.0), (4.01, 7.0)] {
                     let expected = reference(&input, columns, sigma);
-                    for (level, batched) in [(Level::baseline(), false), (Level::new(), true)] {
+                    for (level, pack) in [(Level::baseline(), false), (Level::new(), true)] {
                         let mut actual = input.clone();
-                        dispatch!(level, simd => blur_rows(simd, &mut actual, columns, sigma, batched));
+                        dispatch!(level, simd => blur_rows(simd, &mut actual, columns, sigma, pack));
                         assert_eq!(actual, expected, "{columns}x{rows}, {sigma:?}");
                     }
                 }
