@@ -67,6 +67,12 @@ impl Filters {
     }
 }
 
+impl Permit<'_> {
+    pub fn has_filters(&self) -> bool {
+        self.cost != 0
+    }
+}
+
 impl Drop for Permit<'_> {
     fn drop(&mut self) {
         if self.cost != 0 {
@@ -106,7 +112,8 @@ mod tests {
     fn only_oversized_frames_leave_the_gpu() {
         let filters = Filters::default();
         let full = filters.acquire(&shadows(CAPACITY / 3)).unwrap();
-        assert!(filters.acquire(&shadows(0)).is_some());
+        assert!(full.has_filters());
+        assert!(!filters.acquire(&shadows(0)).unwrap().has_filters());
         assert!(filters.acquire(&shadows(600)).is_none());
         drop(full);
         let _a = filters.acquire(&shadows(100)).unwrap();

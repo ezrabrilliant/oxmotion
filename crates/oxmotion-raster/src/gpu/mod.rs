@@ -55,7 +55,7 @@ impl Rasterizer for GpuRasterizer {
         self.gpu.check()?;
         let list = &*self.backdrops.resolve(list)?;
         // Release on success, error or unwind, after readback has finished.
-        let Some(_permit) = self.gpu.filters.acquire(list) else {
+        let Some(permit) = self.gpu.filters.acquire(list) else {
             let cpu = self
                 .cpu
                 .get_or_insert_with(|| Box::new(crate::CpuRasterizer::new(0)));
@@ -72,7 +72,7 @@ impl Rasterizer for GpuRasterizer {
         let drawn = catch_unwind(AssertUnwindSafe(|| {
             let mut target = match old {
                 Some(mut target) if target.size() == (width, height) => {
-                    target.prepare_for_reuse(list);
+                    target.prepare_for_reuse(permit.has_filters());
                     target
                 }
                 _ => Target::new(&self.gpu, width, height),
