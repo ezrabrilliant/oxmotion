@@ -65,6 +65,10 @@ pub(crate) fn paint(
                 hint: false,
                 source: node.source.clone(),
             };
+            if paragraph.monochrome_emoji {
+                warnings.push(warning("emoji presentation",
+                    "no colour emoji font was found for Inter. The symbols may appear in the text colour".into()));
+            }
             let missing = &paragraph.missing;
             if !missing.is_empty() {
                 // Only one fallback font per script is tried, so an installed font may

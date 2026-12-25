@@ -1,5 +1,6 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::str::FromStr;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 
 use vello_common::pixmap::Pixmap;
@@ -82,6 +83,8 @@ pub struct Gpu {
     pub(super) device: wgpu::Device,
     pub(super) queue: wgpu::Queue,
     name: Arc<str>,
+    pub(super) filters: Arc<super::filters::Filters>,
+    pub(super) cpu_frames: Arc<AtomicUsize>,
     /// What went wrong first outside of a call. Nothing works after that.
     failure: Arc<OnceLock<Failure>>,
     /// Held while a renderer is created with DirectX 12, `None` with other interfaces.
@@ -102,7 +105,7 @@ type SharedTexture = (Weak<Pixmap>, wgpu::TextureView);
 enum Failure {
     Memory,
     /// The GPU is gone, for example because its driver restarted.
-    Lost,
+    Lost(String),
     /// It took too long for a frame.
     Slow,
     /// An error of wgpu. If the GPU is gone, it can be about anything that was in use.
@@ -171,8 +174,13 @@ impl Gpu {
             let _ = first.set(error.into());
         }));
         let first = failure.clone();
-        device.set_device_lost_callback(move |_, _| {
-            let _ = first.set(Failure::Lost);
+        device.set_device_lost_callback(move |kind, message| {
+            let detail = if kind == wgpu::DeviceLostReason::Destroyed {
+                String::new()
+            } else {
+                reason(&message)
+            };
+            let _ = first.set(Failure::Lost(detail));
         });
         let creating = (info.backend == wgpu::Backend::Dx12).then(Arc::default);
         Ok(Gpu {
@@ -182,6 +190,8 @@ impl Gpu {
             name: name.into(),
             failure,
             textures: Arc::default(),
+            filters: Arc::default(),
+            cpu_frames: Arc::default(),
         })
     }
 
@@ -195,6 +205,11 @@ impl Gpu {
     /// `NVIDIA GeForce RTX 4070 SUPER (Vulkan)`.
     pub fn name(&self) -> &str {
         &self.name
+    }
+
+    /// Frames that exceeded the filter budget and were drawn on the CPU, across all workers.
+    pub fn cpu_frames(&self) -> usize {
+        self.cpu_frames.load(Ordering::Relaxed)
     }
 
     /// The widest and highest texture that can be used.
@@ -242,7 +257,8 @@ impl Gpu {
                 PATIENCE.as_secs()
             ),
             Some(Failure::Other(reason)) if !self.is_lost() => reason.clone(),
-            Some(Failure::Lost | Failure::Other(_)) => "it stopped working".to_string(),
+            Some(Failure::Lost(detail)) if !detail.is_empty() => detail.clone(),
+            Some(Failure::Lost(_) | Failure::Other(_)) => "it stopped working".to_string(),
         };
         Err(self.failed(reason))
     }
@@ -250,7 +266,7 @@ impl Gpu {
     /// Makes sure that `check` knows if the GPU is gone. Call it when drawing went wrong.
     pub(super) fn find_failure(&self) {
         if self.is_lost() {
-            let _ = self.failure.set(Failure::Lost);
+            let _ = self.failure.set(Failure::Lost(String::new()));
         }
     }
 

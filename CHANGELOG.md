@@ -4,6 +4,16 @@ What is new in each version, for people who make videos with oxmotion. [CONTRIBU
 
 `oxmotion --version` shows yours. The command that [installs oxmotion](README.md#try-it) also updates it, and `claude plugin update oxmotion@oxmotion` updates the plugin.
 
+## 0.4.8 (2026-12-25)
+
+### Fixed
+
+- Frames with many blurs and shadows could overwhelm the GPU and stop an export. Workers now share a limit on filters in flight. If even one frame exceeds it, oxmotion draws that frame on the CPU and reports the count.
+- Frosted glass that slides or zooms past the edge of a solid background no longer picks up a dark rim.
+- With the built-in Inter, symbols such as ❤️ can use the system colour emoji font. oxmotion warns when it uses that font or cannot find one. Missing-font suggestions omit hidden system families.
+- When FFmpeg rejects the NVENC rate control option, the error explains how to check whether the build includes `h264_nvenc`.
+- The FFmpeg tests work with Homebrew builds that have SVT-AV1 in place of libaom and can decode WebP without encoding it.
+
 ## 0.4.7 (2026-12-24)
 
 ### Faster

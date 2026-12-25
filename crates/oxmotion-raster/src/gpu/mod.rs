@@ -1,6 +1,7 @@
 //! Draws with vello_gpu.
 
 mod device;
+mod filters;
 mod glyphs;
 mod target;
 
@@ -25,6 +26,7 @@ pub struct GpuRasterizer {
     /// Reused while the frame size stays the same.
     target: Option<Target>,
     backdrops: Backdrops,
+    cpu: Option<Box<crate::CpuRasterizer>>,
 }
 
 impl GpuRasterizer {
@@ -33,6 +35,7 @@ impl GpuRasterizer {
             gpu,
             target: None,
             backdrops: Backdrops::default(),
+            cpu: None,
         }
     }
 }
@@ -51,13 +54,25 @@ impl Rasterizer for GpuRasterizer {
         }
         self.gpu.check()?;
         let list = &*self.backdrops.resolve(list)?;
+        // Release on success, error or unwind, after readback has finished.
+        let Some(permit) = self.gpu.filters.acquire(list) else {
+            let cpu = self
+                .cpu
+                .get_or_insert_with(|| Box::new(crate::CpuRasterizer::new(0)));
+            let frame = cpu.render(list)?;
+            self.gpu
+                .cpu_frames
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            return Ok(frame);
+        };
+        self.gpu.check()?;
         let old = self.target.take();
         // vello_gpu panics if the GPU goes away while it draws, for example because its
         // driver restarts.
         let drawn = catch_unwind(AssertUnwindSafe(|| {
             let mut target = match old {
                 Some(mut target) if target.size() == (width, height) => {
-                    target.prepare_for_reuse(list);
+                    target.prepare_for_reuse(permit.has_filters());
                     target
                 }
                 _ => Target::new(&self.gpu, width, height),
@@ -141,6 +156,39 @@ mod tests {
         rasterizer.render(&large).unwrap();
         let actual = rasterizer.render(&small).unwrap();
         assert!(actual == expected, "the earlier frame changed the shadow");
+    }
+
+    #[test]
+    #[ignore = "needs OXMOTION_GPU"]
+    fn an_oversized_filter_frame_uses_the_cpu_then_returns_to_the_gpu() {
+        use oxmotion_core::{Filter, Layer};
+
+        let Some(gpu) = gpu() else { return };
+        let before = gpu.cpu_frames();
+        let mut rasterizer = GpuRasterizer::new(gpu.clone());
+        let simple = columns(16, |_| Color::BLACK);
+        let mut heavy = simple.clone();
+        for _ in 0..300 {
+            heavy.items.extend([
+                DisplayItem::Push {
+                    layer: Layer::Filter(Filter::DropShadow {
+                        x: 1.0,
+                        y: 1.0,
+                        std_dev: 2.0,
+                        color: Color::BLACK,
+                    }),
+                    transform: Transform::IDENTITY,
+                },
+                simple.items[0].clone(),
+                DisplayItem::Pop,
+            ]);
+        }
+        let expected = CpuRasterizer::new(0).render(&heavy).unwrap();
+        assert!(rasterizer.render(&heavy).unwrap() == expected);
+        assert!(gpu.cpu_frames() > before);
+        assert!(rasterizer.target.is_none());
+        rasterizer.render(&simple).unwrap();
+        assert!(rasterizer.target.is_some());
     }
 
     #[test]

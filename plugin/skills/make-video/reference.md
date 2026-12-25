@@ -2,7 +2,7 @@
 
 Everything that a project can import from `"oxmotion"`, all styles, and the commands. Editors show the same descriptions while you type.
 
-This is the reference of version 0.4.7. `oxmotion --version` shows yours, and the [changelog](https://github.com/ezrabrilliant/oxmotion/blob/main/CHANGELOG.md) what is new.
+This is the reference of version 0.4.8. `oxmotion --version` shows yours, and the [changelog](https://github.com/ezrabrilliant/oxmotion/blob/main/CHANGELOG.md) what is new.
 
 - [A project](#a-project)
 - [Timing](#timing)
@@ -281,7 +281,9 @@ const shake = noise2D("shake", frame / 30, 0) * 10;
 
 ## Text
 
-`<Text>` uses the built-in font Inter unless its style names another one, so it looks the same on every machine. Installed fonts work by their name too (on Linux, they're found through fontconfig). oxmotion warns when a character comes from a font that you didn't name.
+`<Text>` uses the built-in font Inter unless its style names another one. Installed fonts work by their name too (on Linux, they're found through fontconfig). oxmotion warns when a character comes from a font that you didn't name.
+
+For symbols with two presentations, use `❤` for text and `❤️` (with U+FE0F) for emoji. With the built-in Inter, oxmotion looks for Apple Color Emoji, Segoe UI Emoji or Noto Color Emoji. It warns if it uses a system font or cannot find a colour emoji font. A custom font named Inter keeps its own behaviour.
 
 ### `loadFont(options)`
 
@@ -368,7 +370,7 @@ Some things differ from a web page:
 | Corners | `borderRadius`, `borderTopLeftRadius`, `borderTopRightRadius`, `borderBottomRightRadius`, `borderBottomLeftRadius` |
 | Effects | `opacity`, `boxShadow`, `filter` (`blur()`, `drop-shadow()`), `backdropFilter` (`blur()`; see [frosted glass](#frosted-glass)), `mixBlendMode` |
 | Movement | `transform` (`translate()`, `scale()`, `rotate()`, `skew()`, `matrix()` and their X and Y forms), `transformOrigin` |
-| Cutting off | `overflow` (`visible`, `hidden`), `clipPath` (`inset()`, `circle()`, `ellipse()`, `polygon()`, `path()`) |
+| Cutting off | `overflow` (`visible`, `hidden`), `clipPath` (`inset()`, including `inset(10px round 32px)`, `circle()`, `ellipse()`, `polygon()`, `path()`) |
 
 | | For some elements |
 |---|---|
@@ -399,7 +401,8 @@ Some things differ from a web page:
 - What is behind is everything that is drawn before the element. Its own `background` is above the blur, so it has to be transparent, at least a little.
 - `blur()` is the only function so far. A value such as `blur(20px) saturate(180%)` gives a warning, and then nothing is blurred.
 - In a browser, glass in a parent that fades, has a `filter` or is glass itself doesn't blur what is behind the parent. Here it does, so a card can fade in and look the same all the time. Only a parent with a `mixBlendMode` still limits it.
-- It takes little time, unless a small blur covers the whole frame: with `blur(4px)`, an export took nearly twice as long, and with `blur(12px)` a fifth longer.
+- A card that crosses the frame edge can still blur objects outside the frame. Where the background ends at the frame, its opaque edge colour continues under the blur.
+- The cost depends on the processor, area and blur radius. A small blur over the whole frame can be expensive. In one test, `blur(4px)` nearly doubled export time and `blur(12px)` added a fifth.
 
 ## Types
 
@@ -463,7 +466,9 @@ Your code may take up to 10 seconds for a frame, and use up to 512 MB of memory 
 
 ### The GPU
 
-The preview draws on the GPU if there is one. `render` and `still` do so with `--gpu`. That can pay off for heavy frames with many blurs and shadows. Simple videos are as fast or faster without it, because there FFmpeg or your own code takes most of the time.
+The preview draws on the GPU if there is one. `render` and `still` do so with `--gpu`. Try a short export with and without `--gpu`. The faster choice depends on the scene, the GPU and how much time goes to FFmpeg or your own code.
+
+When many blurs or shadows would run at once, some workers wait for others to finish drawing. If a single frame exceeds the filter limit, oxmotion draws it on the processor and reports how many frames needed this. The next frame can still use the GPU. If the driver stops working, try `--concurrency 1` or omit `--gpu`.
 
 It needs a graphics card or a built-in GPU, with a driver for DirectX 12 or Vulkan on Windows, for Vulkan on Linux, or for Metal on macOS. Virtual machines, containers and servers often have none.
 

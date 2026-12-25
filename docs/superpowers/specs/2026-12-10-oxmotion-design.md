@@ -327,6 +327,8 @@ Remotion's source code, which isn't OSI-licensed.
     also mean Inter on a machine that has no font of its own for them.
   - A project's own font registered as "Inter" replaces the built-in one, as `@font-face`
     does in CSS.
+  - With the built-in Inter, emoji graphemes with U+FE0F prefer a system colour emoji
+    family. Warn when borrowing a font or when no colour emoji family is available.
   - A character that the named fonts don't have, such as an emoji, can still come from an
     installed font. That is a warning that names both fonts.
   - Fonts with an optical size axis get the size of the text, as in browsers.
@@ -371,7 +373,9 @@ Remotion's source code, which isn't OSI-licensed.
     the picture is made, and then applies to the finished glass. A parent with `mixBlendMode`
     does limit it, because the frame would blend with itself otherwise.
   - Where the frame is transparent, it counts as black behind the glass, as in the video.
-    Otherwise the sharp original would shine through.
+    Otherwise the sharp original would shine through. Beyond the frame, fill missing
+    coverage from the nearest opaque edge sample before blurring. Keep real content
+    drawn outside the frame.
 - Post-v0.1, implemented by oxmotion itself in this crate: mask layers and colour filters
   (`brightness`, `grayscale`, `hue-rotate`, …).
 - Output is premultiplied RGBA8. Before encoding to H.264, frames are composited over opaque
@@ -721,6 +725,7 @@ Unix, SIGTERM.
 | FFmpeg missing or too old | Checked before frame 0, with an install hint for the user's OS |
 | FFmpeg crashes | Its exit code and the last 20 lines of its stderr |
 | `--gpu` with no usable GPU | Error (exit code 2), not a silent fallback, because a hidden slowdown is worse than an error. A driver that draws on the processor doesn't count as a GPU. The preview falls back to the CPU and shows a banner |
+| Many simultaneous GPU filters | Workers share a budget of 768 units per device. A blur or soft box shadow costs one, a drop shadow three. A frame above that budget uses the CPU and the CLI reports how many did so |
 | The GPU fails during a render | Its name and what went wrong first (exit code 2) |
 | A frame too large for the GPU | The size, the GPU's name and its limit (exit code 2) |
 | A character from a font that wasn't named | A warning with the character, the named fonts and the font that draws it |
@@ -733,8 +738,6 @@ The known exceptions to "Nothing fails or degrades silently":
 - Warnings about characters are lost when the same frame fails before it is painted.
 - A frame's JS warnings are lost if its JS threw.
 - The limits of the rasterizers (section 6) are silent.
-- An emoji that is also a plain character, such as ❤️, is drawn by Inter in the text's
-  colour, without a warning.
 - Thai, Lao, Khmer and Burmese text, which has no spaces between words, doesn't wrap inside
   such a run and overflows its box, without a warning. parley's dictionaries for these
   scripts (its `complex-scripts` feature) are off. Chinese and Japanese text wraps.
@@ -827,7 +830,7 @@ types     cargo xtask types: tsc over a new project, all videos in the repo, a l
           and the source of the "oxmotion" module
 test      ubuntu · windows · macos (ARM): unit, stage snapshots, CPU pixel snapshots
 gpu-soft  ubuntu (lavapipe) · windows (WARP): GPU pixel snapshots, barcode test with --gpu
-e2e       ubuntu · windows, with FFmpeg: barcode, ffprobe, audio onset, error messages
+e2e       ubuntu · windows · macOS, with FFmpeg: barcode, ffprobe, audio onset, error messages
 package   cargo package: each crate builds from what crates.io would get
 ```
 

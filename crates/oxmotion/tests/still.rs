@@ -66,6 +66,39 @@ warning: src/index.tsx:7:7: <Box> style.zIndex isn't supported, so it has no eff
     assert_eq!(pixel(&image, 8, 2), [255, 0, 0, 255]);
 }
 
+/// Exercise the actual installed font and rasterizer, including Apple's bitmap emoji.
+#[test]
+fn explicit_emoji_presentation_gets_colour_or_a_warning_about_the_missing_font() {
+    for symbol in ["\u{2764}\u{fe0f}", "\u{2600}\u{fe0f}", "\u{26a0}\u{fe0f}"] {
+        let dir = write_project(&format!(
+            r#"import {{ Composition, Text }} from "oxmotion";
+const Main = () => <Text style={{{{ fontSize: 64 }}}}>{symbol}</Text>;
+export default <Composition id="Main" component={{Main}} width={{128}} height={{128}} fps={{30}} durationInFrames={{1}} />;
+"#
+        ));
+        let output = oxmotion(dir.path(), &["still", "Main"]);
+        assert_eq!(output.code, 0, "{}", output.stderr);
+        if !cfg!(target_os = "macos") && output.stderr.contains("no colour emoji font") {
+            continue;
+        }
+        assert!(output.stderr.contains("for emoji"), "{}", output.stderr);
+        let file = std::fs::File::open(dir.path().join("out/Main.png")).unwrap();
+        let mut reader = png::Decoder::new(std::io::BufReader::new(file))
+            .read_info()
+            .unwrap();
+        let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+        reader.next_frame(&mut pixels).unwrap();
+        assert!(
+            pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|p| p[3] > 128 && p[0].abs_diff(p[2]) > 40),
+            "{symbol} was monochrome"
+        );
+    }
+}
+
 #[test]
 fn props_come_from_json_or_a_file() {
     let dir = project();

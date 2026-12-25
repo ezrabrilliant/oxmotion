@@ -8,7 +8,7 @@ pub const WITHOUT: &str = "Without --gpu, oxmotion draws on the processor";
 /// What to do about an error of the GPU, if this is one.
 pub fn advice(error: &RasterError) -> Option<String> {
     let first = match error {
-        RasterError::Gpu { .. } => "Try again. ",
+        RasterError::Gpu { .. } => "For a video, try --concurrency 1. ",
         RasterError::GpuMemory { .. } => {
             "Fewer frames at once need less: `oxmotion render` has --concurrency for that. "
         }
@@ -32,4 +32,12 @@ pub fn open(wanted: bool) -> Result<Option<Gpu>, CliError> {
     })?;
     print_error(format_args!("GPU: {}\n", gpu.name()));
     Ok(Some(gpu))
+}
+
+pub fn report_fallback(gpu: Option<&Gpu>) {
+    if let Some(count) = gpu.map(Gpu::cpu_frames).filter(|n| *n > 0) {
+        print_error(format_args!(
+            "GPU filter limit exceeded. Frames drawn on the processor: {count}\n"
+        ));
+    }
 }

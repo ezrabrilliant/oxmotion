@@ -127,10 +127,21 @@ impl VideoEncoder {
         match reason {
             Some(reason) if self.part.is_empty() => EncodeError::Hardware {
                 encoder: self.encoder,
-                reason: reason.trim_end_matches('.').to_string(),
+                reason: hardware_reason(self.encoder, &reason).to_string(),
             },
             _ => error,
         }
+    }
+}
+
+/// An FFmpeg built without NVENC can reject its private options before it
+/// gets to the encoder name. Keep other driver and device errors intact.
+fn hardware_reason(encoder: Encoder, reason: &str) -> &str {
+    match (encoder, reason.trim_end_matches('.')) {
+        (Encoder::Nvenc, "Unrecognized option 'rc'") => {
+            "this FFmpeg lacks the NVENC rate control option (-rc). Check for h264_nvenc in `ffmpeg -encoders`"
+        }
+        (_, other) => other,
     }
 }
 
@@ -218,6 +229,20 @@ mod tests {
     use std::ffi::OsStr;
 
     use super::*;
+
+    #[test]
+    fn a_missing_nvenc_option_points_to_the_encoder() {
+        let reason = "Unrecognized option 'rc'.";
+        assert!(hardware_reason(Encoder::Nvenc, reason).contains("h264_nvenc"));
+        assert_eq!(
+            hardware_reason(Encoder::QuickSync, reason),
+            "Unrecognized option 'rc'"
+        );
+        assert_eq!(
+            hardware_reason(Encoder::Nvenc, "Device busy."),
+            "Device busy"
+        );
+    }
 
     #[test]
     fn broadcast_frame_rates_are_exact() {

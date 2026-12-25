@@ -44,13 +44,19 @@ pub fn run(args: &StillArgs) -> Result<(), CliError> {
         )));
     }
     let root = find_project(ENTRY)?;
-    let input_props = args.props.as_deref().map(read_props).transpose();
+    let input_props = args
+        .props
+        .as_deref()
+        .map(read_props)
+        .transpose()
+        .map_err(CliError::Usage)?;
+    let gpu = gpu::open(args.gpu)?;
     let options = RenderOptions {
         js: LoadOptions {
-            input_props: input_props.map_err(CliError::Usage)?,
+            input_props,
             ..LoadOptions::default()
         },
-        gpu: gpu::open(args.gpu)?,
+        gpu: gpu.clone(),
         raster_threads: extra_threads(),
         ..RenderOptions::default()
     };
@@ -71,6 +77,7 @@ pub fn run(args: &StillArgs) -> Result<(), CliError> {
     });
     // Messages and warnings come out even when the render fails, since they explain it.
     print_logs(&console);
+    gpu::report_fallback(gpu.as_ref());
     print_error(&warnings);
     let pixels = rendered?;
 

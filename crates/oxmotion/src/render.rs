@@ -139,7 +139,7 @@ pub fn run(args: RenderArgs) -> Result<(), CliError> {
             stop: Arc::clone(&cancelled),
             ..LoadOptions::default()
         },
-        gpu,
+        gpu: gpu.clone(),
         ..RenderOptions::default()
     };
 
@@ -169,6 +169,7 @@ pub fn run(args: RenderArgs) -> Result<(), CliError> {
         Err(_) => line.clear(),
     }
     // The warnings come out even when the render fails, since they explain it.
+    gpu::report_fallback(gpu.as_ref());
     print_error(&warnings);
     let frames = rendered?;
 

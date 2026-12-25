@@ -11,7 +11,10 @@ use parley::{
 };
 use taffy::{AvailableSpace, Size};
 
-use crate::fonts::font_style;
+use unicode_properties::UnicodeEmoji;
+use unicode_segmentation::UnicodeSegmentation;
+
+use crate::fonts::{DEFAULT_FAMILY, font_style};
 use crate::style::{LineHeight, Style, TextAlign, TextStyle, WhiteSpace};
 use crate::{FontLibrary, SceneError};
 
@@ -53,6 +56,7 @@ pub(crate) struct Paragraph {
     pub(crate) missing: String,
     /// The characters that come from a font `fontFamily` doesn't name.
     pub(crate) borrowed: Vec<Borrowed>,
+    pub(crate) monochrome_emoji: bool,
 }
 
 /// Characters the named fonts don't have, drawn with another font of this machine.
@@ -73,6 +77,12 @@ impl fmt::Display for Borrowed {
             font,
         } = self;
         let characters = quoted(characters);
+        if characters.contains('\u{fe0f}') {
+            return write!(
+                f,
+                "{characters} uses this machine's \"{font}\" for emoji. It can look different on another machine"
+            );
+        }
         write!(
             f,
             "{characters} isn't in the font \"{family}\", so this machine's \"{font}\" draws it. It can look different on another machine; add a font that has it to fontFamily"
@@ -142,6 +152,14 @@ impl TextEngine {
         }
 
         let root = &styles[index].text;
+        let builtin = self.fonts.uses_builtin_inter();
+        let emoji = (builtin
+            && tree.nodes[index + 1..end]
+                .iter()
+                .any(|n| n.text.as_deref().is_some_and(|t| t.contains('\u{fe0f}'))))
+        .then(|| self.fonts.emoji_family())
+        .flatten();
+        let mut monochrome_emoji = false;
         let mut builder =
             self.layouts
                 .tree_builder(&mut self.fonts.context, 1.0, true, &parley_style(root));
@@ -153,7 +171,34 @@ impl TextEngine {
                 builder.pop_style_span();
             }
             if let Some(text) = &node.text {
-                builder.push_text(&column.advance(text, style.text.white_space));
+                let text = column.advance(text, style.text.white_space);
+                let parent = &styles[*open.last().unwrap()].text;
+                let mut start = 0;
+                if builtin
+                    && text.contains('\u{fe0f}')
+                    && parent.family.eq_ignore_ascii_case(DEFAULT_FAMILY)
+                {
+                    for (at, cluster) in emoji_clusters(&text) {
+                        let Some(family) = emoji else {
+                            monochrome_emoji = true;
+                            break;
+                        };
+                        if start < at {
+                            builder.push_text(&text[start..at]);
+                        }
+                        // Keep the authored family on the brush for the existing
+                        // system-font warning, and preserve the surrounding style.
+                        let mut span = parley_style(parent);
+                        span.font_family = FontFamily::Source(format!("{family}, Inter").into());
+                        builder.push_style_span(span);
+                        builder.push_text(cluster);
+                        builder.pop_style_span();
+                        start = at + cluster.len();
+                    }
+                }
+                if start < text.len() {
+                    builder.push_text(&text[start..]);
+                }
             } else {
                 builder.push_style_span(parley_style(&style.text));
                 open.push(i);
@@ -177,6 +222,7 @@ impl TextEngine {
             text,
             missing,
             borrowed,
+            monochrome_emoji,
         })
     }
 
@@ -289,6 +335,14 @@ impl Column {
             Cow::Borrowed(text)
         }
     }
+}
+
+/// Keep joined emoji and keycaps together. A text selector or an ordinary
+/// letter with a variation selector should keep the surrounding font.
+fn emoji_clusters(text: &str) -> impl Iterator<Item = (usize, &str)> {
+    text.grapheme_indices(true).filter(|(_, cluster)| {
+        cluster.contains('\u{fe0f}') && cluster.chars().next().is_some_and(|c| c.is_emoji_char())
+    })
 }
 
 fn parley_style(style: &TextStyle) -> parley::TextStyle<'_, 'static, TextBrush> {
@@ -652,6 +706,41 @@ mod tests {
         assert_eq!(p.borrowed, []);
         // What is left of an emoji that a typewriter effect cuts in half.
         assert_eq!(simple(r#"{"fontFamily":"Test"}"#, "a\u{fffd}").missing, "");
+    }
+
+    #[test]
+    fn emoji_presentation_keeps_the_whole_grapheme() {
+        let text = "A\u{fe0f} \u{2764}\u{fe0e} \u{2764} \u{2764}\u{fe0f}\u{200d}\u{1f525} 1\u{fe0f}\u{20e3}";
+        let picked: Vec<_> = emoji_clusters(text).map(|(_, s)| s).collect();
+        assert_eq!(
+            picked,
+            ["\u{2764}\u{fe0f}\u{200d}\u{1f525}", "1\u{fe0f}\u{20e3}"]
+        );
+    }
+
+    #[test]
+    fn a_missing_colour_font_is_reported_for_inter_only() {
+        let text =
+            r#"[{"kind":"Text","parent":null},{"kind":"Run","parent":0,"text":"\u2764\ufe0f"}]"#;
+        let p = paragraph(text).unwrap();
+        assert!(p.monochrome_emoji);
+        assert_eq!(p.text, "\u{2764}\u{fe0f}");
+        assert!(!simple("{}", "\u{2764}").monochrome_emoji);
+        let custom = text.replace(
+            r#""parent":null"#,
+            r#""parent":null,"style":{"fontFamily":"Test"}"#,
+        );
+        assert!(!paragraph(&custom).unwrap().monochrome_emoji);
+
+        let mut fonts = test_fonts();
+        fonts
+            .register(&test_font("Inter"), test_font_bytes())
+            .unwrap();
+        let tree = tree(text);
+        let p = TextEngine::new(fonts)
+            .paragraph(&tree, 0, &styles(&tree))
+            .unwrap();
+        assert!(!p.monochrome_emoji);
     }
 
     #[test]
