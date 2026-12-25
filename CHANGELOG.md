@@ -4,6 +4,12 @@ What is new in each version, for people who make videos with oxmotion. [CONTRIBU
 
 `oxmotion --version` shows yours. The command that [installs oxmotion](README.md#try-it) also updates it, and `claude plugin update oxmotion@oxmotion` updates the plugin.
 
+## 0.4.7 (2026-12-24)
+
+### Faster
+
+- Frosted glass can take less time to blur on x86-64 processors with AVX2. Other processors, including Apple silicon, keep the previous calculation. Both paths use the same rounding.
+
 ## 0.4.6 (2026-12-24)
 
 ### Fixed
