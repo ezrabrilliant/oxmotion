@@ -352,7 +352,7 @@ fn blur_rows<S: Simd>(
 }
 
 /// `row` has as many pixels before and after those of `out` as the weights reach.
-#[inline(always)]
+#[cfg_attr(target_arch = "x86_64", inline(always))]
 fn blur_row(row: &[f32], weights: &[f32], out: &mut [f32]) {
     let start = (weights.len() - 1) * 4;
     weigh(out, weights[0], &row[start..]);
@@ -367,14 +367,14 @@ fn blur_row(row: &[f32], weights: &[f32], out: &mut [f32]) {
     }
 }
 
-#[inline(always)]
+#[cfg_attr(target_arch = "x86_64", inline(always))]
 fn weigh(out: &mut [f32], weight: f32, values: &[f32]) {
     for (out, value) in out.iter_mut().zip(values) {
         *out = value * weight;
     }
 }
 
-#[inline(always)]
+#[cfg_attr(target_arch = "x86_64", inline(always))]
 fn add(out: &mut [f32], weight: f32, left: &[f32], right: &[f32]) {
     for ((out, left), right) in out.iter_mut().zip(left).zip(right) {
         *out += (left + right) * weight;
